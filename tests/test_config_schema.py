@@ -57,9 +57,32 @@ def test_onboarding_completed_is_read_back() -> None:
     assert config.general.onboarding_completed is True
 
 
-def test_unknown_general_key_rejected() -> None:
-    with pytest.raises(SchemaError, match="unknown keys"):
-        validate({"general": {"bogus": True}})
+def test_unknown_general_key_is_tolerated_and_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A key a newer Perch added must not make an older one call the file
+    # corrupt and fall back to .bak (PERC-0151, user decision 2026-11-30).
+    with caplog.at_level("INFO", logger="perch.config.schema"):
+        config = validate({"general": {"theme": "dark", "from_the_future": 1}})
+    assert config.general.theme == "dark"
+    assert any("from_the_future" in r.getMessage() for r in caplog.records)
+
+
+def test_unknown_general_key_survives_a_settings_save() -> None:
+    import tomlkit
+
+    from perch.config.edit import apply_general
+
+    doc = tomlkit.parse('[general]\ntheme = "auto"\nfrom_the_future = 1\n')
+    apply_general(
+        doc,
+        start_at_login=True,
+        restore_on_open=True,
+        notify_on_restore=False,
+        theme="dark",
+        onboarding_completed=True,
+    )
+    assert doc["general"]["from_the_future"] == 1
 
 
 def test_rules_must_be_array_of_tables() -> None:

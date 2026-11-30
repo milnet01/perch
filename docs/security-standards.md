@@ -42,7 +42,9 @@ describes the actual code as it ships; aspirational items are labelled as such.
 - **Atomic writes + backup rotation.** All writes use tmp → `fsync` → rotate old
   file to `.bak` → `rename` → `fsync` dir (`config/writer.py`,
   `core/state_store.py`). A crash or power loss during a write cannot corrupt the
-  live file; the previous good copy always survives as `.bak`. The temp file is
+  live file; the previous good copy always survives as `.bak`. A config the
+  loader would reject is never written, and a current `config.toml` that does
+  not load is never rotated over `.bak`. The temp file is
   opened `O_NOFOLLOW`: its name is predictable and its directory reachable, so
   a symlink planted there would otherwise redirect the write. A symlinked
   *target* is resolved deliberately — that one is the supported dotfiles

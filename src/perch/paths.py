@@ -56,10 +56,6 @@ def config_file() -> Path:
     return config_dir() / "config.toml"
 
 
-def config_backup_file() -> Path:
-    return config_dir() / "config.toml.bak"
-
-
 def log_file() -> Path:
     return state_dir() / "perch.log"
 

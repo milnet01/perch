@@ -563,3 +563,76 @@ def test_add_profile_rejects_a_malformed_topology() -> None:
     doc = _profile_doc()
     with pytest.raises(ConfigEditError, match="malformed"):
         add_profile(doc, name="Docked", topology="DP-1")
+
+
+# ── Profile references survive layout edits (PERC-0146) ─────────────────
+
+
+def _layout_and_profile_doc() -> tomlkit.toml_document.TOMLDocument:
+    return tomlkit.parse(
+        "schema_version = 1\n"
+        "\n"
+        "[layouts.coding]\n"
+        'description = ""\n'
+        "\n"
+        "[[profiles]]\n"
+        'name = "Laptop only"\n'
+        'topology = "eDP-1:1920x1200@0,0"\n'
+        'default_layout = "coding"\n'
+        "\n"
+        "[[profiles.override]]\n"
+        'layout = "coding"\n'
+    )
+
+
+def test_rename_layout_rewrites_profile_references() -> None:
+    doc = _layout_and_profile_doc()
+    rename_layout(doc, "coding", "dev")
+    profile = doc["profiles"][0]
+    assert profile["default_layout"] == "dev"
+    assert profile["override"][0]["layout"] == "dev"
+
+
+@pytest.mark.parametrize("key", ["name", "topology"])
+def test_set_profile_field_refuses_to_delete_a_required_key(key: str) -> None:
+    from perch.config.edit import set_profile_field
+
+    doc = _profile_doc()
+    with pytest.raises(ConfigEditError):
+        set_profile_field(doc, 0, key, None)
+    assert key in doc["profiles"][0]
+
+
+# ── Inline-array windows (PERC-0150) ────────────────────────────────────
+
+
+def _inline_windows_doc() -> tomlkit.toml_document.TOMLDocument:
+    return tomlkit.parse(
+        "schema_version = 1\n"
+        "\n"
+        "[layouts.coding]\n"
+        'windows = [ { match = { app_id = "a" }, snap = "left-half" },'
+        ' { match = { app_id = "b" }, snap = "right-half" } ]\n'
+    )
+
+
+def _app_ids(doc: tomlkit.TOMLDocument) -> list[str | None]:
+    from perch.config.loader import validate_text
+
+    config = validate_text(tomlkit.dumps(doc), "test")
+    return [e.match.app_id for e in config.layouts["coding"].windows]
+
+
+def test_layout_entry_mutators_accept_an_inline_windows_array() -> None:
+    doc = _inline_windows_doc()
+    add_layout_entry(doc, "coding", _entry("c", "maximized"))
+    update_layout_entry(doc, "coding", 0, _entry("z", "left-half"))
+    reorder_layout_entries(doc, "coding", [2, 1, 0])
+    delete_layout_entry(doc, "coding", 1)
+    assert _app_ids(doc) == ["c", "z"]
+
+
+def test_layout_entry_mutators_reject_a_non_array_windows_value() -> None:
+    doc = tomlkit.parse('[layouts.coding]\nwindows = "oops"\n')
+    with pytest.raises(ConfigEditError):
+        add_layout_entry(doc, "coding", _entry("c", "maximized"))

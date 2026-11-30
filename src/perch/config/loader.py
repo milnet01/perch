@@ -2,7 +2,8 @@
 
 Read path: stdlib :mod:`tomllib`, then :func:`schema.validate`, then — if the
 document's schema version is older than current — the migration registry. The
-migrated document is never written back automatically (see
+migrated document is never written back automatically; the dialog edits a
+migrated copy, so it reaches disk with the user's next saved change (see
 ``docs/02-state-format.md`` §Versioning and migration).
 
 If the primary config is corrupt, we fall back to ``config.toml.bak`` (the
@@ -13,6 +14,7 @@ user has an intact config loaded.
 from __future__ import annotations
 
 import logging
+import os
 import tomllib
 from pathlib import Path
 
@@ -46,7 +48,15 @@ def _parse(path: Path) -> dict[str, object]:
         return tomllib.load(fh)
 
 
-def _migrate_and_validate(document: dict[str, object], source: str) -> Config:
+def migrate_document(
+    document: migrations.Document, source: str
+) -> migrations.Document:
+    """Bring an older ``document`` up to the current schema, in place.
+
+    Serves both the loader's ``dict`` and the dialog's tomlkit document; a
+    current or too-new document is returned untouched (``validate`` refuses
+    the latter). Raises :class:`ConfigError` when a migration fails.
+    """
     # Absent means v1, never "whatever this build is": schema_version is not a
     # required key, so defaulting to current would make every unversioned file
     # skip its migrations the day CURRENT_SCHEMA_VERSION moves past 1.
@@ -65,11 +75,30 @@ def _migrate_and_validate(document: dict[str, object], source: str) -> Config:
             # surfaces as a ConfigError with a pinpoint line, not a traceback.
             raise ConfigError(f"{source}: {exc}") from exc
         document["schema_version"] = CURRENT_SCHEMA_VERSION
-    return validate(document)
+    return document
+
+
+def _migrate_and_validate(document: dict[str, object], source: str) -> Config:
+    return validate(dict(migrate_document(document, source)))
 
 
 def _load_and_validate(path: Path) -> Config:
     return _migrate_and_validate(_parse(path), str(path))
+
+
+def config_is_broken(path: Path) -> bool:
+    """True if ``path`` fails to load: unparseable, invalid or unmigratable.
+
+    A config from a newer Perch is not broken, only unreadable here; it is
+    worth keeping as a backup.
+    """
+    try:
+        _load_and_validate(path)
+    except SchemaTooNewError:
+        return False
+    except (*_UNUSABLE, ConfigError):
+        return True
+    return False
 
 
 def validate_text(text: str, source: str) -> Config:
@@ -105,17 +134,16 @@ def load_or_create(
     validate. Raises :class:`ConfigError` if neither succeeds.
     """
     primary = config_path if config_path is not None else paths.config_file()
-    # Derive the backup from the primary whenever the caller named one.
-    # Defaulting to paths.config_backup_file() independently pairs an explicit
-    # primary with the REAL user's ~/.config/perch/config.toml.bak, so a caller
-    # pointing at some other directory could read a backup belonging to a
-    # different config entirely.
+    # Derive the backup from the primary, never independently: the backup
+    # belongs to this config, not to whatever the default path holds. Beside
+    # the resolved file, because that is where the writer rotates it when
+    # config.toml is a symlink into a dotfiles folder. realpath also resolves
+    # a dangling link, which then reads as a missing primary below.
     if backup_path is not None:
         backup = backup_path
-    elif config_path is not None:
-        backup = primary.with_suffix(primary.suffix + ".bak")
     else:
-        backup = paths.config_backup_file()
+        resolved = Path(os.path.realpath(primary))
+        backup = resolved.with_suffix(resolved.suffix + ".bak")
 
     if not primary.exists():
         if backup.exists():

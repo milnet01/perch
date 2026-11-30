@@ -148,3 +148,117 @@ def test_non_utf8_primary_falls_back_to_backup(tmp_path: Path) -> None:
 
     config = load_or_create(config_path=primary, backup_path=backup)
     assert config.general.theme == "light"
+
+
+# ── Symlinked config (PERC-0148) ────────────────────────────────────────
+
+
+def _dotfiles_link(tmp_path: Path) -> tuple[Path, Path]:
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    real = dotfiles / "config.toml"
+    link = tmp_path / "perch" / "config.toml"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    return link, real
+
+
+def test_symlinked_corrupt_primary_falls_back_to_backup_beside_target(
+    tmp_path: Path,
+) -> None:
+    # The writer rotates .bak beside the resolved file, so that is where
+    # the loader must look for it.
+    link, real = _dotfiles_link(tmp_path)
+    real.write_text("not = valid [ toml", encoding="utf-8")
+    (real.parent / "config.toml.bak").write_text(
+        'schema_version = 1\n[general]\ntheme = "light"\n', encoding="utf-8"
+    )
+
+    config = load_or_create(config_path=link)
+    assert config.general.theme == "light"
+
+
+def test_dangling_symlink_recovers_from_backup_beside_target(
+    tmp_path: Path,
+) -> None:
+    # The writer's crash window: target rotated to .bak, tmp not yet renamed,
+    # so the link dangles. Seeding defaults here would replace the config.
+    link, real = _dotfiles_link(tmp_path)
+    (real.parent / "config.toml.bak").write_text(
+        'schema_version = 1\n[general]\ntheme = "light"\n', encoding="utf-8"
+    )
+
+    config = load_or_create(config_path=link)
+    assert config.general.theme == "light"
+    assert not real.exists()
+
+
+# ── Migrated configs reach disk with the user's next save (PERC-0152) ───
+
+
+def _v2_world(monkeypatch: pytest.MonkeyPatch, step: object) -> None:
+    """Pretend this Perch is at schema v2 with one v1 -> v2 migration."""
+    for target in (
+        "perch.config.schema.CURRENT_SCHEMA_VERSION",
+        "perch.config.loader.CURRENT_SCHEMA_VERSION",
+    ):
+        monkeypatch.setattr(target, 2)
+    monkeypatch.setattr(migrations_mod, "MIGRATIONS", {1: step})
+
+
+def _rename_colour_to_theme(doc: dict) -> dict:  # type: ignore[type-arg]
+    general = doc["general"]
+    general["theme"] = general.pop("colour")
+    return doc
+
+
+_V1_TEXT = '# my settings\n[general]\ncolour = "dark"  # night owl\n'
+
+
+def test_settings_document_is_migrated_so_a_save_writes_the_new_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perch.config.writer import load_document, write_document
+
+    _v2_world(monkeypatch, _rename_colour_to_theme)
+    path = tmp_path / "config.toml"
+    path.write_text(_V1_TEXT, encoding="utf-8")
+
+    doc = load_document(path)
+    assert path.read_text(encoding="utf-8") == _V1_TEXT  # nothing written yet
+    write_document(path, doc)
+
+    text = path.read_text(encoding="utf-8")
+    assert "schema_version = 2" in text
+    assert "colour" not in text
+    assert "# my settings" in text
+    config = load_or_create(config_path=path)
+    assert config.schema_version == 2
+    assert config.general.theme == "dark"
+
+
+def test_a_migration_step_that_crashes_is_a_migration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(doc: dict) -> dict:  # type: ignore[type-arg]
+        raise KeyError("general")
+
+    _v2_world(monkeypatch, broken)
+    path = tmp_path / "config.toml"
+    path.write_text("schema_version = 1\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="v1 -> v2"):
+        load_or_create(config_path=path, backup_path=tmp_path / "nope.bak")
+
+
+def test_a_migration_that_replaces_the_document_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perch.config.writer import load_document
+
+    _v2_world(monkeypatch, lambda doc: {"general": {}})
+    path = tmp_path / "config.toml"
+    path.write_text(_V1_TEXT, encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="instead of editing"):
+        load_document(path)

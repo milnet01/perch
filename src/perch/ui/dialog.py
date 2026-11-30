@@ -949,7 +949,13 @@ class LayoutsPage(QWidget):
     mutation of the tomlkit document until :meth:`commit`, which
     applies the add / delete / rename + per-entry mutators in the
     correct order. Cancel discards the working copy.
+
+    ``layouts_changed`` carries the current layout names and, for a rename,
+    the ``(old, new)`` pair (else ``None``), so the Profiles page can offer
+    and follow them before anything is saved.
     """
+
+    layouts_changed = Signal(object, object)
 
     def __init__(
         self, state: _DialogState, parent: QWidget | None = None
@@ -1127,6 +1133,7 @@ class LayoutsPage(QWidget):
         self.layouts_list.addItem(name)
         self.layouts_list.setCurrentRow(self.layouts_list.count() - 1)
         self._dirty = True
+        self.layouts_changed.emit(tuple(self._layouts), None)
 
     def _on_rename_layout(self) -> None:
         if self._current_layout is None:
@@ -1182,6 +1189,7 @@ class LayoutsPage(QWidget):
         self.layouts_list.setCurrentRow(row)
         self._current_layout = new
         self._dirty = True
+        self.layouts_changed.emit(tuple(self._layouts), (old, new))
 
     def _on_delete_layout(self) -> None:
         if self._current_layout is None:
@@ -1208,6 +1216,7 @@ class LayoutsPage(QWidget):
             )
         else:
             self._on_layout_selected("")
+        self.layouts_changed.emit(tuple(self._layouts), None)
 
     def _on_description_edited(self, text: str) -> None:
         if self._current_layout is None:
@@ -1503,9 +1512,7 @@ class ProfilesPage(QWidget):
         self.topology_edit.editingFinished.connect(self._on_topology_edited)
 
         self.default_layout_combo = QComboBox(self)
-        self.default_layout_combo.addItem(self.tr("<none>"), None)
-        for name in self._available_layouts:
-            self.default_layout_combo.addItem(name, name)
+        self._fill_layout_combo(None)
         self.default_layout_combo.currentIndexChanged.connect(
             self._on_default_layout_changed
         )
@@ -1608,8 +1615,7 @@ class ProfilesPage(QWidget):
         self.default_layout_combo.blockSignals(True)
         self.name_edit.setText(profile.name)
         self.topology_edit.setText(profile.topology)
-        idx = self.default_layout_combo.findData(profile.default_layout)
-        self.default_layout_combo.setCurrentIndex(max(idx, 0))
+        self._fill_layout_combo(profile.default_layout)
         self.name_edit.blockSignals(False)
         self.topology_edit.blockSignals(False)
         self.default_layout_combo.blockSignals(False)
@@ -1619,6 +1625,60 @@ class ProfilesPage(QWidget):
             lambda *_: self._update_button_state()
         )
         self._update_button_state()
+
+    def _fill_layout_combo(self, current: str | None) -> None:
+        """List ``<none>`` and every layout, and select ``current``.
+
+        A ``current`` naming no layout (deleted on the Layouts page) is
+        listed as missing rather than shown as ``<none>``, so the user sees
+        why the save is refused and can pick ``<none>`` to clear it.
+        """
+        combo = self.default_layout_combo
+        blocked = combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(self.tr("<none>"), None)
+        for name in self._available_layouts:
+            combo.addItem(name, name)
+        if current is not None and current not in self._available_layouts:
+            combo.addItem(self.tr("{name} (missing)").format(name=current), current)
+        combo.setCurrentIndex(max(combo.findData(current), 0))
+        combo.blockSignals(blocked)
+
+    def on_layouts_changed(
+        self, names: tuple[str, ...], rename: tuple[str, str] | None
+    ) -> None:
+        """Take the Layouts page's current names, following a rename.
+
+        The rename reaches the document through ``edit.rename_layout``; it
+        is applied here too, or this page's next commit writes the old name
+        back.
+        """
+        self._available_layouts = tuple(names)
+        if rename is not None:
+            old, new = rename
+
+            def follow(profile: Profile) -> Profile:
+                return replace(
+                    profile,
+                    default_layout=(
+                        new if profile.default_layout == old else profile.default_layout
+                    ),
+                    overrides=tuple(
+                        replace(ov, layout=new) if ov.layout == old else ov
+                        for ov in profile.overrides
+                    ),
+                )
+
+            self._profiles = [follow(p) for p in self._profiles]
+            self._originals = [follow(p) for p in self._originals]
+        current = (
+            None
+            if self._current_index is None
+            else self._profiles[self._current_index].default_layout
+        )
+        self._fill_layout_combo(current)
+        if rename is not None and self._current_index is not None:
+            self._on_profile_selected(self._current_index)
 
     def _write_profile(self, index: int, profile: Profile) -> None:
         self._profiles[index] = profile
@@ -2387,12 +2447,15 @@ class ImportExportPage(QWidget):
     def _on_confirm_import(self) -> None:
         if self._pending_import_path is None or self._pending_import_text is None:
             return
-        try:
-            # Re-use the loader's atomic write via the writer module.
-            from perch.config.writer import atomic_write
+        # The config-aware write: it validates again and will not rotate a
+        # broken current file over the good backup.
+        from perch.config.loader import ConfigError
+        from perch.config.writer import write_config_text
 
-            atomic_write(self._config_path, self._pending_import_text)
-        except OSError as exc:
+        try:
+            write_config_text(self._config_path, self._pending_import_text)
+        # ValueError covers SchemaError and TOMLDecodeError.
+        except (OSError, ValueError, ConfigError) as exc:
             QMessageBox.critical(
                 self, self.tr("Import failed"), str(exc)
             )
@@ -2529,6 +2592,13 @@ class ConfigDialog(QDialog):
                 # methods ``_Page`` does not declare.
                 self._general_page = page
                 page.rerun_wizard_requested.connect(self._on_rerun_wizard)
+
+        layouts_page = self._pages.get(SECTION_LAYOUTS)
+        profiles_page = self._pages.get(SECTION_PROFILES)
+        if isinstance(layouts_page, LayoutsPage) and isinstance(
+            profiles_page, ProfilesPage
+        ):
+            layouts_page.layouts_changed.connect(profiles_page.on_layouts_changed)
 
         self._fit_sidebar()
         self._sidebar.currentRowChanged.connect(self._stack.setCurrentIndex)
@@ -2719,6 +2789,28 @@ class ConfigDialog(QDialog):
                     "Could not apply your changes to the config. See the "
                     "log for details. Your changes were not saved."
                 ),
+            )
+            return False
+
+        # Check the result as the loader will read it. A document it rejects
+        # (a profile naming a deleted layout, say) would make the next start
+        # fall back to config.toml.bak and drop this save.
+        import tomlkit
+
+        from perch.config.loader import ConfigError, validate_text
+
+        try:
+            validate_text(tomlkit.dumps(staged), str(self._config_path))
+        except (ValueError, ConfigError) as exc:
+            self._state.document = original_document
+            log.warning("config dialog: save refused: %s", exc)
+            QMessageBox.critical(
+                self,
+                self.tr("Perch — save failed"),
+                self.tr(
+                    "These changes would leave config.toml invalid:\n\n"
+                    "{reason}\n\nYour changes were not saved."
+                ).format(reason=str(exc)),
             )
             return False
 

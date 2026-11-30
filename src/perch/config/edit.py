@@ -28,7 +28,7 @@ from typing import Any
 
 import tomlkit
 from tomlkit import TOMLDocument
-from tomlkit.items import AoT, Table
+from tomlkit.items import AoT, Array, InlineTable, Table
 
 from perch.core.actions import (
     AbsoluteGeometry,
@@ -256,6 +256,16 @@ def rename_layout(
         del layouts[key]
     for key, value in snapshot:
         layouts[new_name if key == old_name else key] = value
+    # Follow the rename in every profile naming the layout. Left behind, a
+    # default_layout names no layout and the loader rejects the whole file.
+    for profile in document.get("profiles") or ():
+        if not isinstance(profile, dict):
+            continue
+        if profile.get("default_layout") == old_name:
+            profile["default_layout"] = new_name
+        for override in profile.get("override") or ():
+            if isinstance(override, dict) and override.get("layout") == old_name:
+                override["layout"] = new_name
 
 
 def delete_layout(document: TOMLDocument, name: str) -> None:
@@ -363,7 +373,12 @@ def _geometry_to_toml(geom: Any) -> Any:
     raise ConfigEditError(f"unknown geometry type: {type(geom).__name__}")
 
 
-def _layout_windows(document: TOMLDocument, name: str) -> AoT:
+def _layout_windows(document: TOMLDocument, name: str) -> AoT | Array:
+    """Return the layout's windows: an array of tables, or an inline array.
+
+    Both are valid TOML for the same data. A hand-written
+    ``windows = [ {...}, ... ]`` parses as an inline :class:`Array`.
+    """
     table = _layout_table(document, name)
     if table is None:
         raise ConfigEditError(f"layout {name!r} not found")
@@ -372,12 +387,22 @@ def _layout_windows(document: TOMLDocument, name: str) -> AoT:
         new_windows: AoT = tomlkit.aot()
         table["windows"] = new_windows
         return new_windows
-    # tomlkit's ``get`` returns ``Any``; every ``[[layouts.*.windows]]``
-    # path constructs an ``AoT`` above so this cast is safe at runtime.
-    assert isinstance(windows, AoT), (
-        f"[layouts.{name}.windows] is {type(windows).__name__}, expected AoT"
-    )
+    if not isinstance(windows, (AoT, Array)):
+        raise ConfigEditError(
+            f"[layouts.{name}].windows must be an array of tables "
+            f"(found {type(windows).__name__})"
+        )
     return windows
+
+
+def _entry_for(windows: AoT | Array, entry: LayoutEntry) -> Table | InlineTable:
+    """Serialise ``entry`` in the form ``windows`` holds."""
+    table = _entry_to_toml_table(entry)
+    if isinstance(windows, AoT):
+        return table
+    inline = tomlkit.inline_table()
+    inline.update(table)
+    return inline
 
 
 def add_layout_entry(
@@ -385,7 +410,7 @@ def add_layout_entry(
 ) -> None:
     """Append ``entry`` to ``[layouts.<layout_name>].windows``."""
     windows = _layout_windows(document, layout_name)
-    windows.append(_entry_to_toml_table(entry))
+    windows.append(_entry_for(windows, entry))
 
 
 def update_layout_entry(
@@ -401,7 +426,7 @@ def update_layout_entry(
             f"update_layout_entry: index {index} out of range "
             f"(0..{len(windows) - 1})"
         )
-    windows[index] = _entry_to_toml_table(entry)
+    windows[index] = _entry_for(windows, entry)
 
 
 def delete_layout_entry(
@@ -529,7 +554,8 @@ def set_profile_field(
 
     Passing ``value=None`` on ``default_layout`` removes the key so the
     serialised TOML stays lean (matches the parser's
-    "default_layout is optional" expectation).
+    "default_layout is optional" expectation). ``None`` on ``name`` or
+    ``topology`` is refused: the loader requires both.
 
     ``name`` and ``topology`` reject empty strings — the loader's schema
     validation enforces both on read and a silently-written empty value
@@ -544,6 +570,10 @@ def set_profile_field(
         )
     entry = aot[index]
     if value is None:
+        if key != "default_layout":
+            raise ConfigEditError(
+                f"set_profile_field: {key!r} is required and cannot be removed"
+            )
         if key in entry:
             del entry[key]
         return

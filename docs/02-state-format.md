@@ -244,6 +244,14 @@ Every disk write follows the same recipe to survive crashes and power loss:
 
 `path.bak` is the last known-good. Perch never deletes it; it is overwritten only by the next successful write. If `path` fails to parse on next start, Perch loads `path.bak` and logs a warning.
 
+`config.toml` adds three rules to the recipe (`write_config_text` in `config/writer.py`):
+
+- **Only a valid config is written.** The new text is validated exactly as the loader reads it; a document the loader would reject is refused and nothing on disk changes.
+- **Only a loadable file is rotated.** When the current `config.toml` does not load, Perch is serving `config.toml.bak`, so step 3 is skipped: the broken file is replaced and the good backup kept.
+- **A symlinked `config.toml` is written through.** The link is resolved, so the file and its `.bak` live beside the link's target, and the loader looks for the backup there. A dangling link reads as a missing file, which the loader recovers from that backup.
+
+A write the disk accepts only in part raises before step 3, so a truncated file never replaces a good one. A failed directory `fsync` in step 5 is logged rather than reported as a failed save, because the new file is already in place.
+
 ## Write cadence
 
 - **`config.toml`** — only written in response to an explicit user action (editing in the dialog, import, "Forget this window"). Never auto-written.
@@ -253,8 +261,9 @@ Every disk write follows the same recipe to survive crashes and power loss:
 
 - `schema_version = 1` at the top of both files.
 - Perch refuses to load a file whose `schema_version` is higher than it understands (forward-compat: the user probably installed a newer Perch, then rolled back).
-- A file with a lower version is **migrated in memory**, and the migrated version is **not written back** until the user makes a change. This keeps a user's dotfiles repo stable across Perch upgrades — the file only changes when the user changes something.
-- Migrations live in a small registry: `migrations/v1_to_v2.py`, etc. Each migration is a pure function `dict → dict`.
+- A file with a lower version is **migrated in memory**, and the migrated version is **not written back** until the user makes a change. This keeps a user's dotfiles repo stable across Perch upgrades — the file only changes when the user changes something. The settings dialog and the setup wizard edit a migrated copy of the document, so their next save writes the current form.
+- Migrations live in a small registry: `migrations/v1_to_v2.py`, etc. Each migration edits the document it is given in place, using only mapping operations, and returns it. One step then serves both the loader's plain `dict` and the dialog's comment-preserving `tomlkit` document.
+- An unknown key in `[general]` is logged and kept, never treated as damage, so a setting added by a newer Perch survives an older one. Releases up to 2.0.2 reject such a key, fall back to `config.toml.bak`, and can rotate the newer file away on their next save.
 
 ## Export / import
 

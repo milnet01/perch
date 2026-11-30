@@ -11,7 +11,9 @@ Invariants enforced here:
 
 * refuse a higher-than-known ``schema_version`` (forward-compat guard);
 * reject an unknown ``general.theme`` value;
-* reject non-boolean general toggles.
+* reject non-boolean general toggles;
+* tolerate (and log) unknown ``[general]`` keys, so a key a newer Perch
+  added does not make this one treat the file as corrupt.
 
 Domain errors from the core parsers are re-raised as :class:`SchemaError`
 so callers have a single exception class to catch at the config boundary.
@@ -19,6 +21,7 @@ so callers have a single exception class to catch at the config boundary.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
@@ -31,6 +34,8 @@ from perch.core.matching import MatchPattern
 from perch.core.profiles import Profile, ProfileValidationError, parse_profiles
 from perch.core.rules import Rule, RuleValidationError, parse_rules
 from perch.core.snaps import SnapPreset, SnapValidationError, parse_snaps
+
+log = logging.getLogger(__name__)
 
 CURRENT_SCHEMA_VERSION = 1
 VALID_THEMES: tuple[str, ...] = ("auto", "light", "dark")
@@ -119,7 +124,8 @@ def _parse_general(raw: Any) -> GeneralSettings:
         "theme",
     }
     if unknown:
-        raise SchemaError(f"[general] has unknown keys: {sorted(unknown)!r}")
+        # Kept on save: apply_general writes only the keys it knows.
+        log.info("[general] has keys this Perch does not use: %s", sorted(unknown))
     return out
 
 

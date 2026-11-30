@@ -237,3 +237,87 @@ def test_override_editor_entries_table_has_an_accessible_name(
     )
     qtbot.addWidget(editor)
     assert editor.entries_view.accessibleName()
+
+
+# ── Layout edits reach the Profiles page (PERC-0116) ────────────────────
+
+
+def _layouts_page(dialog: ConfigDialog) -> Any:
+    from perch.ui.dialog import SECTION_LAYOUTS, LayoutsPage
+
+    page = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(page, LayoutsPage)
+    return page
+
+
+def _select_layout(page: Any, name: str) -> None:
+    from PySide6.QtCore import Qt
+
+    item = page.layouts_list.findItems(name, Qt.MatchFlag.MatchExactly)[0]
+    page.layouts_list.setCurrentItem(item)
+
+
+def _combo_names(page: ProfilesPage) -> list[str]:
+    combo = page.default_layout_combo
+    return [combo.itemData(i) for i in range(1, combo.count())]
+
+
+def test_profiles_page_follows_a_layout_rename(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Renaming a layout, then editing a profile that defaults to it, wrote
+    # the old name back: a config the loader rejects on the next start.
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    layouts = _layouts_page(dialog)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("dev", True))
+    _select_layout(layouts, "coding")
+    layouts._on_rename_layout()
+
+    profiles = dialog._pages[SECTION_PROFILES]
+    assert isinstance(profiles, ProfilesPage)
+    assert _combo_names(profiles) == ["dev", "media"]
+    profiles.profiles_list.setCurrentRow(0)
+    assert profiles.default_layout_combo.currentData() == "dev"
+    profiles.topology_edit.setText("eDP-1:2560x1600@0,0")
+    profiles._on_topology_edited()
+
+    assert dialog._commit_and_save() is True
+    saved = load_or_create(dialog._config_path)
+    assert saved.profiles[0].default_layout == "dev"
+    assert saved.profiles[0].topology == "eDP-1:2560x1600@0,0"
+
+
+def test_profiles_page_offers_a_layout_added_this_session(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("gaming", True))
+    _layouts_page(dialog)._on_add_layout()
+
+    profiles = dialog._pages[SECTION_PROFILES]
+    assert isinstance(profiles, ProfilesPage)
+    assert "gaming" in _combo_names(profiles)
+
+
+def test_deleting_a_profiles_default_layout_is_refused_with_the_reason(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    before = dialog._config_path.read_text(encoding="utf-8")
+    layouts = _layouts_page(dialog)
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes
+    )
+    shown: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda _p, _t, text, *a, **k: shown.append(text)
+    )
+    _select_layout(layouts, "coding")
+    layouts._on_delete_layout()
+
+    assert dialog._commit_and_save() is False
+    assert shown and "coding" in shown[0] and "Laptop only" in shown[0]
+    assert dialog._config_path.read_text(encoding="utf-8") == before
