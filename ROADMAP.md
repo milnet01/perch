@@ -107,7 +107,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
 
 ### Bugs
 
-- 📋 [PERC-0116] **Settings: validate the edited config before saving, and keep the Profiles page's layout list current.**
+- ✅ [PERC-0116] **Settings: validate the edited config before saving, and keep the Profiles page's layout list current.**
   HIGH. dialog.py:1197 `del self._layouts[name]`; ProfilesPage
   _available_layouts frozen at open (:1464); _commit_and_save writes
   staged with no validation (:2730). Remedy (dialog half): validate_text
@@ -115,6 +115,10 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   refuse when a referenced layout is deleted/renamed. Area A files
   config/edit.py rename/delete and writer .bak rotation. Records:
   review-code lane 10 + synthesis, readability §3.
+  Shipped 2026-11-30: LayoutsPage.layouts_changed keeps ProfilesPage's
+  list current and carries renames into profiles/overrides; a deleted
+  default shows as missing; _commit_and_save validates the staged
+  document and shows the reason.
   **Layman:** Deleting or renaming a layout a profile uses can make Perch quietly throw away your save the next time it starts.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -395,7 +399,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0146] **Keep profile references valid when a layout is renamed or deleted, and refuse to write a config the loader rejects.**
+- ✅ [PERC-0146] **Keep profile references valid when a layout is renamed or deleted, and refuse to write a config the loader rejects.**
   HIGH. config/edit.py rename_layout/delete_layout (~:232-266) leave
   [[profiles]].default_layout and [[profiles.override]].layout naming the old
   layout; set_profile_field("default_layout") never checks the layout exists;
@@ -404,60 +408,75 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   reject None for name/topology, and validate tomlkit.dumps(doc) with
   validate_text inside the write path. Dialog half: PERC-0116.
   Records: review-code 03 + 10 + synthesis theme, readability 03 leads.
+  Shipped 2026-11-30: rename_layout rewrites default_layout and override
+  layout refs; set_profile_field refuses None for name/topology;
+  write_document validates through write_config_text and refuses a
+  config the loader rejects.
   **Layman:** Renaming or deleting a layout a monitor profile uses can make Perch silently undo your save next start.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0147] **Never rotate a config that fails validation over the last good backup.**
+- ✅ [PERC-0147] **Never rotate a config that fails validation over the last good backup.**
   HIGH. config/writer.py ~:81 `os.replace(target, bak)` is unconditional.
   When the primary fails the schema, the loader serves .bak but the dialog
   and wizard edit the primary document; the save rotates the broken primary
   over .bak and both now fail (ConfigError). Contradicts loader.py:9-10 and
   docs/02 §Atomic writes. Fix: skip rotation when the current target does
   not validate. Related: PERC-0121. Records: review-code 03.
+  Shipped 2026-11-30: write_config_text skips .bak rotation when the
+  current file is broken (loader.config_is_broken); a config from a
+  newer Perch still counts as worth backing up.
   **Layman:** Saving settings after a hand-edit mistake can destroy the only good copy of your settings.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0148] **Look for a symlinked config's backup where the writer puts it.**
+- ✅ [PERC-0148] **Look for a symlinked config's backup where the writer puts it.**
   MEDIUM. config/writer.py:57-61 rotates .bak beside the resolved target;
   loader.py uses paths.config_backup_file() beside the link. A corrupt
   dotfiles config never reaches its .bak, and in the crash window the
   dangling link makes load_or_create seed defaults into the target. Fix: the
   loader derives the backup from realpath(primary) and treats a dangling link
   as missing-primary-with-backup. Records: review-code 03.
+  Shipped 2026-11-30: loader derives the backup from realpath(primary);
+  a dangling link recovers from it. paths.config_backup_file removed (no
+  callers left).
   **Layman:** If your settings file is a link into a dotfiles folder, a crash at the wrong moment can replace your settings with defaults.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0149] **Check that every byte of config.toml was written, and do not report a saved file as unsaved.**
+- ✅ [PERC-0149] **Check that every byte of config.toml was written, and do not report a saved file as unsaved.**
   config/writer.py:75 ignores os.write's return (MEDIUM: a short write
   installs a truncated config and rotates the good copy away). writer.py:91
   directory fsync failing after os.replace raises, so the dialog says "not
   saved" and later shows a false changed-on-disk prompt (LOW). Fix: loop or
   use a file object and raise on short write; log a dir-fsync failure
   instead of raising. Records: review-code 03.
+  Shipped 2026-11-30: _write_all loops until every byte is written or
+  raises; directory fsync failure is logged, not raised.
   **Layman:** On a nearly full disk Perch could save a cut-off settings file and lose some of your rules.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0150] **Let Settings edit a layout whose windows are written as an inline array.**
+- ✅ [PERC-0150] **Let Settings edit a layout whose windows are written as an inline array.**
   MEDIUM. config/edit.py ~:377 asserts windows is an AoT. Probed: tomlkit
   parses `windows = [ {match = ...} ]` as Array, so every per-entry mutator
   fails ("Could not apply your changes"); under python -O the assert
   vanishes and a Table is appended into the Array. Fix: accept Array
   (append inline tables) or raise ConfigEditError naming the layout.
   Records: review-code 03.
+  Shipped 2026-11-30: layout entry mutators accept an inline windows
+  array (entries written as inline tables); any other type raises
+  ConfigEditError.
   **Layman:** A layout you typed by hand in one valid style cannot be edited in Settings.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0151] **Decide how adding a [general] key affects running an older Perch on the same config.**
+- ✅ [PERC-0151] **Decide how adding a [general] key affects running an older Perch on the same config.**
   MEDIUM. config/schema.py:114-122 rejects unknown [general] keys but adding
   a key (onboarding_completed) did not bump schema_version, so a downgrade
   sees "corrupt", falls back to .bak and the next save rotates the newer
@@ -468,12 +487,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   [general] keys (log a note, keep them on save) instead of treating the
   file as corrupt. Document in docs/02 §Versioning that releases up to
   2.0.2 still reject them.
+  Shipped 2026-11-30 per the user decision: unknown [general] keys are
+  logged and kept; docs/02 §Versioning says releases up to 2.0.2 reject
+  them.
   **Layman:** Going back to an older Perch version can make it treat your newer settings as damaged.
   Kind: investigate.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 💭 [PERC-0152] **Decide how a migrated config reaches disk before the first real migration lands.**
+- ✅ [PERC-0152] **Decide how a migrated config reaches disk before the first real migration lands.**
   LOW, latent (registry empty). config/migrations/__init__.py: migrations
   are dict->dict over tomllib output, but the dialog edits the unmigrated
   tomlkit document, so docs/02's "written back when the user makes a change"
@@ -481,6 +503,11 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   a traceback (loader.py:67-73). Module docstring :7-8 claims otherwise and
   counts "version 1". Decision: migrate the tomlkit document, or state that
   saves keep the on-disk form. Records: review-code 03, readability 03.
+  Decided 2026-11-30: migrate the tomlkit document. Steps edit a mapping
+  in place (serves tomllib dict and tomlkit doc); writer.load_document
+  migrates, so the next saved change writes the current form; a step
+  that raises becomes MigrationError; a step that returns a new mapping
+  is refused.
   **Layman:** A future settings-format upgrade would never be saved and would rerun at every start.
   Kind: investigate.
   Source: review-codebase-2026-11-30.
@@ -1407,11 +1434,14 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0157] **Move config.toml's fsyncs off the thread that runs the tray.**
+- 💭 [PERC-0157] **Move config.toml's fsyncs off the thread that runs the tray.**
   MEDIUM, UNMEASURED. config/writer.py:76 and :91 fsync file and directory
   on the shared Qt/asyncio thread (Apply/OK, import, first-run seed). Keep
   both fsyncs (docs/02 §Atomic writes); run atomic_write in an executor and
   emit saved on completion. Measure with strace -T -e fsync. Records: perf p2.
+  Parked 2026-11-30 (user decision): measured atomic_write at median 8.6
+  ms, max 9.7 ms over 30 writes on idle btrfs /home. Revisit if a freeze
+  is reported under heavy disk load.
   **Layman:** Clicking Apply in Settings can freeze the tray and window handling while the disk catches up.
   Kind: perf.
   Source: review-codebase-2026-11-30.

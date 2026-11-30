@@ -8,6 +8,31 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ## [Unreleased]
 
+### Fixed
+
+- **Settings never saves a config Perch would refuse to load** (PERC-0146, PERC-0116)
+  Renaming a layout now updates every monitor profile that uses it, and
+  the Profiles page sees layouts added or renamed on the Layouts page
+  straight away. A save that would break the file, such as deleting a
+  profile's default layout, is refused with the reason.
+- **A broken config.toml no longer destroys the good backup** (PERC-0147)
+  After a hand-edit mistake, Perch runs from `config.toml.bak`. Saving
+  then used to move the broken file over that backup. Now the backup is
+  kept.
+- **A config.toml linked into a dotfiles folder finds its backup** (PERC-0148)
+  Perch looks for the backup next to the real file, where it is saved,
+  so a damaged or missing linked config is recovered from it.
+- **A nearly full disk can no longer save a cut-off config** (PERC-0149)
+  A save that could not write the whole file fails and leaves the old
+  file in place. A save that did land is no longer reported as failed.
+- **Layouts written on one line can be edited in Settings** (PERC-0150)
+
+### Changed
+
+- **Settings unknown to this version are kept, not treated as damage** (PERC-0151)
+  A `[general]` setting added by a newer Perch no longer makes this one
+  fall back to the backup. Releases up to 2.0.2 still do.
+
 ## [2.0.2] — 2026-11-21
 
 **Theme:** Quit quits, and locked apps come back full size.
