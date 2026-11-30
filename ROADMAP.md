@@ -19,9 +19,28 @@ and community backends land whenever a contributor picks them up.
 
 ## Full review fixes — 2026-11-30
 
-Every valid finding from the 2026-11-30 full-codebase review, filed once. These
-come before all other roadmap work. Order: security, then bugs, then the rest.
-Review records are kept locally in docs/reviews/ (gitignored).
+Every valid finding from the 2026-11-30 full-codebase review, filed once. These come before all other roadmap work. Review records are kept locally in docs/reviews/ (gitignored).
+
+Fix order. One batch per session, in this order; each fix is proven red then green, and its docs change with it. No push until batch 18. Packaging security waits for batch 15 because nothing is released before batch 18.
+
+1. Gate and test safety (first, so later batches can test safely): PERC-0167, PERC-0195, PERC-0196, PERC-0200, PERC-0203.
+2. Config file safety: PERC-0146, PERC-0147, PERC-0148, PERC-0149, PERC-0150, PERC-0151, PERC-0152, PERC-0157, PERC-0116.
+3. Core state and the apply pass: PERC-0128, PERC-0129, PERC-0130, PERC-0131, PERC-0132, PERC-0133, PERC-0134, PERC-0153, PERC-0155.
+4. Core matching and rules: PERC-0135, PERC-0136, PERC-0137, PERC-0138, PERC-0154, PERC-0156, PERC-0158, PERC-0159, PERC-0160, PERC-0161, PERC-0162, PERC-0163.
+5. KWin backend and its security: PERC-0186, PERC-0190, PERC-0191, PERC-0192, PERC-0193, PERC-0194, PERC-0230, PERC-0232, and the KDE_SESSION_VERSION code side of PERC-0051.
+6. Hotkeys end to end: PERC-0187, PERC-0188, PERC-0189, PERC-0210, PERC-0233, PERC-0218, then PERC-0115.
+7. App shell and tray: PERC-0219, PERC-0126, PERC-0220, PERC-0221, PERC-0222, PERC-0223, PERC-0224, PERC-0143, PERC-0231, PERC-0234, PERC-0127.
+8. X11 backend: PERC-0205, PERC-0206, PERC-0207, PERC-0208, PERC-0209, PERC-0211, PERC-0225, PERC-0227, PERC-0074.
+9. X11 window-manager workarounds: PERC-0228.
+10. GNOME, Hyprland and Sway: PERC-0212, PERC-0213, PERC-0214, PERC-0215, PERC-0216, PERC-0217, PERC-0226, PERC-0045, PERC-0070, PERC-0092, PERC-0229.
+11. Settings dialog bugs: PERC-0117, PERC-0118, PERC-0119, PERC-0120, PERC-0121, PERC-0122, PERC-0123, PERC-0124, PERC-0125, PERC-0043.
+12. Promised layout features: PERC-0109, PERC-0110.
+13. Promised settings features: PERC-0111, PERC-0112, PERC-0113, PERC-0114.
+14. Settings tidy and the dialog.py split: PERC-0139, PERC-0140, PERC-0141, PERC-0142, PERC-0144, PERC-0145.
+15. Packaging: PERC-0164, PERC-0165, PERC-0166, PERC-0168, PERC-0169, PERC-0170, PERC-0171, PERC-0172, PERC-0180, PERC-0182, PERC-0183, PERC-0185, PERC-0094.
+16. Tooling: PERC-0173, PERC-0174, PERC-0175, PERC-0176, PERC-0177, PERC-0178, PERC-0179, PERC-0181, PERC-0184.
+17. Remaining tests, then docs and records: PERC-0197, PERC-0198, PERC-0199, PERC-0201, PERC-0202, PERC-0204; PERC-0102, PERC-0103, PERC-0104, PERC-0105, PERC-0106, PERC-0107, PERC-0108, PERC-0235, and the doc side of PERC-0051.
+18. Close: the full test suite, /debt-sweep, then push.
 
 ### Security
 
@@ -438,13 +457,17 @@ Review records are kept locally in docs/reviews/ (gitignored).
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 💭 [PERC-0151] **Decide how adding a [general] key affects running an older Perch on the same config.**
+- 📋 [PERC-0151] **Decide how adding a [general] key affects running an older Perch on the same config.**
   MEDIUM. config/schema.py:114-122 rejects unknown [general] keys but adding
   a key (onboarding_completed) did not bump schema_version, so a downgrade
   sees "corrupt", falls back to .bak and the next save rotates the newer
   config away. Decision needed: bump schema_version with a no-op migration
   per added key, or document in docs/02 §Versioning that additive keys break
   downgrade. Records: review-code 03.
+  User decision 2026-11-30: from now on the loader tolerates unknown
+  [general] keys (log a note, keep them on save) instead of treating the
+  file as corrupt. Document in docs/02 §Versioning that releases up to
+  2.0.2 still reject them.
   **Layman:** Going back to an older Perch version can make it treat your newer settings as damaged.
   Kind: investigate.
   Source: review-codebase-2026-11-30.
@@ -1117,7 +1140,7 @@ the promise.
   Lanes: app.
   Blocked-by: PERC-0187, PERC-0188, PERC-0189.
 
-- 💭 [PERC-0228] **Decide whether to build or withdraw the documented X11 window-manager workarounds.**
+- 📋 [PERC-0228] **Decide whether to build or withdraw the documented X11 window-manager workarounds.**
   No code for: i3 tiled-window skip (x11/backend.py capability notes,
   docs/04 §WM quirks, x11-checklist); Steam _NET_WM_STATE filter
   (identity.py module docstring and read_window_info docstring;
@@ -1126,6 +1149,9 @@ the promise.
   each (live WM to test) or remove the claims from notes, docstrings,
   docs/04 and the checklist. Records: review-code 08 H3, M5;
   readability 08.
+  User decision 2026-11-30: build all four (i3 tiled skip, Steam state
+  filter, Electron WM_CLASS retry, Openbox geometry retry); test each
+  under a headless display running that WM.
   **Layman:** The X11 manual promises special handling for i3, Steam, Electron and Openbox that Perch does not actually do.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1445,12 +1471,15 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 💭 [PERC-0145] **Decide whether to split src/perch/ui/dialog.py into one module per page.**
+- 📋 [PERC-0145] **Decide whether to split src/perch/ui/dialog.py into one module per page.**
   Decision needed: 2753 lines mixing the live WindowsPage with the
   TOML-editing pages. Split is pinned by docs/08-ui.md file list and
   docs/ui-standards.md (dialog.py holds every page), so both docs
   change with it. Also: move summarise_* out of rules_model.py.
   Records: readability lanes 10 (Q2 lead) and 11.
+  User decision 2026-11-30: split dialog.py into one module per page, as
+  the last Settings batch after its bug fixes and features land; update
+  docs/08-ui.md and docs/ui-standards.md with it.
   **Layman:** The settings window's code is one very long file; splitting it would make changes safer.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
@@ -1495,13 +1524,16 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 💭 [PERC-0161] **Decide whether empty names in rules and profiles are errors, then read them through one helper.**
+- 📋 [PERC-0161] **Decide whether empty names in rules and profiles are errors, then read them through one helper.**
   readability 02 (M x2 + lead). The optional-string check is copied six
   times beside matching.opt_str (rules.py:84, :131-142, layouts.py:94-99,
   profiles.py:124-129, snaps.py:70-77) and copies disagree on "": rule name,
   context.profile/layout and default_layout accept it. matching.py:184 says
   "rejected everywhere". Decision: rejecting "" makes some existing configs
   fail to load. Then route all through opt_str and fix the comment.
+  User decision 2026-11-30: an empty name is a warning, not a load
+  failure. Skip only that entry, keep the rest of the file, and show the
+  warning in Settings naming the entry.
   **Layman:** A rule with an empty profile or layout name loads fine but can never fire, and nothing warns you.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
