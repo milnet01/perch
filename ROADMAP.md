@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=101 -->
+<!-- ants-roadmap-id-high-water: PERC=235 -->
 
 # Perch — Roadmap
 
@@ -25,20 +25,1829 @@ Review records are kept locally in docs/reviews/ (gitignored).
 
 ### Security
 
+- 📋 [PERC-0153] **Open state.json's temp file without following links, and create its folder private.**
+  MEDIUM/LOW. core/state_store.py _write_atomically: tmp.write_text follows a
+  symlink planted at state.json.tmp (docs/security-standards.md §Config and
+  state handling says O_NOFOLLOW; config/writer.py:64-71 does it), and
+  mkdir uses the umask default, not 0700 via paths.ensure_dir. Fix:
+  os.open(O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW, 0o600); paths.ensure_dir.
+  Records: review-code 01.
+  **Layman:** Perch's memory file is written less carefully than its settings file, against what its security notes promise.
+  Kind: security.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0164] **Pin the stable AUR package's tarball digest instead of SKIP.**
+  packaging/aur/PKGBUILD:42 `sha256sums=('SKIP')` at pkgver=2.0.2. The comment at :38-41
+  ("SKIP while pkgver is a placeholder … release flow rewrites this") is
+  false; packaging/aur/README.md says nothing rewrites it. Fix: real sha256
+  in PKGBUILD and .SRCINFO, add both to .claude/bump.json/cut-release, fix
+  the comment. MEDIUM (code) / HIGH (readability). Records: review-code
+  lane 12, review-readability lane 12.
+  **Layman:** An Arch user installing Perch gets no check that the download is the genuine release.
+  Kind: security.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0165] **Pin and hash-check the AppImage runtime stub.**
+  packaging/appimage/build.sh:84-88 curls type2-runtime
+  `releases/download/continuous/runtime-x86_64`, then `chmod +x`, no hash.
+  Fix: pin a tagged runtime release and verify its sha256 before use (as
+  generate-pip-sources.sh pins its generator to a commit). Docs:
+  docs/10-packaging.md § Runtime stub. MEDIUM. Record: review-code lane 12.
+  **Layman:** Every AppImage release includes a piece downloaded from a moving upstream link with no check that it is the expected file.
+  Kind: security.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0166] **Bump ESLint to clear the minimatch ReDoS advisory.**
+  GHSA-g3hv-75wg-m249 (minimatch 7.0.0-11.0.0, moderate) via eslint
+  10.11.0 → @eslint/config-array (package.json `"eslint": "^10.11.0"`).
+  Fix: eslint ≥ 10.15 (and globals 17.14) and refresh package-lock.json.
+  Dev-only. Record: check-dependencies.
+  **Layman:** A developer-only lint tool pulls in a library with a known flaw; users are not affected.
+  Kind: security.
+  Source: review-debt-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0186] **Make Perch and its KWin script accept only each other, and keep window titles out of the log.**
+  MEDIUM (calibrated). service.py:264 ScriptReady pins whoever calls
+  first; export() runs before the script loads and reset_script_sender()
+  reopens the gap after each KWin restart. Remedy: accept only the
+  current owner of org.kde.KWin (GetNameOwner) - check live that
+  callDBus comes from KWin's own connection. main.js:15 sends every
+  event to whoever owns the well-known name (squattable after a crash):
+  pass Perch's unique name via readConfig(). service.py:323 logs the raw
+  CommandDone payload and backend.py:414/:437 put result!r (titles) into
+  BackendError text; no handler-level redaction exists - use
+  redact_payload. Records: review-code lanes 05, 07.
+  **Layman:** Another program on your desktop could pretend to be Perch's KWin helper, or listen to the window titles it sends.
+  Kind: security.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
 ### Bugs
+
+- 📋 [PERC-0116] **Settings: validate the edited config before saving, and keep the Profiles page's layout list current.**
+  HIGH. dialog.py:1197 `del self._layouts[name]`; ProfilesPage
+  _available_layouts frozen at open (:1464); _commit_and_save writes
+  staged with no validation (:2730). Remedy (dialog half): validate_text
+  on the staged document before _save and show the error; refresh or
+  refuse when a referenced layout is deleted/renamed. Area A files
+  config/edit.py rename/delete and writer .bak rotation. Records:
+  review-code lane 10 + synthesis, readability §3.
+  **Layman:** Deleting or renaming a layout a profile uses can make Perch quietly throw away your save the next time it starts.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0117] **Re-running the setup wizard from Settings leaves the dialog holding a stale document.**
+  MEDIUM. dialog.py:2637 refreshes _loaded_digest only; the document
+  parsed at open is kept, so the next OK writes it back over the
+  wizard's [general] write with no on-disk warning. Remedy: also
+  self._state.document = self._load_doc(self._config_path).
+  Records: review-code lane 10.
+  **Layman:** Changing Start at login in the wizard and then saving any other setting can undo the wizard's change.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0118] **Swapping layout or profile names in one Settings session makes the save fail.**
+  MEDIUM. Layouts: dialog.py:1336 renames one at a time, so A->B with
+  B->A hits rename_layout "already exists". Profiles: :1875
+  set_profile_field checks name/topology uniqueness mid-save. Remedy:
+  two passes via temporary keys/values. Records: review-code lane 10,
+  readability §3.
+  **Layman:** Swapping the names of two layouts or two profiles is refused with a technical error.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0119] **Settings → Windows: Save/Forget last-seen take effect even when you press Cancel.**
+  MEDIUM. dialog.py:618 record_window and :632 forget_window change
+  the StateStore on click (it sets _dirty; the reducer flushes later).
+  Docstring :303-304 and docs/08-ui.md say Cancel leaves it untouched.
+  Remedy: queue the actions and apply them in commit(). Records:
+  review-code lane 10, readability lane 10 HIGH + §3.
+  **Layman:** Pressing Cancel does not undo saving or forgetting a window's position.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0120] **Importing a config is not applied until Perch restarts.**
+  MEDIUM. dialog.py ~2394 _on_confirm_import writes and closes the
+  window but never emits saved, so app.py _on_saved/_apply_saved_config
+  never runs. Remedy: emit ConfigDialog.saved before closing. Add a
+  test that import takes effect live. Records: review-code lane 10,
+  verify-delivery, readability §3.
+  **Layman:** After importing settings, Perch keeps using the old ones until you restart it.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0121] **Settings can edit the wrong rule when config.toml is broken and Perch loaded the backup.**
+  MEDIUM. dialog.py:2508 builds pages from `config` (app.py:570
+  load_or_create, which falls back to .bak) but parses the document
+  from config.toml; Rules/Exclusions/Profiles edit by index. Remedy:
+  build _DialogState.config from the document (validate_text), or
+  refuse edit mode when they differ. Pairs with the parse-error
+  banner item. Records: review-code lane 10.
+  **Layman:** If your settings file is damaged, deleting or moving a rule in Settings could change a different rule.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0122] **Layout entry editor accepts monitor/desktop values the config loader rejects.**
+  MEDIUM. entry_editor.py:242-252 takes any int or string; parse_monitor
+  / _parse_desktop (core/actions.py) reject negatives, monitor "all",
+  desktop strings other than current/all. Remedy: run those parsers in
+  value() and raise their message as ValueError. Also match_editor.py
+  :159-160 does not strip app_id/wm_class (pid is stripped). Records:
+  review-code lane 11, readability §3.
+  **Layman:** Typing an invalid monitor or desktop in a layout entry can save a settings file Perch then refuses to load.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0123] **Re-running the setup wizard blocks Perch on a synchronous D-Bus probe.**
+  MEDIUM. onboarding.py:119 calls sni_host_available() (sdbus_block)
+  when have_host is None; dialog.py ~2624 passes none while the qasync
+  loop is live, against ui-standards §Async. Remedy: run the probe off
+  the loop (asyncio.to_thread) before opening the wizard and pass
+  have_host/gnome in. Records: review-code lanes 11 and p7.
+  **Layman:** Opening the setup wizard again from Settings can freeze Perch briefly, delaying window restores.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0124] **Make rule/exclusion reordering, the wizard's link and two labels usable from the keyboard.**
+  MEDIUM. dialog.py:725 and :845 reorder only by drag (InternalMove);
+  add Move up/down buttons or Ctrl+Up/Down as the Layouts page has.
+  onboarding.py:293 link label lacks TextBrowserInteraction. LOW:
+  QLabel at dialog.py:1046 (Description) and :393 (Preset) have no
+  buddy/accessible name. Records: review-code lanes 10 and 11.
+  **Layman:** People who cannot use a mouse cannot reorder rules or open the wizard's help link.
+  Kind: accessibility.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0125] **Fix the small Settings dialog defects found on 2026-11-30.**
+  LOW, dialog.py: failed profile delete only logged, save reports
+  success (:1858); apply task ref overwritten on double click, other
+  exceptions unreported (:609); override with no layouts gets
+  layout=None (:2102); Windows-only dirty rewrites config.toml (:2677);
+  message boxes auto-detect rich text (:2301, :2339; use PlainText);
+  windows_model.py:198 tooltip returns the raw window title (escape
+  it). Records: review-code lane 10/11, readability §3.
+  **Layman:** A handful of small Settings glitches, such as a failed delete that still says it succeeded.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0126] **Tray and hotkey widget: exclusive layout ticks, literal ampersands, bare key keeps the old binding.**
+  LOW. tray.py:213-225 layout actions are independent checkables:
+  clicking the active one unticks it; use an exclusive QActionGroup.
+  tray.py:218/:246/header put names raw into QAction text (& becomes a
+  mnemonic): escape &&. key_capture.py:124 self.clear() on a bare key
+  emits accelChanged("") and deletes the existing binding; restore the
+  previous sequence. The tray state feed from the reducer (app.py) is a
+  separate item. Records: review-code lane 11.
+  2026-11-30 (area B): the app.py half, feeding reducer
+  profile/layout/pause state to the tray, is PERC-0219.
+  **Layman:** The tray's layout list can show nothing ticked, and names with '&' display wrongly.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0127] **Translate the untranslated UI strings found on 2026-11-30.**
+  LOW. dialog.py: theme combo raw values (:224, docs say Auto/Light/
+  Dark), preset names (:527), "<empty>" (:890), ConfigEditError text
+  (:1829, edit.py). tray.py:97 header f-string. match_editor.py:90-94,
+  143, 146, 171, 194, 196. rules_model.py:66, 98, 110. onboarding.py
+  :118/153/185 pass the context via a variable, so lupdate skips them
+  ("Tray icon visible" absent from perch_en.ts). Records: review-code
+  lanes 10/11, readability lane 11 + §3, verify-delivery.
+  2026-11-30 (area B) adds two: __main__.py:190 the 'already running'
+  dialog is built before install_translators runs (only in app.main) -
+  install them in cli() after QApplication; autostart.py:200 the portal
+  'reason' string shown in the permission dialog is not wrapped for
+  translation. Records: review-code lane 04.
+  **Layman:** Some words in the tray, settings and setup wizard would stay in English even with a translation installed.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0128] **Remember which rule or layout last placed each window, so a title change does not pull it back.**
+  HIGH. core/reducer.py `_evaluate_all_open_windows` never sets
+  `_applied_source` (only handle_window_opened does), so the next title
+  change re-applies the layout; a contested-entry loser gets the entry and
+  lands on the winner. Also reducer.py ~:182 pops the source on any non-apply
+  decision, so a title-regex rule re-pulls on every tab switch away and back.
+  Fix: record the source per executed decision in the pass (layout source for
+  losers); pop only on close. Breaks docs/07 §Reactive evaluation, docs/09
+  §Apply semantics step 2. Regression tests in tests/core/test_reducer.py.
+  Records: review-code 01 (H + M).
+  **Layman:** After you pick a layout or reapply rules, switching a browser tab can yank windows back, even onto each other.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0129] **Choosing a layout, or (none), moves only that layout's windows.**
+  MEDIUM. core/reducer.py activate_layout -> reapply() re-evaluates every
+  window with USER_TRIGGER (rules + last-seen). docs/09:70-71: "(none) — no
+  windows are moved"; "others are not touched". Fix: on activation execute
+  only decisions whose source is layout:<name>; on (none) execute nothing.
+  Records: review-code 01.
+  **Layman:** Picking "(none)" or a layout from the tray also re-runs every rule and restore, moving windows the layout does not cover.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0130] **Run one apply pass at a time and finish a pass a monitor change interrupts.**
+  MEDIUM x3, core/reducer.py. (a) recompute_topology stores _topology_key
+  before `await self.reapply()`; a later output event cancels the task
+  mid-pass and the replacement returns early (same key), so the pass never
+  completes. (b) passes are not serialised: _skipped_entries is shared and
+  reset by another pass's finally; docs/01 §Failure modes promises abort. (c)
+  `self._windows[window.id] = window` after awaits re-inserts a window closed
+  mid-pass; _is_first_of_app then treats later windows of that app as
+  secondary, and _windows leaks. Fix: one pass task at a time, local skipped
+  list, store key after the pass, skip ids closed during the pass.
+  Records: review-code 01 (3 M), perf p1 PQ2.
+  **Layman:** Docking or undocking while windows are being placed can leave them half-arranged, or make Perch forget an app's windows until restart.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0131] **Expire Perch's own geometry echo so a later user move is not dropped.**
+  MEDIUM. core/reducer.py _set_geometry_safe arms _expected_geometry; it is
+  consumed only by an exactly-equal geometry_changed (~:265). A set to the
+  current geometry sends no echo, so it stays armed and the user's later
+  restore to that rectangle is dropped. Fix: clear the expectation on the
+  first geometry_changed for that window, matching or not (or after a
+  timeout). docs/07 §Feedback-loop prevention. Records: review-code 01.
+  **Layman:** Sometimes Perch ignores you putting a window back to its old size and reopens it maximised.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0132] **Stop two state.json writes running at once at shutdown.**
+  MEDIUM. core/state_store.py flush runs _write_atomically in a thread;
+  Reducer.stop() calls flush() without awaiting or cancelling the debounced
+  _flush_task. Both share state.json.tmp, so an interleaving leaves no
+  state.json and a corrupt .bak. Fix: asyncio.Lock around flush; stop()
+  awaits/cancels _flush_task first. Records: review-code 01.
+  **Layman:** Quitting at the wrong moment can wipe every remembered window position, backup included.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0133] **Make a damaged state.json fall back to its backup in every case, and keep the backup good.**
+  core/state_store.py load(): (M) non-UTF-8 file raises UnicodeDecodeError,
+  not caught (~:244), so .bak is skipped and the next flush rotates the bad
+  file over it; (L) non-string last_seen raises TypeError in _evict_stale;
+  (L) WindowRecord.from_json never type-checks geometry ints (Geometry does
+  not validate); (L) schema_version <= 0 raises StateMigrationError, latches
+  read-only and logs "newer file"; (L) after a .bak fallback the first flush
+  rotates the corrupt primary over the good .bak. Fix: catch ValueError and
+  TypeError, type-check records, treat <1 as malformed, skip rotation after
+  fallback. docs/02 §Atomic writes. Records: review-code 01, readability 01.
+  **Layman:** A damaged memory file can make Perch forget everything and then overwrite the good backup.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0134] **Save the active profile and layout promptly whenever they change.**
+  LOW. core/reducer.py copies active names into the store at four sites
+  (start, recompute_topology, activate_layout, set_config) and they drifted:
+  only two call mark_dirty(), so set_config's change waits for an unrelated
+  save. Also state_store._evict_stale sets _dirty without scheduling a write
+  (docs/02 §Retention says it schedules one). Fix: one private sync method
+  that calls mark_dirty(); call mark_dirty() on eviction.
+  Records: readability 01 (M + lead), review-code 01 (L).
+  **Layman:** After editing settings, the active layout may not be saved until Perch quits.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0135] **Let a user snap preset that reuses a built-in name win everywhere.**
+  core/resolver.py:186 _resolve_preset_reference checks BUILTIN_PRESETS
+  first; _resolve_snap (~:305) checks the user's [snaps] first, as snaps.py
+  promises ("can shadow"). So geometry = "left-half" uses the built-in and
+  snap = "left-half" the user's. Fix: one lookup, user first, used by both;
+  regression test in tests/core/test_resolver.py. Records: readability 01
+  (HIGH), confirmed by orchestrator.
+  **Layman:** A snap you define with a built-in name like left-half is used by one setting and ignored by another.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0136] **Search title patterns with the same rules they were checked with.**
+  MEDIUM. core/matching.py _bounded passes re flags to regex.compile; re.ASCII
+  (256) is regex.VERSION1. Probed: "(?a)[[]" compiles with re, raises
+  regex.error under regex; _title_matches catches only TimeoutError. Fix: map
+  flags explicitly, add regex.V0, compile with regex at parse time and store
+  it on MatchPattern (also ends the 256-entry LRU thrash past 256 patterns,
+  perf P3, and the unexplained UNICODE mask comment). Records: review-code 02,
+  perf p1, readability 02.
+  **Layman:** Some valid-looking title rules can crash matching on every window event.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0137] **Reject an empty title pattern instead of matching every window.**
+  MEDIUM. core/matching.py _parse_title accepts ""; is_empty() is then false,
+  so match = { title = "" } bypasses the catch_all guard (rules.py:96,
+  layouts.py:147) and matches all windows. docs/07 §Validation rejects "".
+  Fix: raise "<prefix>.title must not be empty". Records: review-code 02.
+  **Layman:** A blank title in a rule silently applies that rule to every window.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0138] **Reject misspelled keys in profile overrides.**
+  core/profiles.py _parse_override has no unknown-key check (e.g. window for
+  windows gives an empty override); parse_profiles checks unknown keys only
+  after parsing every field. Fix: known = {layout, windows} check, and move
+  parse_profiles' check to the top like the sibling parsers.
+  Records: review-code 02 (raw M), readability 02 (Q5).
+  **Layman:** A typo in a monitor profile's override silently turns the override off.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0146] **Keep profile references valid when a layout is renamed or deleted, and refuse to write a config the loader rejects.**
+  HIGH. config/edit.py rename_layout/delete_layout (~:232-266) leave
+  [[profiles]].default_layout and [[profiles.override]].layout naming the old
+  layout; set_profile_field("default_layout") never checks the layout exists;
+  set_profile_field(..., None) deletes required name/topology. schema.py
+  :246-252 rejects the result. Fix: rewrite or refuse dangling references,
+  reject None for name/topology, and validate tomlkit.dumps(doc) with
+  validate_text inside the write path. Dialog half: PERC-0116.
+  Records: review-code 03 + 10 + synthesis theme, readability 03 leads.
+  **Layman:** Renaming or deleting a layout a monitor profile uses can make Perch silently undo your save next start.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0147] **Never rotate a config that fails validation over the last good backup.**
+  HIGH. config/writer.py ~:81 `os.replace(target, bak)` is unconditional.
+  When the primary fails the schema, the loader serves .bak but the dialog
+  and wizard edit the primary document; the save rotates the broken primary
+  over .bak and both now fail (ConfigError). Contradicts loader.py:9-10 and
+  docs/02 §Atomic writes. Fix: skip rotation when the current target does
+  not validate. Related: PERC-0121. Records: review-code 03.
+  **Layman:** Saving settings after a hand-edit mistake can destroy the only good copy of your settings.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0148] **Look for a symlinked config's backup where the writer puts it.**
+  MEDIUM. config/writer.py:57-61 rotates .bak beside the resolved target;
+  loader.py uses paths.config_backup_file() beside the link. A corrupt
+  dotfiles config never reaches its .bak, and in the crash window the
+  dangling link makes load_or_create seed defaults into the target. Fix: the
+  loader derives the backup from realpath(primary) and treats a dangling link
+  as missing-primary-with-backup. Records: review-code 03.
+  **Layman:** If your settings file is a link into a dotfiles folder, a crash at the wrong moment can replace your settings with defaults.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0149] **Check that every byte of config.toml was written, and do not report a saved file as unsaved.**
+  config/writer.py:75 ignores os.write's return (MEDIUM: a short write
+  installs a truncated config and rotates the good copy away). writer.py:91
+  directory fsync failing after os.replace raises, so the dialog says "not
+  saved" and later shows a false changed-on-disk prompt (LOW). Fix: loop or
+  use a file object and raise on short write; log a dir-fsync failure
+  instead of raising. Records: review-code 03.
+  **Layman:** On a nearly full disk Perch could save a cut-off settings file and lose some of your rules.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0150] **Let Settings edit a layout whose windows are written as an inline array.**
+  MEDIUM. config/edit.py ~:377 asserts windows is an AoT. Probed: tomlkit
+  parses `windows = [ {match = ...} ]` as Array, so every per-entry mutator
+  fails ("Could not apply your changes"); under python -O the assert
+  vanishes and a Table is appended into the Array. Fix: accept Array
+  (append inline tables) or raise ConfigEditError naming the layout.
+  Records: review-code 03.
+  **Layman:** A layout you typed by hand in one valid style cannot be edited in Settings.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 💭 [PERC-0151] **Decide how adding a [general] key affects running an older Perch on the same config.**
+  MEDIUM. config/schema.py:114-122 rejects unknown [general] keys but adding
+  a key (onboarding_completed) did not bump schema_version, so a downgrade
+  sees "corrupt", falls back to .bak and the next save rotates the newer
+  config away. Decision needed: bump schema_version with a no-op migration
+  per added key, or document in docs/02 §Versioning that additive keys break
+  downgrade. Records: review-code 03.
+  **Layman:** Going back to an older Perch version can make it treat your newer settings as damaged.
+  Kind: investigate.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 💭 [PERC-0152] **Decide how a migrated config reaches disk before the first real migration lands.**
+  LOW, latent (registry empty). config/migrations/__init__.py: migrations
+  are dict->dict over tomllib output, but the dialog edits the unmigrated
+  tomlkit document, so docs/02's "written back when the user makes a change"
+  has no implementation; a step raising other than MigrationError escapes as
+  a traceback (loader.py:67-73). Module docstring :7-8 claims otherwise and
+  counts "version 1". Decision: migrate the tomlkit document, or state that
+  saves keep the on-disk form. Records: review-code 03, readability 03.
+  **Layman:** A future settings-format upgrade would never be saved and would rerun at every start.
+  Kind: investigate.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0167] **local_CI.sh: build each matrix venv from the main checkout and fix the small shellcheck items.**
+  local_CI.sh:191 `local ver="$1" dir="…/py$ver"` (SC2318) reads the caller's
+  $ver. :196 `uv pip install -e .` runs from the throwaway pre-push worktree,
+  so .venvs/py3.* point at a deleted src (seen 2026-11-30); concurrent gates
+  also repoint each other's .venvs. Also :47 `cd` without `|| exit`
+  (SC2164), :91 YELLOW unused (SC2034), :219-222 says the 600 s cap mirrors
+  ci.yml (15 min). Records: check-code, review-code lane 12.
+  **Layman:** The pre-push check can leave its test environments broken after it runs, so the next run fails for no real reason.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0168] **flatpak-build.sh: write the release bundle only after the smoke checks pass.**
+  packaging/flathub/flatpak-build.sh:93-99 runs `flatpak build-bundle` before
+  the install and the three smoke checks; on failure `set -e` exits leaving
+  dist/…flatpak. Fix: bundle after smoke 3/3, or trap-delete $BUNDLE. Also
+  LOW perf: :102 a second `flatpak-builder --force-clean --install` pass
+  could install from $REPODIR instead (measure first). MEDIUM. Record:
+  review-code lanes 12 and p8.
+  **Layman:** A failed Flatpak build can leave a release file behind that looks fine to upload.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0169] **aur.sh: stop on a failed clone, push HEAD:master, and fix its false messages.**
+  packaging/submit/aur.sh:84 `git clone … 2>/dev/null` treats any failure
+  as "repo missing" and builds an unrelated repo; :119 `push -u origin
+  master` fails where init.defaultBranch=main (use HEAD:master); :101-102
+  promises an identity fallback that does not exist; :74 warning claims a
+  version check that perch-git skips. MEDIUM. Records: review-code lane 12,
+  review-readability lane 12 (HIGH for :101).
+  **Layman:** The Arch submission script can hide a real connection error and fail on its first push.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0170] **AppImage self-containment check: include libQt6Network.**
+  packaging/appimage/build.sh:124 `for lib in Core Gui Widgets DBus` omits
+  Network, yet src/perch/instance.py:19 imports PySide6.QtNetwork. Fix: add
+  Network to the loop and to docs/10-packaging.md § Verification, which
+  lists the same four. MEDIUM. Record: review-code lane 12.
+  **Layman:** A broken AppImage missing a networking library could still pass the release check.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0171] **Build translations in the RPM and AUR packages, or stop claiming they ship.**
+  packaging/rpm/perch.spec:162-163 `lrelease-qt6 … || pyside6-lrelease … ||
+  true` with neither tool in BuildRequires. packaging/aur/PKGBUILD:78-84 and
+  perch-git/PKGBUILD:95 install translations/*.qm, but .gitignore excludes
+  *.qm, so the archive never has them; the comment there is false. Only
+  perch_en.ts exists today. LOW. Records: review-code lane 12,
+  review-readability lane 12.
+  **Layman:** The Linux packages would silently ship without translations once any exist.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0172] **Small packaging-script fixes: exec in the AppImage entrypoint, quoting, stale generator.**
+  - packaging/appimage/entrypoint.sh:20 no `exec`: bash stays as parent and
+    takes signals.
+  - packaging/appimage/build.sh:94 unquoted `$WORK` (SC2086).
+  - packaging/flathub/generate-pip-sources.sh:68 a GEN_REF bump without
+    REFETCH=1 silently runs the cached old generator; :64 hint hard-codes
+    .venv/bin/python, not $PYGEN.
+  LOW. Records: review-code lane 12, check-code, readability lane 12.
+  **Layman:** Minor packaging script slips that could cause odd behaviour when building or stopping the AppImage.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0173] **Project hooks: run the pinned ruff and drop stale history and paths.**
+  .claude/hooks/python-post-edit.sh:31 runs ruff from PATH: here
+  ~/.local/bin/ruff 0.17.4, while .venv has the pinned 0.16.4 (<0.17).
+  Prefer .venv/bin/ruff; say on stderr when none is found; :29-30 milestone
+  history. docs-drift-check.sh:13 "Phase 0–3" history; :29 pattern includes
+  a `perch/` dir that does not exist (CLAUDE.md names it too). SC2001 in
+  both. Records: review-code lane 12, readability lane 12, check-code.
+  **Layman:** The automatic lint check after each edit uses a different ruff version than the project's own.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0174] **intent_dispatch_audit: catch `pass` and other empty handlers, and fix its docs.**
+  tools/intent_dispatch_audit.py:159-184 counts `pass`, a bare `return`,
+  and `_log.info(...)` as real work; :217-244 does not flatten `try*` or
+  `async with`. :150 reports `case A() | B()` / `case A() as x` as missing
+  (false alarm); :124-128 rejects an async dispatcher with a misleading
+  message. Docstrings :44-47 (no .set()/.clear() special case), :49 and
+  ci.yml:73 ("exit code is finding count"; it is 1), :162-164. MEDIUM.
+  Records: review-code lane 13, readability lane 13.
+  **Layman:** The check meant to catch tray menu items that do nothing would miss some of them.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0175] **ci_lockstep_check: ignore commented-out labels and see `uses:` checks.**
+  tools/ci_lockstep_check.py:86 RUN_LABEL matches raw text, so `#  run
+  "mypy ($ver)" …` counts as present; labels are compared by name only.
+  :110 skips every `uses:` step as setup, so a lint action added to ci.yml
+  needs no local counterpart. Fix: strip comments before matching; report
+  unknown `uses:` steps. MEDIUM. Record: review-code lane 13.
+  **Layman:** The check that keeps the local pre-push test in step with online CI can say all is well when a check is missing.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0176] **docs_check: report missing listed files and slug anchors the way GitHub does.**
+  tools/docs_check.py:119/:145 skip a listed-but-missing file silently and
+  :167-168 still print len(SCANNED). :137 slugs the link's anchor too and
+  :98 strips `_`, so bad anchors pass. :110 counts headings inside code
+  fences and adds no -1/-2 suffix for repeats. :82 rule named "pre-3.12"
+  matches 3.11 only. :43-44 comment garbled. MEDIUM. Record: review-code
+  lane 13, readability lane 13.
+  **Layman:** The documentation link checker can miss broken links and claims to check files it skipped.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0177] **version_lockstep_check: check every version on a matching line.**
+  tools/version_lockstep_check.py:104 reads only `m.group(1)`, so the second
+  {NEW} slot in the .SRCINFO `source =` line is never checked for
+  staleness (question 1 covers it today). Fix: check `m.groups()`. LOW.
+  Record: review-code lane 13.
+  **Layman:** The version consistency check can miss an old version number left in a package file.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0178] **install-gnome-extension.py: replace a symlinked or partial install safely.**
+  scripts/install-gnome-extension.py:63-66 `shutil.rmtree(target)` raises on
+  a symlink, a dangling symlink then fails at copytree, and remove-then-copy
+  leaves a partial extension on failure. :42 hand-builds the path and accepts
+  a relative XDG_DATA_HOME, which perch.paths.xdg_base ignores. Fix: unlink
+  symlinks, copy to a sibling temp dir then os.replace; use xdg_base. LOW.
+  Records: review-code lane 13, readability lane 13.
+  **Layman:** Reinstalling the GNOME extension with --force can crash or leave a half-copied extension.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0179] **Give `npm run lint` the same paths the gate lints.**
+  package.json:8 `"lint": "eslint"` has no path and eslint.config.js no
+  `ignores`: a bare run (2026-11-30) gave 115 errors from .venv, .venvs,
+  .audit, packaging/flathub/.build and experiments/. local_CI.sh:166 names
+  the two src dirs, so the gate is unaffected. Fix: name those dirs in the
+  script or add ignores. LOW. Record: readability lane 07 (lead).
+  **Layman:** Running the project's lint command by hand floods the screen with errors from files that are not Perch's.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0180] **Bring dependencies and CI versions up to latest stable, and record the remaining caps.**
+  Per check-dependencies 2026-11-30: ruff `<0.17` ceiling's retest has
+  fired (0.17.6 out); CI matrix lacks 3.15; release.yml python "3.12" with
+  no reason; ubuntu-24.04 runners (26.04 exists); setup-python v7.0.0
+  (v7.1.0); globals 17.12; Flatpak pip sources tomlkit/regex. PyYAML,
+  types-PyYAML, requirements-parser `<N` caps missing from
+  docs/dependency-policy.md §5, whose "none behind" line is stale.
+  **Layman:** Some development tools and the test setup are behind the newest versions, which the project's own rules forbid.
+  Kind: audit-fix.
+  Source: review-debt-2026-11-30.
+  Lanes: packaging.
+
+- 💭 [PERC-0185] **Check whether the AppImage bundles libGL, and whether a detached Flatpak build works.**
+  Unverified review-code open questions. (1) harvest-libs.sh EXCLUDE lists
+  libGLU/libdrm/libglapi/libgbm but not libGL.so.1, libEGL.so.1 or
+  libGLX.so.0, while docs/10-packaging.md says libGL must not be bundled.
+  (2) flatpak-build.sh:48 sets BRANCH=HEAD on a detached checkout; unknown
+  whether flatpak-builder accepts it. Decision needed: inspect a built
+  AppImage's usr/lib and try a detached LOCAL build.
+  **Layman:** Two packaging doubts nobody has tested yet; either could break graphics or a release build.
+  Kind: investigate.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0187] **Fix the KGlobalAccel hotkey provider: wrong method signatures and the wrong signal interface.**
+  HIGH (CRITICAL once wired). Verified vs kf6_org.kde.KGlobalAccel.xml.
+  hotkeys.py:200 setShortcutKeys declared asaib->ai; real as a(ai) u ->
+  a(ai) (KF6 6.8.3: 'No such method'). :214 globalShortcutPressed is on
+  org.kde.kglobalaccel.Component (/component/perch), not
+  org.kde.KGlobalAccel. :209 unregister declared as->(); real ss->b, and
+  failures log at DEBUG only (:296/:336). Also check whether doRegister
+  must precede setShortcutKeys (live). Regression test against the
+  real XML signatures. Records: review-code lane 06, verify-delivery.
+  **Layman:** On KDE, a hotkey you set could never be registered or fire, even once hotkeys are wired up.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0188] **Fix the portal hotkey provider: bind all shortcuts in one call, close the probe session, translate key names.**
+  MEDIUM. hotkeys.py:573 BindShortcuts once per hotkey on one session;
+  GlobalShortcuts.xml: 'can only attempt bind shortcuts of a session
+  once' - bind the whole set, new session to change it. :676 probe
+  never closes its session (docstring says it does). :429 Qt names
+  (Esc, PgUp, Del, Backspace) passed unchanged; portal wants xkb keysyms
+  - add a map (portal matching rules unverified). :757 only
+  BackendDisconnectedProvider falls back to KGlobalAccel; any other
+  portal error fails the whole KWin start (wrapped to BackendUnavailable,
+  backend.py:200) - fall back on Exception. Records: review-code lane
+  06, readability lane 06.
+  **Layman:** In the Flatpak, only the first hotkey could ever work.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0189] **Hotkey providers: no double firing after a second start, a back-off that resets, and Ctrl++ accepted.**
+  MEDIUM. hotkeys.py:278 start() overwrites _signal_task without
+  cancelling it (backend.py re-calls start on a supplied provider), so
+  every press fires twice; make start() idempotent. :372 pump back-off
+  never resets after a healthy run. :117 parse_accel rejects a trailing
+  '+', so the translator's Ctrl++ branch (:419-432) is unreachable; one
+  shared accelerator reader would stop the three copies drifting (see
+  the readability item). Records: review-code lane 06, readability
+  lane 06 HIGH + §3.
+  **Layman:** A hotkey could fire twice, stay dead for 30 seconds after a hiccup, or refuse the plus key.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0190] **Keep KWin backend errors inside the backend error family.**
+  HIGH. backend.py:374 unwrap_ok raises CommandError (RuntimeError) from
+  list_windows/get_active_window/list_outputs; service.py:165 raises
+  builtin TimeoutError; decode_window_info KeyError/ValueError/TypeError
+  escape get_window. Core catches only BackendError. service.py:145
+  reset_completion_state cancels futures on KWin loss, so callers get
+  CancelledError: use set_exception(BackendDisconnected). backend.py:714
+  _reconcile_outputs misses TimeoutError. Remedy: one _call() helper
+  mapping all three. Records: review-code lane 05, readability §3.
+  **Layman:** If KWin hangs or restarts, a layout or snap in progress could silently stop part-way.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0191] **KWin: diff outputs in one place and send output events before window events that name them.**
+  MEDIUM. backend.py:711 each _reconcile_outputs snapshots self._outputs,
+  which every list_outputs call (also set_geometry :513) rewrites: two
+  quick OutputsChanged emit output_added twice, or a refresh in between
+  hides the change. :706 output signals go out after a round trip while
+  WindowGeometryChanged naming the new output is emitted at once,
+  against docs/03 §Event ordering. Remedy: one coalescing reconcile
+  diffing against a last-emitted map; hold window events naming an
+  unknown output. Records: review-code lane 05.
+  **Layman:** Plugging in a monitor could be missed or reported twice, so the wrong profile might be chosen.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0192] **Notice when the KWin script stops polling while KWin stays up, and reload it.**
+  MEDIUM. Only an org.kde.KWin owner change is watched (backend.py:263).
+  main.js:423 re-arms the long poll only inside the success callback;
+  if KWin's callDBus skips the callback on an error reply (unverified),
+  one failed PollCommand ends command delivery for good. service.py:163
+  queue then grows unbounded. Remedy: Python treats no PollCommand
+  within POLL_CEILING_SECONDS + margin as lost and reloads; script-side
+  watchdog timer re-polls. Records: review-code lanes 05, 07.
+  **Layman:** If Perch's helper inside KWin stops, Perch keeps saying it is connected while nothing works.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0193] **KWin script: no events for a window after it closes, and report late app ids as soon as they arrive.**
+  MEDIUM. main.js:131 WM_CLASS retry sends WindowAdded even if the
+  window closed; :155 pending geometry timer fires after WindowRemoved
+  (emitWindowRemoved :138 does not stop it). :130 fixed 1000 ms wait,
+  no re-check, and per-window signals (:455-461) reach Python before
+  WindowAdded. :30 each QTimer is never freed or referenced (leak or
+  early GC; owner unverified). :430 empty batch [] reported malformed.
+  Python on_window_geometry_changed emits for unseen ids. Records:
+  review-code lanes 07, p4; readability §3.
+  **Layman:** Short-lived windows like splash screens can leave ghost entries, and some apps are restored a second late.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0194] **KWin backend loose ends: stop() keeps the bus name, a stale window cache, and a command lost to an invalidated poll.**
+  LOW. backend.py:315 stop() never releases the bus name (docs/05
+  §Lifecycle 2c). :766 same-process restart counts as success but the
+  name stays on the old connection; the PID compare never matches in
+  Flatpak. service.py:310 when get and invalidate finish together the
+  command goes to the dead poll - check invalidation first and requeue.
+  backend.py:680 _windows not cleared on KWin loss/reload, and
+  list_windows (:376) never prunes. Records: review-code lanes 05, p3;
+  readability §3.
+  **Layman:** Small internal leftovers that could make a restarted connection misbehave.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0205] **Restore X11 windows that set no _NET_WM_WINDOW_TYPE.**
+  x11/identity.py _read_window_type returns UNKNOWN when the
+  property is absent; core/exclusions.py is_main_window requires
+  NORMAL, so reducer logs "not remembering secondary window".
+  EWMH §5.6: absent type = DIALOG if WM_TRANSIENT_FOR, else NORMAL.
+  Fix in _read_window_type; the identity comment already cites this.
+  Regression test: an untyped xterm-class window is remembered and
+  restored. Severity HIGH. Records: verify-delivery (Restore on reopen
+  — X11).
+  **Layman:** On older X11 desktops, classic apps such as xterm are never remembered and always reopen in the default place.
+  Kind: review-fix.
+  Source: review-document-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0206] **Report X11 desktop moves and post-maximise geometry instead of hiding them in window_changed.**
+  x11/backend.py _on_property_notify compares the whole WindowInfo
+  (geometry, desktop) and writes the cache _on_configure_notify
+  diffs against. A _NET_WM_DESKTOP change only emits window_changed
+  (docs/03: not geometry), so it is never recorded; a maximise whose
+  state notify lands first swallows the later ConfigureNotify. Fix:
+  emit window_changed only for non-geometry fields; emit
+  geometry_changed when geometry/monitor/desktop differ. Same
+  pattern: hyprland/backend.py _on_window_event (desktop-only change
+  → window_changed). Test: desktop-only move is recorded. HIGH.
+  Records: review-code 08 H2, 09 low; verify-delivery (desktop).
+  **Layman:** On X11, moving a window to another virtual desktop is forgotten, so it reopens on the first desktop.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0207] **Dispatch X11 events that python-xlib queued during a reply wait.**
+  x11/backend.py _on_socket_readable drains only when the socket is
+  readable. Round-trips outside the drain (list_windows, get_window,
+  list_outputs, set_state read, close_window, grab sync, start's
+  priming) let python-xlib read events off the wire into its queue
+  (Xlib/protocol/display.py parse_response → event_queue.append), so
+  QSocketNotifier never fires for them. Fix: after each public
+  round-trip, schedule a drain (QTimer 0 ms) when the queue is
+  non-empty. HIGH. Records: review-code 08 H1.
+  **Layman:** On X11, Perch can miss a window opening or moving until something else happens on screen.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0208] **Make tray snap presets work on X11 by reporting the focused window.**
+  X11Backend has no get_active_window, so base.py raises
+  BackendUnsupported and app.py _snap_active_window only logs "does
+  not report focus". Fix: read root _NET_ACTIVE_WINDOW and return
+  the cached WindowInfo. Hyprland (hyprctl activewindow -j) and Sway
+  (focused con) lack it too; add them. Test: _snap_active_window
+  moves the focused window on X11 (none runs it today). HIGH.
+  Records: verify-delivery (Snap presets from the tray).
+  **Layman:** On X11 desktops, choosing a snap preset from the tray does nothing.
+  Kind: review-fix.
+  Source: review-document-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0209] **Keep X11 restore working when the server has no RandR.**
+  x11/outputs.py list_outputs returns [] without RandR, so windows
+  carry monitor "" and set_geometry raises UnknownOutput("no output
+  named ''") (backend.py set_geometry); reducer then skips placement.
+  docs/04 and CHANGELOG 1.2.0 promise non-geometry work continues.
+  Fix: synthesise one screen-sized output when RandR is absent (or
+  accept "" when no outputs exist). MEDIUM. Records: verify-delivery
+  (X11 without RandR).
+  **Layman:** On an X11 setup without monitor information, Perch starts but stops putting windows back.
+  Kind: review-fix.
+  Source: review-document-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0210] **Fix the X11 hotkey path's error leak, missing key names and lost grabs.**
+  x11/backend.py register_hotkey catches only HotkeyBusyError around
+  grab_hotkey; its HotkeyParseError (unknown keysym) escapes docs/03
+  §Errors. x11/hotkeys.py _KEY_ALIASES lacks Qt names Del, Ins,
+  CapsLock and punctuation ("," → 0). Replacement ungrabs the old
+  binding before the new one parses (:555 area). _teardown keeps
+  _hotkeys/_hotkey_lookup after stop. Latent until hotkeys are wired
+  (area B item). MEDIUM. Records: review-code 08 M1, lows.
+  **Layman:** On X11, some keyboard shortcuts fail with an internal error or silently stop working.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0211] **Harden X11 window-state and connection handling.**
+  x11/backend.py: (1) set_state(NORMAL) tests read_window_state,
+  which ranks MAXIMIZED over HIDDEN, so a maximised+minimised window
+  is not de-iconified; test _NET_WM_STATE_HIDDEN directly. (2)
+  _on_socket_readable on connection loss skips _teardown; stop() then
+  no-ops. (3) _reconcile_client_list treats a missing
+  _NET_CLIENT_LIST (WM restart) as empty → window_closed for all. (4)
+  ConfigureNotify during the 200 ms RandR debounce resolves monitor
+  against stale outputs (docs/03 ordering). (5) _NET_WORKAREA changes
+  ignored; comment at subscription says otherwise. MEDIUM/LOW.
+  Records: review-code 08 M2-M4, lows; Set B p5 PQ1.
+  **Layman:** On X11, a few edge cases leave windows minimised, report every window closed, or leak resources.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0212] **Pin the GNOME backend's D-Bus method names so it can reach the extension.**
+  mutter/backend.py proxy: no @dbus_method_async sets method_name=
+  (grep: 0), so sdbus calls ListWindows/Ping while extension.js
+  exports list_windows/ping; start() always raises
+  BackendUnavailable. The synthesis' sdbus probe confirmed. Fix: add
+  method_name="<snake>" to all eleven, as kwin/scripting.py does.
+  Test: proxy member names match the extension's introspection XML.
+  HIGH (calibrated). Part of PERC-0092. Records: review-code 09 C1.
+  **Layman:** On GNOME, Perch can never talk to its own Shell extension, even when it is installed.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: mutter.
+
+- 📋 [PERC-0213] **Port the GNOME extension's maximise calls to GNOME 49.**
+  extension.js _stateString calls w.get_maximized() and maximize/
+  unmaximize pass Meta.MaximizeFlags; metadata.json claims 48-50.
+  GNOME 49 porting guide (gjs.guide): get_maximized removed (use
+  is_maximized), flags dropped from maximize()/unmaximize(). Fix:
+  branch on Config.PACKAGE_VERSION or narrow shell-version. Also
+  check Meta.MonitorManager.get() still exists (unsettled). HIGH.
+  Records: review-code 07 H2.
+  **Layman:** On GNOME 49 and 50, Perch's extension breaks when it reads or changes a maximised window.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: mutter.
+
+- 📋 [PERC-0214] **Fix the GNOME extension's and backend's error handling and monitor names.**
+  extension.js: monitor name is get_display_name (collides on
+  identical monitors; use get_connector) at _describeWindow and
+  _describeMonitor; _getSettings outside try (throws, no schema);
+  JSON "null" request → TypeError; unknown desktop/monitor returns OK;
+  idle_add source not removed in disable; type default 'normal' moves
+  popups/tooltips (KWin maps unknown→unknown, popups→menu).
+  mutter/backend.py: sdbus errors after start untranslated, no
+  backend_disconnected; {ok:false} with no error = success; null
+  desktop TypeError aborts list_windows. MEDIUM/LOW. Records:
+  review-code 07, 09; readability 07.
+  **Layman:** On GNOME, identical monitors get confused and some failures are reported as success or crash the window list.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: mutter.
+
+- 📋 [PERC-0215] **Map Hyprland client monitor ids to output names.**
+  hyprland/backend.py client decoder sets monitor="" unless the
+  field is a string; hyprctl -j clients reports it as an integer id,
+  so every window has monitor "" (docs/03 says the output name).
+  Fix: map via the id field of hyprctl -j monitors. Upstream type
+  not re-fetched here (wiki 404); confirm on a live session. MEDIUM
+  (calibrated). Records: review-code 09 H3; verify-delivery lane 7.
+  **Layman:** On Hyprland, Perch cannot tell which monitor a window is on.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: hyprland.
+
+- 📋 [PERC-0216] **Fix Hyprland event ordering, background errors and desktop numbering.**
+  hyprland/backend.py: _spawn_bg tasks' exceptions never collected or
+  logged, not cancelled in stop(); _on_window_event diffs overlap
+  and share _windows with queries → duplicate/missing window_opened;
+  after EOF stop() returns early, leaking writer and tasks;
+  desktop_count = workspace count but current = id-1; unparseable
+  version bypasses the 0.40 floor; is_primary = focused monitor;
+  invalid-JSON error embeds clients stdout (titles). Fix: lock + done
+  callback; translate. MEDIUM/LOW. Records: review-code 09; readability
+  §3 (app.py copies).
+  **Layman:** On Hyprland, window events can arrive twice or out of order and errors vanish silently.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: hyprland.
+
+- 📋 [PERC-0217] **Make the Sway backend see floating windows and fail cleanly.**
+  sway/backend.py _prime_tree uses tree.leaves(); i3ipc's leaves()
+  keeps only type == "con", and Sway floating views are
+  "floating_con" → UnknownWindow. Walk descendants() + _is_managed.
+  set_geometry: "move position" fails on tiled windows after the
+  workspace/output moves applied (partial; raise BackendUnsupported
+  first). IPC loss after start undetected. current_desktop returns a
+  list index, windows use num-1. MEDIUM. Records: review-code 09.
+  **Layman:** On Sway, the only windows Perch can move are the ones it cannot see.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: sway.
+
+- 📋 [PERC-0219] **Feed the reducer's active profile, layout and pause state back to the tray.**
+  MEDIUM. Verified: app.py:101-103 seeds active_profile/active_layout
+  None and only _apply_saved_config (:122) and the backend-failure path
+  (:531) ever call controller.set_state; the reducer exposes no signal
+  for state changes. Remedy: reducer emits (or calls back) on
+  profile/layout/pause change; app.py updates TrayState. tray.py half
+  (exclusive ticks) is PERC-0126. Records: verify-delivery 'Tray shows
+  current state'.
+  **Layman:** The tray menu keeps showing 'idle / no layout' and old ticks after you choose a layout or unpause.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: app.
+
+- 📋 [PERC-0220] **Run the startup dialogs without blocking Perch's background work and its shutdown signal.**
+  MEDIUM. app.py:496 run_setup_wizard (and the AppIndicator hint :92)
+  call exec() inside the main() task. Probe (qasync): a task scheduled
+  before it, here the Flatpak portal task from autostart.sync_from_config
+  (:448), fails with 'Cannot enter into task' and never finishes; teardown
+  then waits on it. SIGTERM only sets close_event (:459), so a modal
+  survives logout (verify-delivery: wizard alive at 20 s, hint needed
+  kill -9). Remedy: open()+finished awaited, or sync after the modals.
+  Records: review-code lane 04, verify-delivery.
+  **Layman:** On first run in the Flatpak, start-at-login may never be set, and logging out while the setup wizard is open leaves Perch running.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: app.
+
+- 📋 [PERC-0221] **Do not let a failed autostart write stop Perch starting.**
+  MEDIUM. autostart.py:129 xdg_enable (and xdg_disable's unlink) catch
+  nothing; app.py:448 runs sync_from_config at startup outside any try,
+  and cli() catches only ConfigError. From _apply_saved_config (:125) the
+  same raise skips apply_theme. Remedy: catch OSError in sync() and log
+  at WARNING, as the portal path does. Records: review-code lane 04.
+  **Layman:** If your autostart folder cannot be written, Perch crashes at every launch.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: app.
+
+- 📋 [PERC-0222] **Log exceptions raised by tray menu actions to perch.log.**
+  MEDIUM. app.py:603 the controller.intent slot runs _handle_intent
+  synchronously; load_or_create() ConfigError in open_dialog (:570) and
+  _on_saved (:581), ensure_dir OSError in _open_in_file_manager (:379)
+  and ConfigDialog construction go to stderr only (no sys.excepthook).
+  Remedy: try/except Exception with log.exception in the slot.
+  Records: review-code lane 04.
+  **Layman:** A menu item that fails would do nothing, with no clue in the log file.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: app.
+
+- 📋 [PERC-0223] **Open the About box's link through the same path as other links.**
+  MEDIUM. app.py:298 rich-text QMessageBox; probe shows its label has
+  openExternalLinks()=True, so Qt opens the link itself, outside
+  hostenv.host_environment(), with the AppImage's LD_LIBRARY_PATH.
+  Remedy: setOpenExternalLinks(False) on the label and route
+  linkActivated through OpenUrl, or wrap box.exec() in
+  host_environment(). Records: review-code lane 04.
+  **Layman:** In the AppImage, clicking the link in About could crash your browser.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: app.
+
+- 📋 [PERC-0224] **App shell small fixes: early --settings requests, teardown intents, autostart path escaping, log before lock.**
+  LOW. app.py:601 --settings arriving before the slot connects is
+  dropped while the sender reports success; instance.py:100 a request
+  split across reads is dropped. app.py:614 no shutdown flag (docs/01
+  Teardown step 1): intents still dispatch during teardown. autostart.py
+  :102 newline in $APPIMAGE not escaped in Exec. __main__.py:98 second
+  copy configures the file handler before the lock and can roll over the
+  live log. app.py:528 a failed backend's status signals stay wired.
+  Records: review-code lane 04, readability §3.
+  **Layman:** Rare edge cases where a request is lost or a file is written slightly wrong.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: app.
 
 ### Promised features not yet built
 
 The docs promise these; the user ruled 2026-11-30 to build them rather than drop
 the promise.
 
+- 📋 [PERC-0109] **Build "Save current as new layout…" and "Manage layouts…" in the tray Layouts menu.**
+  Promised: docs/09-layouts-profiles.md §"Save current as layout" (the
+  steps it lists), docs/08-ui.md §Menu structure (both entries).
+  Verified: no such action in src/perch/ui/tray.py build_tray_menu;
+  layouts can only be typed in Settings -> Layouts. Manage layouts =
+  OpenConfigDialog("layouts"). User ruling 2026-11-30: build it.
+  Records: verify-delivery, review-code lane 11 (HIGH, tray.py:83).
+  **Layman:** You will be able to save where your windows are right now as a named layout, straight from the tray.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: ui, core.
+
+- 📋 [PERC-0110] **Build "Revert layout" for the current activation.**
+  Promised: docs/09-layouts-profiles.md "Revert layout" (held in RAM
+  within the same activation, dropped on quit). Verified: no revert
+  action in tray.py and the reducer keeps no pre-activation geometry.
+  Remedy: record each moved window's prior geometry on ActivateLayout;
+  a tray action restores them. User ruling 2026-11-30: build it.
+  Records: verify-delivery.
+  **Layman:** After applying a layout you will be able to put your windows back where they were.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: ui, core.
+
+- 📋 [PERC-0111] **Build "Name this profile…" so Perch fills in the monitor topology itself.**
+  Promised: docs/09-layouts-profiles.md §Profiles (current topology at
+  the top, a Name this profile… button, "The user does not type a
+  topology key"). Verified: ProfilesPage has a free-text topology
+  QLineEdit (src/perch/ui/dialog.py ~1499) and save is refused until
+  it is typed. Remedy: button that reads the live topology from the
+  backend's outputs. Also update docs/08-ui.md §Profiles.
+  Records: verify-delivery, review-code lane 10 (low).
+  **Layman:** Creating a monitor profile will no longer need you to type a cryptic monitor code by hand.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0112] **Add "Log verbosity (Info / Debug)" to Settings → General.**
+  Promised: docs/08-ui.md §Sections item 1. Verified: GeneralPage
+  (src/perch/ui/dialog.py 228-237) has no such control, and the
+  config schema has no log-level key. Needs a [general] key (config/
+  schema + edit.apply_general), the combo, and applying it to the
+  root logger on save. Records: verify-delivery, review-code lanes 10
+  and p6.
+  **Layman:** You will be able to turn on detailed logging from the settings window instead of the command line.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: ui, config.
+
+- 📋 [PERC-0113] **Add the "Open config folder" button to Settings → General.**
+  Promised: docs/08-ui.md §Sections item 1; docs/02-state-format.md
+  (the location is shown via this button). Verified: absent from
+  GeneralPage (src/perch/ui/dialog.py 228-237); the tray already has
+  Open config folder (tray.py OpenUrl intent) to reuse. Records:
+  verify-delivery, review-code lanes 10 and p6.
+  **Layman:** A button in the settings window will open the folder where Perch keeps its settings file.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0114] **Open Settings with an error banner when config.toml fails to parse at startup.**
+  Promised: docs/08-ui.md:344 (parse errors at startup open the dialog
+  with a banner). Verified: with no .bak, src/perch/__main__.py ~170
+  catches ConfigError, prints to stderr and exits 1. Remedy: start on
+  in-memory defaults without writing, open ConfigDialog with a banner
+  naming the error (dialog needs a banner slot), keep the bad file.
+  Core is __main__/app plus dialog, so area D files it whole; the
+  loader is unchanged. Records: verify-delivery.
+  **Layman:** If your settings file gets damaged, Perch will open and tell you what is wrong instead of silently failing to start.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: ui, app, config.
+
+- 📋 [PERC-0115] **Hotkeys page: add "Load suggested bindings" and grey out rows on backends that cannot register hotkeys.**
+  Promised: docs/08-ui.md §Hotkeys (Load suggested bindings; UI
+  explains when can_register_hotkeys is False), security-standards.md
+  §Global hotkeys. Verified: HotkeysPage (src/perch/ui/dialog.py
+  ~2108-2180) has neither and holds no backend reference. Depends on
+  the hotkey wiring/KGlobalAccel fix area B files. Also fix the
+  module docstring dialog.py:15 ("re-registers on save"). Records:
+  verify-delivery, review-code lane 10.
+  **Layman:** The hotkeys page will offer a ready-made set of shortcuts and tell you when your desktop cannot use them.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: ui.
+  Blocked-by: PERC-0218.
+
+- 📋 [PERC-0218] **Wire up snap hotkeys: register saved bindings with the backend and run the snap when one fires.**
+  Promised: README:94, docs/00, docs/05 §Hotkeys, docs/08 §Hotkeys.
+  Verified: nothing in src/perch outside backend/ calls register_hotkey
+  or connects hotkey_fired (mock spy: 0 calls; live X11 and KWin: no
+  binding). Build: register [snaps.*].hotkey at startup and on save
+  (unregister removed ones), route hotkey_fired to _snap_active_window,
+  surface BackendUnsupported. Needs the provider fixes PERC-0187..0189.
+  UI half: PERC-0115. CHANGELOG 1.2.0 PERC-0047 and 1.0.0 claims
+  follow. Records: verify-delivery, review-ledger, review-code
+  synthesis.
+  **Layman:** The hotkeys you set in Settings will actually move your windows.
+  Kind: feature.
+  Source: document-verify-delivery-2026-11-30.
+  Lanes: app.
+  Blocked-by: PERC-0187, PERC-0188, PERC-0189.
+
+- 💭 [PERC-0228] **Decide whether to build or withdraw the documented X11 window-manager workarounds.**
+  No code for: i3 tiled-window skip (x11/backend.py capability notes,
+  docs/04 §WM quirks, x11-checklist); Steam _NET_WM_STATE filter
+  (identity.py module docstring and read_window_info docstring;
+  read_window_state maps missing → NORMAL); Electron WM_CLASS retry
+  (5 over ~2 s); Openbox 50 ms geometry retry. Decision needed: build
+  each (live WM to test) or remove the claims from notes, docstrings,
+  docs/04 and the checklist. Records: review-code 08 H3, M5;
+  readability 08.
+  **Layman:** The X11 manual promises special handling for i3, Steam, Electron and Openbox that Perch does not actually do.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: x11.
+
 ### Tests
+
+- 📋 [PERC-0195] **Keep the live KWin tests out of the real KWin scripts folder.**
+  HIGH. tests/backend/kwin/test_live_kwin.py:57 and every live
+  KWinBackend(...): no fixture sets XDG_DATA_HOME or
+  PERCH_KWIN_SCRIPT_TARGET, so ensure_installed writes
+  ~/.local/share/kwin/scripts/org.milnet01.perch whenever the checkout's
+  script differs (verified). Fix: temporary XDG_DATA_HOME for both the
+  backend and the virtual KWin. Records: review-tests L1, check-code.
+  **Layman:** Running the KDE tests can overwrite the Perch add-on installed in your own desktop.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0196] **Make the live KWin tests reliable: one backend start per process, and wait on signals not sleeps.**
+  4 of tests/backend/kwin/test_live_kwin.py fail with ScriptReady timeout;
+  each passes alone; 9 back-to-back Perch processes all start (check-code
+  diagnosis). Cause: module-scoped virtual_kwin_session with repeated
+  start()/stop() in one process. Also fixed sleeps decide outcomes at :228
+  (1 s), :337-344, :356. Fix: a subprocess per backend start, or one shared
+  backend; poll against deadlines. Records: check-code, review-tests L1.
+  **Layman:** Four KDE tests fail at random, so nobody can tell from them whether the KDE support works.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0197] **test_windows_pane: make the save-flush and button tests able to fail.**
+  HIGH tests/ui/test_windows_pane.py:257 test_commit_schedules_state_flush
+  passes with mark_dirty a no-op (probe): record_window already dirtied the
+  store. Fix: clear the flag before commit() or record mark_dirty calls.
+  MEDIUM :223, :238, :296 call _on_* slots directly, so a dropped
+  clicked.connect passes; use button.click(). Record: review-tests L7.
+  **Layman:** Some Settings tests would still pass if the buttons or the save stopped working.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0198] **KWin unit tests: match the expected error and check real booleans.**
+  - tests/backend/kwin/test_backend.py:76, :84 bare
+    pytest.raises(BackendUnavailable) also passes on the later bus failure;
+    add match= for the session check.
+  - test_protocol.py:45 dict equality treats 1 == True; assert `is True`.
+  - test_bus_name.py:56 readline() with no deadline can hang; :58/:76 leave
+    sdbus's default bus on a dead daemon; save and restore it.
+  MEDIUM/LOW. Record: review-tests L1.
+  **Layman:** A few KDE tests pass for the wrong reason.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0199] **X11 tests: a keysym-aware hotkey stub and a real reset control for the session display test.**
+  tests/backend/x11/test_hotkeys.py:135 _StubDisplay.keysym_to_keycode
+  ignores the keysym, so swapped Num_Lock/Scroll_Lock passes; map keysym
+  to keycode. tests/backend/test_session_display.py:63 fixed 0.2 s sleep
+  decides whether a server reset is seen; add a positive control against an
+  Xvfb without -noreset. MEDIUM. Record: review-tests L2.
+  **Layman:** Two X11 tests can pass even if the code they guard is wrong.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0200] **Compliance suite: check real windows on X11, keep x11 off the real display, and run the stub backends.**
+  tests/backend/test_compliance.py:63 [x11] gets an empty list under
+  pytest-xvfb (probe), so shape checks never run. tests/backend/conftest.py
+  host_backends adds x11 whenever $DISPLAY is set, so without pytest-xvfb
+  it runs on the real display. Stubs never join (is_available false), yet
+  docs/06 says every backend must pass. Fix: spawn a window or skip with a
+  reason; require the xvfb display; fake transports for stubs. Records:
+  review-tests L2, verify-delivery lane 7.
+  **Layman:** The shared backend test never really checks X11 windows or the GNOME, Sway and Hyprland backends.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0201] **Settings dialog tests: assert what their names promise.**
+  - tests/ui/test_import_export_pane.py:190 "resets pending state" checks
+    one button; also assert cancel disabled and pending path/text cleared.
+    :72 promises instruction text, checks buttons; :141 "atomically"
+    never checked.
+  - test_dialog_keyboard.py:94-117 walks nextInFocusChain(); drive real Tab.
+  - test_key_capture.py:80/:102 `event.isAccepted()` proves nothing (the
+    accel() check does); drop it or ignore() first.
+  MEDIUM/LOW. Record: review-tests L6.
+  **Layman:** Some Settings tests check less than they claim.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0202] **Core tests: compare full values and use window types that reach the check under test.**
+  - tests/core/test_layouts.py:55, test_snaps.py:25 isinstance(...,
+    PercentGeometry) only; compare the value with pytest.approx.
+  - test_reducer.py:868 MENU/SPLASH cases exit via is_builtin_excluded
+    before the main-window check (Reducer._remember); use non-excluded types.
+  - test_engine_performance.py:169 wall-clock ceiling adds no detection
+    beyond the call count; drop it.
+  LOW. Record: review-tests L3, L4.
+  **Layman:** A few rule-engine tests check only the type of a result or never reach the code they name.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0203] **Isolate three tests from the developer's real session.**
+  - tests/test_exit_watchdog.py:17 the timer runs a real logging.shutdown()
+    in the pytest process; patch perch.__main__.logging.shutdown too.
+  - tests/ui/test_tray_icon_states.py:93, :126 read host icons (this host
+    has Perch's installed); point XDG_DATA_HOME/DIRS at tmp only.
+  - tests/test_autostart.py:379 no tmp XDG_CONFIG_HOME; add it and assert
+    not xdg_is_enabled().
+  MEDIUM/LOW. Record: review-tests L5, L7.
+  **Layman:** A few tests touch your real logging, icons or start-at-login setting.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0204] **Add end-to-end tests for the delivered features verify-delivery found untested.**
+  No test covers (verify-delivery 2026-11-30): KWin restore-on-reopen end to
+  end (reducer + live KWin); restart round trip; profile re-selection via
+  the signal/debounce path; --debug; cold --settings; exit watchdog firing
+  in a real process; shipped translations load. Regression tests for
+  other open fixes (hotkeys, X11 untyped windows, Plasma 5 refusal, config
+  banner, tray snap, (none), live import) ride with those items.
+  **Layman:** Several features that work today have no test that would catch them breaking.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
 
 ### Speed and memory
 
+- 📋 [PERC-0139] **Free the Settings window and its sub-dialogs when they close.**
+  MEDIUM, unmeasured. app.py:563-567 deletes the old ConfigDialog only
+  on the next open; WindowsPage stays connected to 4 backend signals
+  (dialog.py:422-425) and updates a hidden table per event
+  (windows_model.py:144, linear index). EntryEditorDialog (dialog.py
+  1251/1263/2075/2086) and SetupWizard (onboarding.py:372) are parented
+  and never deleted; setModel per click leaves selection models
+  (:1097, :1617). Remedy: WA_DeleteOnClose / deleteLater; reuse one
+  model. Records: review-code p2, p6, p7 (cross-lane theme).
+  **Layman:** After you open Settings once, Perch keeps it alive in the background and keeps doing work for it all session.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0140] **Cut the avoidable Settings costs: theme reapply, live column refit, commit loops.**
+  Unmeasured; measure before and after. theming.py:134 rebuilds Fusion
+  + palette on every save even when the theme is unchanged (early
+  return on same theme). dialog.py:371 ResizeToContents on the live
+  Windows table re-measures per event (fit once). :806/:922 set(deleted)
+  rebuilt per iteration. :1355 every layout's entries rewritten on any
+  edit. Open-time double parse (:2508, P4): measure first. Records:
+  review-code p6, p7.
+  2026-11-30 (area B) adds app.py: _apply_saved_config (:125) re-syncs
+  autostart on every save even when start_at_login is unchanged (on
+  Flatpak a portal call), and _on_saved (:581) re-reads and re-validates
+  config.toml right after the dialog wrote it. LOW, unmeasured. Records:
+  review-code p2.
+  **Layman:** Clicking Apply in Settings does more redrawing and work than it needs to.
+  Kind: optimize.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0154] **Stop a slow title pattern costing 50 ms again on every window event.**
+  core/matching.py ~:169: a timed-out search caches only the warning, so the
+  same pattern burns 50 ms per title event and per window in an apply pass;
+  no total budget per evaluation. Remedies differed: disabling the pattern
+  changes what it matches; memoise (pattern, title) -> timed out, or cap per
+  evaluation. UNMEASURED; harness tests/core/test_engine_performance.py.
+  Records: review-code 02 (L), perf p1 (M).
+  **Layman:** One badly written title rule can make the desktop stutter each time a window title changes.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0155] **Make an apply pass linear in open windows.**
+  core/reducer.py: _is_first_of_app scans windows per window, twice per
+  pass (N^2, ~:232); has_last_seen (incl. that scan) is computed before
+  evaluate and discarded on CHANGED or a rule/layout match (~:192);
+  engine.py layout_entry_index scans every entry and is rerun for losers.
+  Fix: one identity->first-window map per pass; compute lazily; scan
+  reversed. Rename has_last_seen (it means record AND first of app) in
+  reducer and engine. UNMEASURED. Records: perf p1 (M, L, L), readability 01
+  (Q3).
+  **Layman:** Docking a laptop with many windows open makes Perch pause the desktop longer than it needs to.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 💭 [PERC-0156] **Measure, then consider overlapping per-window backend calls in an apply pass.**
+  MEDIUM, UNMEASURED. core/reducer.py apply pass awaits up to 3 backend round
+  trips per window in series. Decision after measuring (dbus-monitor during a
+  reapply): asyncio.gather per-window _execute needs _remember order and the
+  abort-on-topology rule kept (PERC-0130). Large effort. Records: perf p1.
+  **Layman:** Placing many windows at once happens one window at a time, which may be slow on dock.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0157] **Move config.toml's fsyncs off the thread that runs the tray.**
+  MEDIUM, UNMEASURED. config/writer.py:76 and :91 fsync file and directory
+  on the shared Qt/asyncio thread (Apply/OK, import, first-run seed). Keep
+  both fsyncs (docs/02 §Atomic writes); run atomic_write in an executor and
+  emit saved on completion. Measure with strace -T -e fsync. Records: perf p2.
+  **Layman:** Clicking Apply in Settings can freeze the tray and window handling while the disk catches up.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0181] **Measure, then stop the pre-push gate repeating interpreter-independent work.**
+  local_CI.sh:201 runs the matrix serially; :207-208 ruff, mypy (pinned
+  py3.12) and the lockstep run per interpreter, forced by
+  tools/ci_lockstep_check.py:176; :208 cold mypy/ruff caches in the
+  throwaway worktree; :164 `npm ci` every hooked push; :196 three
+  `uv pip install -e`. UNMEASURED: time ./local_CI.sh on a quiet machine
+  first. Change ci.yml with local_CI.sh. MEDIUM. Records: review-code p8, p9.
+  **Layman:** Every push waits for the same checks to run three times when once would do.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0225] **Stop the X11 backend re-reading every window property on each event.**
+  x11/backend.py: _on_property_notify calls read_window_info (~13
+  round-trips) for every PropertyNotify with no event.atom filter
+  (incl. _NET_WM_USER_TIME); _on_configure_notify re-reads all
+  properties per drag step though it compares only geometry/monitor/
+  desktop; list_windows reads ~13 per window on the UI thread;
+  UnmapNotify on any root child reconciles. Fix: filter atoms, read
+  only geometry on configure, serve list_windows from _info_cache,
+  skip unmaps of unknown windows. Measure first (xtrace/py-spy).
+  HIGH. Records: review-code Set B p5.
+  **Layman:** On X11, Perch does far more work than needed every time any window changes, costing CPU and battery all day.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: x11.
+
+- 📋 [PERC-0226] **Cut process starts and full refetches in the Hyprland and Sway backends.**
+  hyprland/backend.py: a hyprctl -j clients process per socket2
+  event incl. activewindow/v2 (not a Perch event); workspace events
+  spawn two hyprctl whose result nobody reads; set_geometry runs up
+  to four dispatch processes then a full list_windows (O(N²) on
+  Reapply); sway/backend.py set_geometry re-primes the whole tree.
+  mutter/backend.py _windows grows and is never read. Fix: coalesce,
+  drop activewindow, hyprctl --batch, refetch once per batch, drop the
+  dict. MEDIUM. Records: review-code Set B p5.
+  **Layman:** On Hyprland and Sway, Perch starts extra helper programs on every focus or workspace change.
+  Kind: perf.
+  Source: review-codebase-2026-11-30.
+  Lanes: hyprland, sway, mutter.
+
+- 📋 [PERC-0230] **Measure, then cut the KWin path's per-event and idle work.**
+  Unmeasured; measure first (py-spy, heaptrack on kwin_wayland).
+  main.js:155 new QTimer per drag frame; :174 findWindow scans the
+  whole list per op; :164 properties undebounced, full snapshot per
+  caption change; :467 desktop switch sends OutputsChanged -> a
+  discarded queryOutputs (backend.py:706); :445 ~5 s idle heartbeat vs
+  'zero wakeups' comment (:6). backend.py:700 window_changed not
+  deduped; :773 subscribes to all NameOwnerChanged; :513 extra round
+  trip; service.py:287 one command per poll cycle; backend/__init__.py
+  :99 imports every backend to probe. Records: review-code p3, p4.
+  **Layman:** Perch and KWin may do more work than needed while you drag windows or switch desktops.
+  Kind: optimize.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
 ### Readability and dead code
 
+- 📋 [PERC-0141] **Remove the drifted copies in the Settings dialog code.**
+  dialog.py:874-890 ExclusionsPage._repopulate copies summarise_match
+  and omits pid (a pid-only exclusion shows "<empty>"): call
+  summarise_match. Profile rebuilt field by field at 4 sites (~1701-
+  1761), Layout at 3 (1157/1216/1230): use replace(). Delete-renumber
+  logic in 3 commit()s with different failure policy: one helper.
+  geometry_editor.py:137-161 uses combo index: findData. Records:
+  readability lane 10, check-code clone list.
+  **Layman:** Copied code in Settings has drifted; one result is an exclusion matched only by process id showing as empty.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0142] **Correct the false or stale comments and docstrings in src/perch/ui.**
+  Comment-only. dialog.py: 15 (hotkeys re-register), 167/2328/2445
+  (late-import reasons), 2193 (_load_and_validate, Export), 2475
+  (lazily), 5/180 (four toggles), 818/1169 (history), 1317, 959. key_
+  capture.py 52/110-117; widgets/__init__.py:13; match_editor.py:10;
+  entry_editor.py:210; onboarding.py:19 + ui/__init__.py:5 (backend
+  imports); rules_model.py:4/8 (shallow, must stay); windows_model.py
+  :145 range; tray.py:4, :153; theming.py:20; icons.py:88; sni_probe
+  :99. Records: readability lanes 10/11.
+  **Layman:** Several notes in the settings code describe things it does not do, which would mislead the next person to change it.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0143] **Make a forgotten intent handler a type error, not a silent no-op.**
+  HIGH (readability). intents.py:6 says mypy --strict catches a
+  forgotten branch; app.py _handle_intent's match has no
+  `case _: assert_never(intent)` (no assert_never in src). Remedy: add
+  it in app.py and name the handler in the intents.py docstring.
+  Records: readability lane 11 + §3.
+  **Layman:** A new tray command that nobody wires up would silently do nothing instead of being caught.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui, app.
+
+- 📋 [PERC-0144] **Drop or use the UI widget signals nothing in Perch connects.**
+  LOW. MatchEditor.valueChanged/validityChanged, GeometryEditor.
+  valueChanged, HotkeyEdit.accelChanged and MatchEditor.is_valid are
+  connected only in tests (grep of src). Also rules_model.__all__ omits
+  summarise_match/summarise_apply (imported by dialog.py:101); a
+  function-local import at windows_model.py:139. Records: readability
+  lanes 10/11.
+  **Layman:** Some settings-widget code is only used by tests, not by Perch itself.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 💭 [PERC-0145] **Decide whether to split src/perch/ui/dialog.py into one module per page.**
+  Decision needed: 2753 lines mixing the live WindowsPage with the
+  TOML-editing pages. Split is pinned by docs/08-ui.md file list and
+  docs/ui-standards.md (dialog.py holds every page), so both docs
+  change with it. Also: move summarise_* out of rules_model.py.
+  Records: readability lanes 10 (Q2 lead) and 11.
+  **Layman:** The settings window's code is one very long file; splitting it would make changes safer.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
+
+- 📋 [PERC-0158] **Give a decision's origin a structured field instead of parsing "layout:" back out of a string.**
+  MEDIUM. engine.py builds ApplyActionDecision.source as free text;
+  reducer.py reads it back with startswith("layout:") in
+  _layout_entry_losers and _execute. Add a kind field, keep the string for
+  logs. Also engine.py:50 comment says rule:<index>; _rule_source makes
+  rule:[<index>]. Records: readability 01 (M, L).
+  **Layman:** Tidy how Perch tracks where a placement came from, so a small change cannot quietly break layouts.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0159] **Correct the misleading comments and names in the core engine files.**
+  LOW/MEDIUM, readability 01, all confirmed: reducer.py:5 calls the state
+  store pure; :178 does not say why a paused decision is not recorded; :292
+  hard-codes 300 ms (it is topology_debounce_seconds); :731 trampolines give
+  "tidy" as the reason. state_store.py:200 and load()'s log say only
+  "newer" (also latches on StateMigrationError). actions.py:9 says
+  resolution lives in the reducer (it is resolver.py); actions._resolve_monitor
+  clashes with resolver._resolve_monitor; actions.MONITOR_KEYWORDS (:106) has
+  no reader (dead).
+  **Layman:** Several notes in Perch's core code describe it wrongly, which would mislead the next person to change it.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0160] **Share the layout and rule parsing pieces that are copied by hand, and fix their stale comments.**
+  readability 02 + review-code 02, confirmed: the five action keys are
+  hand-listed at layouts.py:133, :156 and actions.py:138 (M); the empty-match
+  guard is copied at rules.py:96, layouts.py:147, exclusions.py:73,
+  ui/entry_editor.py:221 (L); parse_layout_window only forwards to
+  _parse_window (L; edit.py:284 docstring); layouts.py:9 docstring says focus
+  preference is unimplemented (reducer does it) (L); layouts.py:130 calls the
+  flat entry shape a "doc-sample convention" (L); profiles.py:59/:74 say
+  sorted by output name, the code sorts whole segments (keep code; L).
+  **Layman:** Parts of the rule and layout checking are written out several times, so a future change could fix one copy and miss another.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 💭 [PERC-0161] **Decide whether empty names in rules and profiles are errors, then read them through one helper.**
+  readability 02 (M x2 + lead). The optional-string check is copied six
+  times beside matching.opt_str (rules.py:84, :131-142, layouts.py:94-99,
+  profiles.py:124-129, snaps.py:70-77) and copies disagree on "": rule name,
+  context.profile/layout and default_layout accept it. matching.py:184 says
+  "rejected everywhere". Decision: rejecting "" makes some existing configs
+  fail to load. Then route all through opt_str and fix the comment.
+  **Layman:** A rule with an empty profile or layout name loads fine but can never fire, and nothing warns you.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: core.
+
+- 📋 [PERC-0162] **Tidy the config package: derive the [general] key lists, delete dead code, and fix its docstrings.**
+  readability 03 + review-code 03, confirmed: [general] keys hand-kept in
+  five places (schema.py:96-120, dataclass, apply_general) and
+  _GENERAL_BOOL_KEYS (edit.py:51) is dead and drifted (M; update the
+  docs/08-ui.md touch-point list with it); VALID_THEMES typed thrice (L);
+  _layout_table create branch dead (L); rename_profile has no src caller and
+  duplicates set_profile_field (L; docs/08-ui.md:294 names it); docstrings
+  wrong at edit.py:10, :20-21, :527, schema.py:5-14, loader.validate_text
+  raises (L); schema.py:199 defaults absent version to current, loader.py:53
+  to 1 (L, both records).
+  **Layman:** Clean up Perch's settings code so adding a new setting needs one change instead of five.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0163] **Share one reorder helper across rules, exclusions and layout entries.**
+  MEDIUM. config/edit.py reorder_rules (107-121), reorder_exclusions
+  (152-165), reorder_layout_entries (424-438) repeat validate, snapshot,
+  delete-all, re-append; a past trivia fix is recorded on one. Extract
+  _reorder_in_place. While there, time it at 100/500/1000 rules: del aot[0]
+  n times may be quadratic (perf p2, L, UNMEASURED). Records: readability 03,
+  perf p2.
+  **Layman:** Reordering rules is written three times; one shared piece would keep comments safe in all three.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: config.
+
+- 📋 [PERC-0182] **Correct the stale and false comments in the packaging scripts.**
+  - packaging/submit/obs.sh:3 and :164 name a _service/source service that
+    does not exist; :22-23 says it creates the project (:100-104 exits);
+    :25-40 history; :50 names only ~/.oscrc; :114 "cannot disagree".
+  - packaging/rpm/perch.spec:13 "_service file next to this spec"; :60-62
+    history.
+  - packaging/aur/perch-git/PKGBUILD:51-52 "pre-v0.1.0" history.
+  - packaging/appimage/build.sh:115-117 says three library paths match;
+    entrypoint.sh:19 and harvest-libs.sh:46 differ.
+  Records: review-code lane 12, readability lane 12.
+  **Layman:** Notes inside the packaging scripts describe steps that no longer exist, which misleads whoever maintains them.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0183] **Check the hand-kept dependency floors and install lists across the four packages.**
+  Runtime floors live in pyproject.toml:28-32, packaging/aur/PKGBUILD:15-23,
+  perch-git/PKGBUILD:20-28 and perch.spec:80-94; they diverge (pyproject
+  `qasync>=0.28,<1`, packaging `>=0.28`). The data-file install list is
+  kept in both PKGBUILDs, perch.spec and the Flatpak manifest. Fix: a
+  lockstep check like tools/version_lockstep_check.py. MEDIUM. Record:
+  readability lane 12.
+  **Layman:** The same package list is copied into four packaging files and has already drifted.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: packaging.
+
+- 📋 [PERC-0184] **Mark the KWin IPC spike as a frozen snapshot and fix its memory figure.**
+  experiments/kwin_ipc_spike/host.py:81-101 long-poll server has drifted
+  from src/perch/backend/kwin/service.py with no note saying it is frozen;
+  harness.py:10-11 says results land in SPIKE_RESULTS.md (it prints JSON);
+  harness.py:156-157 self_rss_mib returns peak ru_maxrss beside KWin's
+  current RSS. Also tools/vulture_whitelist.py service.py line numbers are
+  stale. LOW. Records: review-code lane 13, readability lane 13.
+  **Layman:** An old experiment's notes and one of its numbers could mislead anyone who reuses it.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: tooling.
+
+- 📋 [PERC-0227] **Correct stale X11 and GNOME-extension comments and merge duplicated X11 helpers.**
+  x11/backend.py: cache comment claims it saves round-trips (it does
+  not); output snapshot built twice (list_outputs vs
+  _on_randr_debounce_fired, differing errors); window lookup preamble
+  x4 → _require_window; method list_outputs shadows module function;
+  target_x/y aliases. x11/geometry.py docstring and x11/__init__.py
+  claim frame-extent subtraction / read_client_area; identity.py step
+  7 comment and del atoms (name PERC-0074). x11/hotkeys.py "grab four
+  times" (up to eight). extension.js header and _getSettings comment
+  point at per-GNOME branches/schema that do not exist. LOW-MEDIUM.
+  Records: readability 07, 08; review-code 08 low.
+  **Layman:** Some code comments in the X11 and GNOME parts describe behaviour that does not exist, misleading whoever fixes them next.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: x11, mutter.
+
+- 📋 [PERC-0231] **App shell: correct false comments, share the background-task helper, and split main().**
+  LOW-MEDIUM, confirmed. False: autostart.py:314 and app.py:445 'before
+  the loop runs'; app.py:557 'reused'; :672 'alias'; :661 '--version
+  fast path'; :408 tray conditional; :260 'existing callers';
+  autostart.py:46 'match Name'. Names: _maybe_show_appindicator_hint
+  (:66, del parent), _handle_sigint (:459, SIGTERM too), root in
+  logging_setup.py:34. app.py:322 shadowing local import. Copies:
+  spawn-and-keep-task x4 (only app.py logs); desktop-entry fields x3
+  (autostart.py:75). main() ~250 lines (:394). Records: readability
+  lane 04.
+  2026-11-30 (area B, from area E): verified the desktop-entry copies
+  have drifted on Icon=. autostart.py _XDG_DESKTOP_TEMPLATE and
+  data/io.github.milnet01.Perch.desktop say
+  Icon=io.github.milnet01.Perch; packaging/appimage/perch.desktop says
+  Icon=perch. Under the AppImage, the autostart entry names an icon the
+  host may not have installed, so the desktop's Autostart list can show
+  a generic icon (LOW, user-visible). Fix with the shared source: derive
+  the autostart entry from the packaged .desktop, choosing Icon per
+  channel. The autostart.py:46-48 comment (says 'match Name'; it is the
+  desktop file id) is already listed above.
+  **Layman:** Tidying so the next person changing Perch's startup code is not misled.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: app.
+
+- 📋 [PERC-0232] **KWin backend: fix the wrong cache comment and stale docstrings, and fold the copied blocks.**
+  Confirmed. HIGH: backend.py:165 '_windows rebuilt every query' false
+  (never rebuilt; get_window never reads it). scripting.py:79
+  install_and_run_script installs nothing, plugin_id gets the load name;
+  _start/_reload_script copies differ (:231/:288); send-translate-raise
+  x3 with unreachable except CommandError (:402, :527); decode-log-skip
+  x4; service handler template x4. Stale: service.py:87, :137;
+  scripting.py:101; backend.py:3, :796, :148; kwin/__init__.py:24;
+  install.py:151/:164; protocol.py:37 preplace; main.js:104 resizeable,
+  :252 history, :144, :99. Records: readability lanes 05, 07.
+  **Layman:** Tidying so a future change to the KDE support is not misled by wrong notes in the code.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0233] **One accelerator reader for every backend, and correct the hotkey and backend-base docstrings.**
+  HIGH (refactor), confirmed: parse_accel (kwin/hotkeys.py:117),
+  _portable_to_xdg_accel (:408), x11 parse_portable_accel (:94) differ
+  on '+', Super/Win and repeats; pinned in docs/03, 05, 08. Stale
+  docstrings: hotkeys.py:56, :66, :84, :149, :676, :721; :564 trigger
+  named for KGlobalAccel. base.py:50 @abstractmethod unenforced (probe:
+  empty subclass instantiates) - check in __init_subclass__; :181
+  'optional'; :35 connect; :132; :183 vs provider arg order.
+  backend/__init__.py:53, :77; PERCH_BACKEND not trimmed (:87).
+  File split of hotkeys.py: consider. Records: readability lane 06,
+  review-code lane 06.
+  **Layman:** Hotkey text is read three ways in three places, which is how the plus key broke.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin.
+
+- 📋 [PERC-0234] **Delete or justify the unused functions and constants in the app shell and KWin backend.**
+  LOW. Below vulture's 80 cut-off; check each for callers before
+  deleting. autostart.py xdg_is_enabled, is_flatpak re-export (tests
+  only); kwin/scripting.py KWIN_OBJECT, KWinScripting.start,
+  KWinScript.stop; install.py current_installed_version, bundled_source,
+  uninstall (also skips the _is_our_install guard, :247); backend.py
+  _script_id, _per_script (say why it is kept); :190 redundant
+  condition; hotkeys.py PORTAL_RESPONSE_OTHER_ERROR,
+  generate_callback_id, list_shortcuts (whitelisted), import inside
+  function :746. Records: readability §4 and §3.
+  **Layman:** Remove leftover code nothing uses.
+  Kind: refactor.
+  Source: review-codebase-2026-11-30.
+  Lanes: kwin, app.
+
 ### Docs and records
+
+- 📋 [PERC-0102] **Rename the roadmap's old version sections to match what was really released.**
+  Store-only fix (roadmap_log retitle_section / amend_field section), never a hand-edit.
+  - v1-0-1-get-it-downloadable: v1.0.1 was never tagged; its shipped items
+    (PERC-0001) went out in 1.1.0.
+  - v1-2-smarts: CHANGELOG [1.2.0] shipped none of PERC-0013..0017.
+  - v2-0-wayland-native: CHANGELOG [2.0.0] shipped none of PERC-0018..0020.
+  - v1-1-onboarding-robustness holds items released in 1.2.0-2.0.2.
+  Retitle to themes (not versions) or file shipped items by release
+  (place_by_release). Same change: README.md:78 links the anchor
+  #v101--get-it-downloadable; update it. Medium. From review-ledger 1-4.
+  **Layman:** The roadmap's chapter names promise version numbers that never happened or shipped different things, which confuses anyone reading it.
+  Kind: doc-fix.
+  Source: review-debt-2026-11-30.
+  Lanes: docs.
+
+- 📋 [PERC-0103] **Correct stale text in roadmap items PERC-0012, PERC-0042, PERC-0002 and PERC-0043.**
+  Store ops only (amend_field layman, amend_headline, amend_body).
+  - PERC-0012 layman says snap options show in your own language;
+    translations/ holds only perch_en.ts. Reword to the fix made.
+  - PERC-0042 headline 'Flathub manifest ... submission-ready' and body
+    (io.qt.PySide.BaseApp, org.kde.Platform 6.11, 'PERC-0002 stays open for
+    that submission'): manifest is now org.freedesktop.Platform 26.08 and
+    Perch is not going to Flathub (CHANGELOG 2.0.1).
+  - PERC-0002 opening 'Flathub and KDE Store are unaffected' contradicts
+    its later notes retiring Flathub.
+  - PERC-0043 'Sequencing: run verify-delivery AFTER this item' is stale;
+    verify-delivery ran 2026-11-30.
+  Low. From review-ledger 5, 6 and other observations.
+  **Layman:** A few roadmap entries describe the past wrongly, such as promising translations and a Flathub listing that do not exist.
+  Kind: doc-fix.
+  Source: review-debt-2026-11-30.
+  Lanes: docs.
+
+- 📋 [PERC-0104] **Tidy CHANGELOG.md: missing release links, empty headings, and two unrecorded fixes.**
+  - Link refs at the foot define [Unreleased], [1.1.0], [1.0.0] only;
+    add [1.2.0], [2.0.0], [2.0.1], [2.0.2] compare links.
+  - [1.0.0] has empty '### Deprecated' and '### Security' headings, and
+    '### M2 exit criteria, verified' where a category belongs (move under
+    Added as a sub-list or drop).
+  - c41c04a (wizard autostart row no longer prints its title twice,
+    user-visible, in v1.1.0) has no entry: add under [1.1.0] Fixed.
+  - 24dfde8 (Flatpak manifest pinned to v2.0.2's commit) is after the tag,
+    [Unreleased] is empty: add a Fixed line.
+  Low. From review-ledger Q2, check-doc-facts, own check.
+  **Layman:** The change history has a few gaps and loose ends, so some fixes are not listed and some version links are missing.
+  Kind: doc-fix.
+  Source: review-debt-2026-11-30.
+  Lanes: docs.
+
+- 📋 [PERC-0105] **README: say how to use Perch without a tray, how to stop or remove it, and what each desktop gets.**
+  README.md, from review-readme:
+  - :35 tray-only; add `perch --settings` for desktops with no tray (R1.1).
+  - :37 add quit, turn off start-at-login, uninstall per format, and data
+    in ~/.config/perch/ (R4.14).
+  - :99-109 support table comes after install; move it up (R2.8); say
+    what a stub desktop does when run (R4.15).
+  - :36 'snap presets', 'layouts' defined only at :86 (R2.9); one term
+    for 'backend' / 'display server' / 'plug-in', defined (R3.10).
+  - :139 links bare docs/; link docs/00-overview.md (R4.13).
+  - :90-94 no pointer to where rules, layouts, profiles, hotkeys are set
+    (Settings panes) (R4.16).
+  Medium.
+  **Layman:** The front page does not tell people what to do if they cannot see the tray icon, how to quit or uninstall, or whether their desktop is supported before they install.
+  Kind: doc-fix.
+  Source: review-document-2026-11-30.
+  Lanes: docs.
+
+- 📋 [PERC-0106] **README install steps: name the supported Fedora versions, CPU, Flatpak runtime source, and the build service.**
+  README.md, from review-readme:
+  - :56 hard-codes Fedora_44 and dnf5-only `addrepo --from-repofile`
+    syntax; say which releases OBS builds and the dnf4 form (R1.2, set-aside 4).
+  - :24 say x86_64 only (R1.5).
+  - :21 'no dependencies': state whether FUSE is needed; settle with
+    verify-instructions (R1.4).
+  - :74 runtime comes from Flathub, added automatically
+    (flatpak-build.sh --runtime-repo) (R1.6).
+  - :42 name the 'build repository' (openSUSE Build Service,
+    home:milnet:perch) and the recipe (packaging/rpm/) (R3.11).
+  - :77 AUR 'Coming soon' while sign-ups are paused indefinitely
+    (PERC-0002): reword or drop.
+  Low.
+  **Layman:** The install instructions leave some people guessing whether their computer is supported and where the downloads come from.
+  Kind: doc-fix.
+  Source: review-document-2026-11-30.
+  Lanes: docs.
+
+- 📋 [PERC-0107] **Fix the run-from-source steps in README and contributing-dev-setup.md.**
+  - docs/contributing-dev-setup.md Smoke-test: 'perch  # loads (or seeds)
+    config.toml and exits cleanly' is wrong; __main__.py cli() starts the
+    tray app; `perch --check-config` loads and exits. Same for the
+    PERCH_DEBUG line and the 'exits 0' paragraph.
+  - Same file: Qt system packages listed for openSUSE only; add Fedora
+    and Debian lists (now 'see ci.yml').
+  - README.md:126-134: say system Qt packages come first (link
+    Requirements) (R2.7); `python3`/3.12+ (R1.3); show `perch` to start
+    the app, not only `--version` (R4.12).
+  Medium. From review-readme R1.3, R2.7, R4.12, set-asides 3 and 5.
+  Added 2026-11-30 (area E leftover), same file:
+  docs/contributing-dev-setup.md says each local test run stops after
+  ten minutes 'as each CI job is by its timeout-minutes', but ci.yml's
+  test job allows 15 (local_CI.sh:224 uses 600 s; stricter, so the gate
+  is sound). It also says `--docs` is stdlib-only and finishes well
+  under a second; local_CI.sh's docs job also runs eslint with a
+  possible npm ci (local_CI.sh:161-165).
+  **Layman:** A developer following the setup notes is told the wrong thing about how to start Perch from source.
+  Kind: doc-fix.
+  Source: review-document-2026-11-30.
+  Lanes: docs.
+
+- 📋 [PERC-0108] **Correct design-doc details in docs/02, 07, 08, 09 and filename-standards that disagree with the code.**
+  - docs/02-state-format.md state.json sketch: identity as an object and
+    monitor/desktop inside geometry; real file (state_store.py
+    WindowRecord.to_json) has identity as a string and monitor/desktop
+    top-level. A file written from the sketch fails to load.
+  - docs/02:262 import shows '5 rules added...' summary; the dialog shows
+    a unified diff (dialog.py _on_confirm_import).
+  - docs/08-ui.md:263 'Theme (Auto / Light / Dark)'; combo shows raw
+    auto/light/dark (dialog.py:223-224). Fix doc or label (one line).
+  - docs/filename-standards.md 'Two kinds of document' heads three
+    bullets; third is asset subdirs.
+  Low. From verify-delivery other observations, check-doc-facts.
+  Added 2026-11-30 (leftovers from areas A and D):
+  - docs/08-ui.md:58 says the menu is rebuilt on state change and the
+    previous menu 'is reparented to the new one and destroyed by Qt';
+    tray.py _rebuild_menu builds with parent None and drops the old one
+    by replacing self._menu. :422 says 'regenerated on every open',
+    contradicting :58.
+  - docs/08 menu diagram lists only 'Centre (60%)'; tray.py:145 also
+    has 'Centre (keep size)'.
+  - docs/08 Icon states row 'No layout / no profile: same icon, muted,
+    Perch - idle': no muted icon exists and the tooltip is the header
+    'Perch - idle / no layout' (tray.py header/icon_state).
+  - docs/07-rules-engine.md:45,47: no `role` match field (matching.py
+    parse_match known keys: app_id, wm_class, title, pid, type,
+    catch_all), and 'all others are glob' is wrong for pid/type.
+  - docs/09-layouts-profiles.md:87 'sorted alphabetically by output
+    name': profiles.py:63 sorts whole segment strings (DP-1-1 before
+    DP-1); same wording at profiles.py:59,74.
+  - docs/09:70 and :144 vs code: activation re-runs every window
+    (reducer.activate_layout calls reapply); the doc is the contract and
+    PERC-0129 fixes the code. Revise :70's Revert text when PERC-0110
+    builds Revert.
+  Already covered elsewhere: docs/08 unused mutators (PERC-0051).
+  **Layman:** A few technical documents describe file formats and screens slightly differently from how Perch really works.
+  Kind: doc-fix.
+  Source: review-document-2026-11-30.
+  Lanes: docs.
+
+- 📋 [PERC-0229] **Say in docs/06 that Hyprland restores windows on open.**
+  docs/06-backend-stubs.md intro bullet: autoplacement (restore on
+  open) "explicitly unsupported" on all three stubs. Hyprland declares
+  can_observe_geometry=True and emits window_opened; the core reads no
+  capability (docs/03 §Capability negotiation), so the reducer restores
+  on open there. The doc is the wrong side: narrow the bullet to
+  Mutter/Sway and pre-placement, noting Hyprland targets the right
+  window only after PERC-0045. Records: verify-delivery lane 7.
+  Added 2026-11-30 (area C leftover): docs/06-backend-stubs.md:165 gives
+  the IPC socket as /tmp/hypr/$HIS/; hyprland/backend.py:92-116 uses
+  $XDG_RUNTIME_DIR/hypr/$HIS/ (older Hyprland used /tmp). Fix in the
+  same edit.
+  **Layman:** The manual says restore-on-open never works on the community desktops, but on Hyprland it is built to.
+  Kind: doc-fix.
+  Source: review-document-2026-11-30.
+  Lanes: docs, hyprland.
+
+- 📋 [PERC-0235] **Correct security-standards.md, the async-slot rule, and docs/10's AppImage runtime note.**
+  - docs/security-standards.md: says no file is more permissive than
+    0644, umask-masked; config/writer.py:72 creates 0600 (doc wrong).
+    'portal first, then KGlobalAccel': native Plasma never probes the
+    portal (kwin/hotkeys.py:749 probes only in a sandbox); update with
+    the hotkey fix (PERC-0188 area). Supply chain: 'freezes the exact
+    built wheel ... installs in a container ... reproducible': build.sh
+    builds the wheel --no-deps, requirements.txt names only that wheel so
+    dependencies float, and pip runs on the host (the container only
+    harvests libs).
+  - asyncSlot rule: docs/01-architecture.md:205, coding-standards.md:54,
+    ui-standards.md:51 say Qt slots use qasync.asyncSlot; app.py tray
+    intents use _spawn (asyncio.create_task + done-callback logging,
+    app.py:176). Document both patterns.
+  - docs/10-packaging.md:129 says appimagetool fetches the runtime;
+    build.sh:77-84 curls it itself.
+  Low. From review-code 2026-11-30 (dims 2, 9), areas A, B, D, E.
+  **Layman:** Some of the project's rule documents describe file permissions, build steps and coding rules that the code no longer follows.
+  Kind: doc-fix.
+  Source: review-document-2026-11-30.
+  Lanes: docs.
 
 ## v1.0.1 — Get it downloadable
 
@@ -879,6 +2688,12 @@ Goal: fewer first-run support tickets; the config is safe.
   docs/screenshots/settings-rules.png at 1280px). Size those columns to
   their contents when the page is rebuilt, then re-take the screenshot and
   send it to the ants-projects-hub-website session.
+  Re-confirmed (2026-11-30 full review): review-code lane 10 HIGH
+  (dialog.py:706, Rules page only reorders and deletes: no Add rule,
+  per-rule editor, inline validation, Dry-run, trace panel) and lane 11
+  HIGH (tray.py:83, TrayState.windows is never set or read; no Windows
+  submenu). verify-delivery agrees. Tray "Save current as new layout"
+  and "Manage layouts" are filed separately (PERC-0109).
   **Layman:** Four things the manual says Perch can do that it currently cannot do at all.
   Kind: implement.
   Source: review-code 2026-08-31 (lanes app-shell, ui-shell, ui-dialog).
@@ -919,6 +2734,12 @@ Goal: fewer first-run support tickets; the config is safe.
   window and reports success, which is the defect this item exists to fix.
   Start by settling the grammar against Hyprland's own dispatcher
   documentation or a live session, then write it.
+  Re-found 2026-11-30 (review-code 09 C2/H1/H2; verify-delivery lane 7's
+  fake hyprctl received `moveactive exact 50 60,address:0xabc`). Extra
+  detail: set_state(NORMAL) sends `fullscreen 0` which toggles the
+  focused window; FULLSCREEN uses mode 1, which is Hyprland's maximise.
+  Map MAXIMIZED→mode 1, FULLSCREEN→mode 0 and fix docs/06 §Hyprland
+  Window state with the code.
   **Layman:** On Hyprland, Perch moves whichever window has focus instead of the one it meant.
   Kind: fix.
   Source: review-code 2026-08-31 (lane backend-iface-stubs).
@@ -1169,6 +2990,40 @@ Goal: fewer first-run support tickets; the config is safe.
   described as claimed by no backend since M9.f.15. Next: docs/05
   §Pre-placement hook and its capabilities block, docs/04 §Reading
   geometry, docs/08's mutators, then the KWin command vocabulary.
+  Added 2026-11-30 (full review, area F): (1)
+  docs/05-backend-kwin.md:200 says the script exports an `Outputs()`
+  method; the command is `queryOutputs` (main.js, protocol.py) -- plain
+  doc fix. (2) docs/05:127 'Probe $KDE_SESSION_VERSION >= 6 ... Refuse
+  older Plasmas': nothing reads the variable, KDE_SESSION_VERSION=5
+  starts fine -- decide doc or code (the code side would be
+  kwin/backend.py start). (3) docs/06-backend-stubs.md:8 says restore on
+  open is unsupported on all three stubs, yet hyprland/backend.py:77
+  declares can_observe_geometry=True -- decide which is true. Sources:
+  check-doc-facts, verify-delivery, review-code 2026-11-30.
+  2026-11-30 (area B), code side of docs/05:127: KWin start never reads
+  KDE_SESSION_VERSION, so Plasma 5 is not refused (verify-delivery:
+  KDE_SESSION_VERSION=5 starts OK). backend/kwin/backend.py
+  _probe_session_env checks only XDG_SESSION_TYPE and
+  XDG_CURRENT_DESKTOP. User ruling 2026-11-30 (promises are built): add
+  the check there, refuse <6 with BackendUnavailable, plus a test.
+  Records: review-code lane 05, verify-delivery.
+  Added 2026-11-30 (leftovers from areas B and C), each verified:
+  - docs/04-backend-x11.md:48 maps UnmapNotify to window_closed;
+    x11/backend.py:661 reconciles the client list instead (unmap is
+    iconify). :32 'Never call d.sync()': x11/hotkeys.py:246 calls
+    display.sync() on purpose to surface BadAccess; state the exception.
+    docs/04 frame-extent subtraction is already in this item.
+  - docs/05-backend-kwin.md:187-195 says install is skipped when the
+    version matches; install.py:215 also compares a content digest.
+    :106 WindowAdded payload lists no `parent`, `resizable` (main.js
+    sends both; the identity table at :305 has them). :110 omits that
+    currentDesktopChanged also emits OutputsChanged (main.js:467).
+    Lifecycle 1d waits 2 s for WindowAdded/OutputsChanged; code waits
+    for ScriptReady (SCRIPT_READY_TIMEOUT_S, backend.py:94).
+  - docs/03-backend-interface.md:269 says the mock has pre-seeded
+    windows and outputs; mock.py MockBackend starts empty.
+  - Item (3) of the earlier 2026-11-30 note (docs/06:8 Hyprland) is now
+    tracked by PERC-0229.
   **Layman:** The manual describes things the code does not do, and vice versa.
   Kind: doc-fix.
   Source: review-code 2026-08-31 (all ten lanes).
@@ -1861,6 +3716,8 @@ Goal: fewer first-run support tickets; the config is safe.
   contact (PERC-0050) and the same shape would work here, but it cannot be
   written blind -- it needs a GNOME session to test on, which is also why
   the Mutter backend is a community stub.
+  Re-found 2026-11-30 (review-code 07 H1, extension.js D-Bus export):
+  still open, same remedy.
   **Layman:** On GNOME, any other program on your desktop can currently ask Perch's helper to move or close your windows.
   Kind: security.
   Source: review-code 2026-08-31 (lane compositor-scripts), split out of PERC-0050.
@@ -1925,6 +3782,11 @@ Goal: fewer first-run support tickets; the config is safe.
   session (place a window, compare requested against actual client
   geometry), then wire them in or delete them. vulture reports both; the
   PERC-0061 whitelist deliberately leaves them out so they stay reported.
+  Evidence 2026-11-30 (verify-delivery, Openbox on Xvfb): Settings →
+  Windows Apply preset places the work-area rectangle as the CLIENT
+  rectangle, so the 20 px title bar ends at y=-20, unreachable. Restore
+  itself shows no offset. Frame helpers still uncalled; geometry.py and
+  identity.py comments claim otherwise (filed in readability).
   **Layman:** Check whether windows land a few pixels off on older (X11) desktops because of their title bars.
   Kind: investigate.
   Source: in-session-2026-09-19, PERC-0061 vulture triage.
@@ -2368,6 +4230,13 @@ Goal: fewer first-run support tickets; the config is safe.
   start with write-spec; the authoritative design today is
   docs/06-backend-stubs.md §Mutter / GNOME Shell and
   src/perch/backend/mutter/STATUS.md.
+  Added 2026-11-30 (full review, area F): docs/06-backend-stubs.md:94
+  promises the wizard text 'GNOME requires Perch's Shell extension...'
+  and a tray WARNING state 'Perch -- awaiting GNOME extension'. Neither
+  exists: with the extension missing the tray shows the ERROR state 'no
+  compatible compositor detected' (tray.py:110-112) and the text is
+  absent from src. Build it as part of this item, or correct docs/06 if
+  this item is delayed. Found by verify-delivery 2026-11-30.
   **Layman:** Perch should work for GNOME users as well as it does for KDE users.
   Kind: feature.
   Source: user-decision-2026-10-02.
@@ -2396,6 +4265,11 @@ Goal: fewer first-run support tickets; the config is safe.
   running the bash wrapper usr/bin/python3.12, so the host bash loads
   the bundled libtinfo. Likely fix: drop libtinfo from the harvested
   libs, or set LD_LIBRARY_PATH only on the final python exec.
+  Related, unverified (review-code 2026-11-30 lane 12 open question): if
+  python-appimage's AppRun sets LD_LIBRARY_PATH before entrypoint.sh
+  runs, entrypoint.sh:17 records bundle paths in
+  PERCH_HOST_LD_LIBRARY_PATH, so hostenv.py would hand bundle libs to
+  host programs it spawns. Check both together.
   **Layman:** Starting the AppImage from a terminal prints a confusing warning line, though Perch works.
   Kind: fix.
   Source: in-session-2026-10-07 (AppImage 1.2.0 on openSUSE Tumbleweed).
