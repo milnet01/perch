@@ -90,7 +90,20 @@ def test_tooltip_compositor_missing_matches_docs() -> None:
 # ── load_tray_icons() ───────────────────────────────────────────────────
 
 
-def test_load_tray_icons_returns_non_null_bundle(qtbot: QtBot) -> None:
+@pytest.fixture
+def _no_host_icons(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Empty XDG data folders, so no icon installed on this host is found.
+
+    Returns the folder ``XDG_DATA_DIRS`` names, for a test to fill.
+    """
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data-home"))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "data-dirs"))
+    return tmp_path / "data-dirs"
+
+
+def test_load_tray_icons_returns_non_null_bundle(
+    qtbot: QtBot, _no_host_icons: Path
+) -> None:
     """The bundled SVGs exist in the dev checkout, so every icon loads.
 
     ``qtbot`` only exists to force a live ``QApplication`` — ``QIcon`` can
@@ -102,10 +115,20 @@ def test_load_tray_icons_returns_non_null_bundle(qtbot: QtBot) -> None:
     assert not icons.normal.isNull()
     assert not icons.warning.isNull()
     assert not icons.error.isNull()
+    # The theme lookup usually misses, so check the checkout path itself.
+    for name in (
+        "perch-tray-symbolic",
+        "perch-tray-warning-symbolic",
+        "perch-tray-error-symbolic",
+    ):
+        assert not icons_module._load_fallback(name).isNull(), name
 
 
 def test_fallback_resolves_from_the_xdg_data_dirs(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    _no_host_icons: Path,
 ) -> None:
     """An installed layout has no repo root above the package.
 
@@ -123,7 +146,7 @@ def test_fallback_resolves_from_the_xdg_data_dirs(
     (installed / "perch-tray-symbolic.svg").write_bytes(
         (icons_module._dev_icon_dir() / "perch-tray-symbolic.svg").read_bytes()
     )
-    monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'app' / 'share'}:/usr/share")
+    monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'app' / 'share'}:{_no_host_icons}")
     monkeypatch.setattr(sys, "prefix", "/usr")
     # Simulate the installed layout: the dev-checkout path is not there.
     monkeypatch.setattr(

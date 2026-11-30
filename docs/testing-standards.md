@@ -44,7 +44,11 @@ The `xdg_env` fixture in `tests/conftest.py` points `$XDG_CONFIG_HOME`,
 `$XDG_STATE_HOME`, and `$XDG_CACHE_HOME` at a fresh `tmp_path` tree and deletes
 `PERCH_DEBUG` from the environment. A test that touches
 config, state, or logs **must** take `xdg_env` so the real user's
-`~/.config/perch` is never read or written.
+`~/.config/perch` is never read or written. A test that reads or writes
+anything else under the user's home — the autostart file, installed icons,
+KWin scripts — points the matching XDG variable at `tmp_path` as well, and a
+test that triggers Perch's exit path patches `logging.shutdown`, which would
+otherwise close the pytest process's own log handlers.
 
 ## Layout
 

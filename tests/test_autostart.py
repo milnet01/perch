@@ -376,7 +376,7 @@ def test_portal_response_timeout_is_not_granted() -> None:
     )
 
 
-def test_sync_flatpak_routes_to_portal(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sync_flatpak_routes_to_portal(xdg_env: Path) -> None:
     fake = _FakePortal()
     autostart.sync(
         True,
@@ -386,3 +386,5 @@ def test_sync_flatpak_routes_to_portal(monkeypatch: pytest.MonkeyPatch) -> None:
         portal_sender=fake.sender,
     )
     assert len(fake.calls) == 1
+    # Inside the sandbox the portal owns autostart; no file is written.
+    assert not autostart.xdg_is_enabled()
