@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=235 -->
+<!-- ants-roadmap-id-high-water: PERC=236 -->
 
 # Perch — Roadmap
 
@@ -32,7 +32,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
 7. App shell and tray: PERC-0219, PERC-0126, PERC-0220, PERC-0221, PERC-0222, PERC-0223, PERC-0224, PERC-0143, PERC-0231, PERC-0234, PERC-0127.
 8. X11 backend: PERC-0205, PERC-0206, PERC-0207, PERC-0208, PERC-0209, PERC-0211, PERC-0225, PERC-0227, PERC-0074.
 9. X11 window-manager workarounds: PERC-0228.
-10. GNOME, Hyprland and Sway: PERC-0212, PERC-0213, PERC-0214, PERC-0215, PERC-0216, PERC-0217, PERC-0226, PERC-0045, PERC-0070, PERC-0092, PERC-0229.
+10. GNOME, Hyprland and Sway: PERC-0212, PERC-0213, PERC-0214, PERC-0215, PERC-0216, PERC-0217, PERC-0226, PERC-0045, PERC-0070, PERC-0092, PERC-0229, PERC-0236.
 11. Settings dialog bugs: PERC-0117, PERC-0118, PERC-0119, PERC-0120, PERC-0121, PERC-0122, PERC-0123, PERC-0124, PERC-0125, PERC-0043.
 12. Promised layout features: PERC-0109, PERC-0110.
 13. Promised settings features: PERC-0111, PERC-0112, PERC-0113, PERC-0114.
@@ -486,13 +486,17 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0167] **local_CI.sh: build each matrix venv from the main checkout and fix the small shellcheck items.**
+- ✅ [PERC-0167] **local_CI.sh: build each matrix venv from the main checkout and fix the small shellcheck items.**
   local_CI.sh:191 `local ver="$1" dir="…/py$ver"` (SC2318) reads the caller's
   $ver. :196 `uv pip install -e .` runs from the throwaway pre-push worktree,
   so .venvs/py3.* point at a deleted src (seen 2026-11-30); concurrent gates
   also repoint each other's .venvs. Also :47 `cd` without `|| exit`
   (SC2164), :91 YELLOW unused (SC2034), :219-222 says the 600 s cap mirrors
   ci.yml (15 min). Records: check-code, review-code lane 12.
+  Fixed 2026-11-30 (f9e0018): matrix venvs always install -e from the
+  main worktree under a per-venv flock; the run puts its own checkout's
+  src first on PYTHONPATH; shellcheck items fixed. Proven: full gate
+  green from a throwaway worktree, venvs intact after its removal.
   **Layman:** The pre-push check can leave its test environments broken after it runs, so the next run fails for no real reason.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -923,6 +927,12 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Fix: map via the id field of hyprctl -j monitors. Upstream type
   not re-fetched here (wiki 404); confirm on a live session. MEDIUM
   (calibrated). Records: review-code 09 H3; verify-delivery lane 7.
+  Also check while here (unverified, from the 2026-11-30 fake-transport
+  work): set_geometry sends `moveactive` / `resizeactive` with an
+  `,address:` suffix; those act on the active window, so the suffix may
+  be ignored; `movewindowpixel` / `resizewindowpixel` take a window. The
+  Hyprland compliance fake sends monitor as a number, as Hyprland does;
+  no compliance test checks the decoded value yet.
   **Layman:** On Hyprland, Perch cannot tell which monitor a window is on.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1031,6 +1041,23 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: app.
+
+- 📋 [PERC-0236] **Sway list_outputs: read the refresh rate from i3ipc's OutputMode object.**
+  src/perch/backend/sway/backend.py list_outputs calls
+  `current_mode.get("refresh", 0)`, but in i3ipc 2.2.1 current_mode is an
+  OutputMode (width/height/refresh, __getitem__, no .get) or None:
+  AttributeError on every call (read in i3ipc/model.py, replies.py). The
+  comment above it is wrong too: Sway reports refresh in mHz already.
+  Found by the fake-transport compliance run (PERC-0200), where
+  test_list_outputs_returns_frozen_dataclasses[sway] is xfail(strict)
+  until this lands; remove that entry with the fix. Also check while
+  here (unverified): stop() calls only main_quit(), which in i3ipc 2.2.1
+  does not close the socket, so the stop() comment is wrong and the
+  connection may leak. Batch 10.
+  **Layman:** On Sway, Perch crashes when it asks for the list of screens.
+  Kind: fix.
+  Source: review-test-2026-11-30.
+  Lanes: sway.
 
 ### Promised features not yet built
 
@@ -1159,25 +1186,30 @@ the promise.
 
 ### Tests
 
-- 📋 [PERC-0195] **Keep the live KWin tests out of the real KWin scripts folder.**
+- ✅ [PERC-0195] **Keep the live KWin tests out of the real KWin scripts folder.**
   HIGH. tests/backend/kwin/test_live_kwin.py:57 and every live
   KWinBackend(...): no fixture sets XDG_DATA_HOME or
   PERCH_KWIN_SCRIPT_TARGET, so ensure_installed writes
   ~/.local/share/kwin/scripts/org.milnet01.perch whenever the checkout's
   script differs (verified). Fix: temporary XDG_DATA_HOME for both the
   backend and the virtual KWin. Records: review-tests L1, check-code.
+  Fixed 2026-11-30 (cc2f8bd): virtual KWin and backend share a temporary
+  XDG_DATA_HOME; new test checks the script lands there.
   **Layman:** Running the KDE tests can overwrite the Perch add-on installed in your own desktop.
   Kind: test.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0196] **Make the live KWin tests reliable: one backend start per process, and wait on signals not sleeps.**
+- ✅ [PERC-0196] **Make the live KWin tests reliable: one backend start per process, and wait on signals not sleeps.**
   4 of tests/backend/kwin/test_live_kwin.py fail with ScriptReady timeout;
   each passes alone; 9 back-to-back Perch processes all start (check-code
   diagnosis). Cause: module-scoped virtual_kwin_session with repeated
   start()/stop() in one process. Also fixed sleeps decide outcomes at :228
   (1 s), :337-344, :356. Fix: a subprocess per backend start, or one shared
   backend; poll against deadlines. Records: check-code, review-tests L1.
+  Fixed 2026-11-30 (cc2f8bd): each live scenario runs in a fresh Python
+  process; outcomes polled against deadlines. Red: 5 of 8 failed on
+  3.14; green: 9 passed on 3.12, 3.13, 3.14.
   **Layman:** Four KDE tests fail at random, so nobody can tell from them whether the KDE support works.
   Kind: test.
   Source: review-test-2026-11-30.
@@ -1218,7 +1250,7 @@ the promise.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0200] **Compliance suite: check real windows on X11, keep x11 off the real display, and run the stub backends.**
+- ✅ [PERC-0200] **Compliance suite: check real windows on X11, keep x11 off the real display, and run the stub backends.**
   tests/backend/test_compliance.py:63 [x11] gets an empty list under
   pytest-xvfb (probe), so shape checks never run. tests/backend/conftest.py
   host_backends adds x11 whenever $DISPLAY is set, so without pytest-xvfb
@@ -1226,6 +1258,11 @@ the promise.
   docs/06 says every backend must pass. Fix: spawn a window or skip with a
   reason; require the xvfb display; fake transports for stubs. Records:
   review-tests L2, verify-delivery lane 7.
+  Fixed 2026-11-30: x11 joins only on pytest-xvfb's display and its
+  empty shape check skips with a reason (fd49d82); sway, hyprland and
+  mutter join on every host through fake transports in
+  tests/backend/fakes/. Their command tests still run on the mock only.
+  Found PERC-0236 (Sway list_outputs), held as a strict xfail.
   **Layman:** The shared backend test never really checks X11 windows or the GNOME, Sway and Hyprland backends.
   Kind: test.
   Source: review-test-2026-11-30.
@@ -1258,7 +1295,7 @@ the promise.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0203] **Isolate three tests from the developer's real session.**
+- ✅ [PERC-0203] **Isolate three tests from the developer's real session.**
   - tests/test_exit_watchdog.py:17 the timer runs a real logging.shutdown()
     in the pytest process; patch perch.__main__.logging.shutdown too.
   - tests/ui/test_tray_icon_states.py:93, :126 read host icons (this host
@@ -1266,6 +1303,9 @@ the promise.
   - tests/test_autostart.py:379 no tmp XDG_CONFIG_HOME; add it and assert
     not xdg_is_enabled().
   MEDIUM/LOW. Record: review-tests L5, L7.
+  Fixed 2026-11-30 (3224a98): logging.shutdown patched; icon tests use
+  tmp XDG data dirs only; autostart routing test takes xdg_env and
+  asserts no file written.
   **Layman:** A few tests touch your real logging, icons or start-at-login setting.
   Kind: test.
   Source: review-test-2026-11-30.
