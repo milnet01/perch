@@ -12,66 +12,186 @@ KGlobalAccel lives on the user's session bus, not the private one we
 spawn here; the manual checklist (``docs/testing/kwin-checklist.md``)
 covers that path.
 
-Each test structures its work as ``asyncio.run(run())`` so the bus
-proxies, the backend, and the teardown all share one event loop. Bus
-objects bound to a loop that has already closed produce cryptic
-"A connection to the bus can't be made" errors.
+Each test runs its scenario in a fresh Python process, as Perch itself
+starts its backend once per process: sdbus's service-export state does not
+recycle cleanly between two ``start()``/``stop()`` cycles in one process,
+and a second backend there timed out waiting for ``ScriptReady``. The
+scenario's ``asyncio.run`` keeps the bus proxies, the backend and the
+teardown on one event loop. Outcomes are decided by polling against a
+deadline, never by one read after a fixed sleep.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QCoreApplication
 
-from perch.backend.kwin import KWinBackend
+from perch.backend.kwin import PLUGIN_ID, KWinBackend
 from perch.backend.kwin.hotkeys import MockHotkeyProvider
+from perch.backend.kwin.install import bundled_source
+from perch.backend.types import Geometry, WindowInfo, WindowState
+
+from .conftest import wayland_socket
 
 pytestmark = pytest.mark.kwin
 
-
-@pytest.fixture(autouse=True)
-def _qapp(qapp: Any) -> None:
-    """QApplication so Qt signals / timers work inside the tests."""
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+#: The virtual KWin's Wayland socket, for the probe client a scenario opens.
+#: ``wayland_socket()`` names it by the pytest process's PID, which a
+#: scenario's own process does not share.
+_SOCKET_ENV = "PERCH_TEST_WAYLAND_SOCKET"
+#: How long main.js holds a placed window (its ``HOLD_MS``), in seconds.
+_HOLD_S = (
+    int(
+        re.search(  # type: ignore[union-attr]
+            r"const HOLD_MS = (\d+);",
+            (bundled_source() / "contents" / "code" / "main.js").read_text(),
+        ).group(1)
+    )
+    / 1000
+)
 
 
 @pytest.fixture(autouse=True)
 def _wayland_env(
-    virtual_kwin_session: str, monkeypatch: pytest.MonkeyPatch
+    virtual_kwin_session: str, kwin_data_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Route DBUS_SESSION_BUS_ADDRESS + XDG session type for the backend."""
+    """Point the backend at the private bus, socket and data folder."""
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", virtual_kwin_session)
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setenv("XDG_DATA_HOME", str(kwin_data_home))
+    monkeypatch.delenv("PERCH_KWIN_SCRIPT_TARGET", raising=False)
+    monkeypatch.setenv(_SOCKET_ENV, wayland_socket())
+
+
+_RUNNER = """
+import asyncio, importlib, sys
+from PySide6.QtWidgets import QApplication
+app = QApplication(sys.argv[:1])
+module = importlib.import_module("tests.backend.kwin.test_live_kwin")
+asyncio.run(getattr(module, sys.argv[1])(*sys.argv[2:]))
+"""
+
+
+def _in_fresh_process(
+    scenario: Callable[..., Awaitable[None]], *args: str
+) -> None:
+    """Run ``scenario(*args)`` in a new Python process; fail on its failure."""
+    proc = subprocess.run(
+        [sys.executable, "-c", _RUNNER, scenario.__name__, *args],
+        cwd=_REPO_ROOT,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"{scenario.__name__} failed:\n{proc.stdout}{proc.stderr}"
+    )
+
+
+async def _until(
+    check: Callable[[], Awaitable[bool]], what: str, timeout: float = 5.0
+) -> None:
+    """Poll ``check`` until it is true; fail once ``timeout`` passes."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not await check():
+        if loop.time() >= deadline:
+            raise AssertionError(f"waited {timeout} s for {what}")
+        await asyncio.sleep(0.05)
+
+
+async def _stays(
+    check: Callable[[], Awaitable[bool]], what: str, duration: float
+) -> None:
+    """Fail if ``check`` is false at any poll during ``duration``."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + duration
+    while True:
+        assert await check(), what
+        if loop.time() >= end:
+            return
+        await asyncio.sleep(0.05)
+
+
+def _backend() -> KWinBackend:
+    return KWinBackend(hotkey_provider=MockHotkeyProvider())
+
+
+def _open_probe_client() -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        [sys.executable, "-c", _CLIENT],
+        env={
+            **os.environ,
+            "QT_QPA_PLATFORM": "wayland",
+            "WAYLAND_DISPLAY": os.environ[_SOCKET_ENV],
+        },
+    )
 
 
 # ── Happy-path start / enumeration ────────────────────────────────────────
 
 
+async def _scenario_start_enumerates_outputs() -> None:
+    b = _backend()
+    await b.start()
+    try:
+        outs = await b.list_outputs()
+        assert len(outs) == 1
+        # The virtual output is named "Virtual-0" on Plasma 6.6.x; the
+        # exact string has shifted on other point releases, so only
+        # assert it's non-empty and the geometry matches what we asked for.
+        assert outs[0].name
+        assert outs[0].geometry.w == 1920
+        assert outs[0].geometry.h == 1080
+
+        assert await b.desktop_count() >= 1
+        assert await b.current_desktop() == 0
+    finally:
+        await b.stop()
+
+
 def test_start_connects_and_enumerates_outputs() -> None:
     """kwin_wayland --virtual publishes exactly one virtual output."""
+    _in_fresh_process(_scenario_start_enumerates_outputs)
 
-    async def run() -> None:
-        b = KWinBackend(hotkey_provider=MockHotkeyProvider())
-        await b.start()
-        try:
-            outs = await b.list_outputs()
-            assert len(outs) == 1
-            # The virtual output is named "Virtual-0" on Plasma 6.6.x; the
-            # exact string has shifted on other point releases, so only
-            # assert it's non-empty and the geometry matches what we asked for.
-            assert outs[0].name
-            assert outs[0].geometry.w == 1920
-            assert outs[0].geometry.h == 1080
 
-            assert await b.desktop_count() >= 1
-            assert await b.current_desktop() == 0
-        finally:
-            await b.stop()
+async def _scenario_installs_into(data_home: str) -> None:
+    b = _backend()
+    await b.start()
+    await b.stop()
+    installed = Path(data_home) / "kwin" / "scripts" / PLUGIN_ID
+    assert (installed / "contents" / "code" / "main.js").is_file(), (
+        f"the script was not installed under {installed}"
+    )
 
-    asyncio.run(run())
+
+def test_the_script_is_installed_in_the_private_data_folder(
+    kwin_data_home: Path,
+) -> None:
+    """The backend installs its script where KWin reads packages from. Here
+    that must be the session's own folder, never the developer's
+    ``~/.local/share/kwin/scripts``, whose copy their own KWin loads."""
+    _in_fresh_process(_scenario_installs_into, str(kwin_data_home))
+
+
+async def _scenario_no_windows() -> None:
+    b = _backend()
+    await b.start()
+    try:
+        assert await b.list_windows() == []
+    finally:
+        await b.stop()
 
 
 def test_list_windows_is_empty_on_fresh_virtual_kwin() -> None:
@@ -81,52 +201,37 @@ def test_list_windows_is_empty_on_fresh_virtual_kwin() -> None:
     is false for them and the JS filter drops them, so a fresh session
     lists none at all. A tolerance here would let the filter regress.
     """
+    _in_fresh_process(_scenario_no_windows)
 
-    async def run() -> None:
-        b = KWinBackend(hotkey_provider=MockHotkeyProvider())
-        await b.start()
-        try:
-            wins = await b.list_windows()
-            assert wins == []
-        finally:
-            await b.stop()
 
-    asyncio.run(run())
+async def _scenario_stop_twice() -> None:
+    b = _backend()
+    await b.start()
+    await b.stop()
+    await b.stop()  # second stop is a no-op
 
 
 def test_stop_is_idempotent_on_a_started_backend() -> None:
-    """stop() twice must not raise.
+    """stop() twice must not raise."""
+    _in_fresh_process(_scenario_stop_twice)
 
-    Running two full start/stop cycles in the same Python process is out
-    of scope for now — sdbus's service-export state doesn't cleanly
-    recycle within a process, and real usage recovers from a dead KWin
-    by restarting the whole Perch process (``state.json`` is the source
-    of truth). The spike's cycle probe covers the JS-unload-then-load
-    path against a live script.
-    """
 
-    async def run() -> None:
-        b = KWinBackend(hotkey_provider=MockHotkeyProvider())
-        await b.start()
+async def _scenario_connected_signal() -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    b = _backend()
+    seen: list[bool] = []
+    b.backend_connected.connect(lambda: seen.append(True))
+    await b.start()
+    try:
+        QCoreApplication.processEvents()
+        assert seen == [True]
+    finally:
         await b.stop()
-        await b.stop()  # second stop is a no-op
-
-    asyncio.run(run())
 
 
 def test_backend_connected_signal_fires_on_start() -> None:
-    async def run() -> None:
-        b = KWinBackend(hotkey_provider=MockHotkeyProvider())
-        seen: list[bool] = []
-        b.backend_connected.connect(lambda: seen.append(True))
-        await b.start()
-        try:
-            QCoreApplication.processEvents()
-            assert seen == [True]
-        finally:
-            await b.stop()
-
-    asyncio.run(run())
+    _in_fresh_process(_scenario_connected_signal)
 
 
 # ── Events from a real window (PERC-0046) ─────────────────────────────────
@@ -146,96 +251,86 @@ while time.monotonic() < deadline:
 """
 
 
+def _probe_opened(b: KWinBackend) -> list[str]:
+    """The ids of probe windows the backend reports opening, as they come."""
+    opened: list[str] = []
+    b.window_opened.connect(
+        lambda info: opened.append(info.id)
+        if info.title == "perch-live-probe"
+        else None
+    )
+    return opened
+
+
+async def _scenario_moved_window() -> None:
+    b = _backend()
+    opened = _probe_opened(b)
+    moved: list[Geometry] = []
+    b.geometry_changed.connect(lambda _wid, geom, *_rest: moved.append(geom))
+    await b.start()
+    client = _open_probe_client()
+    try:
+
+        async def is_open() -> bool:
+            return bool(opened)
+
+        await _until(is_open, "the KWin script to report the probe window", 10.0)
+        moved.clear()
+        target = Geometry(100, 120, 400, 300)
+        await b.set_geometry(opened[0], target)
+
+        async def reported() -> bool:
+            return target in moved
+
+        await _until(reported, "WindowGeometryChanged with the new geometry")
+    finally:
+        client.kill()
+        client.wait()
+        await b.stop()
+
+
 def test_a_moved_window_reports_its_new_geometry() -> None:
     """main.js debounced geometry through ``QTimer.triggered``, which KWin's
     QJSEngine does not have (the signal is ``timeout``): the connect threw on
     every geometry change, so Perch never heard a window move."""
-    import os
-    import subprocess
-    import sys
-
-    from perch.backend.types import Geometry
-
-    from .conftest import wayland_socket
-
-    async def run() -> None:
-        b = KWinBackend(hotkey_provider=MockHotkeyProvider())
-        opened: list[str] = []
-        moved: list[Geometry] = []
-        b.window_opened.connect(
-            lambda info: opened.append(info.id)
-            if info.title == "perch-live-probe"
-            else None
-        )
-        b.geometry_changed.connect(lambda _wid, geom, *_rest: moved.append(geom))
-        await b.start()
-        client = subprocess.Popen(
-            [sys.executable, "-c", _CLIENT],
-            env={
-                **os.environ,
-                "QT_QPA_PLATFORM": "wayland",
-                "WAYLAND_DISPLAY": wayland_socket(),
-            },
-        )
-        try:
-            for _ in range(200):
-                if opened:
-                    break
-                await asyncio.sleep(0.05)
-            assert opened, "the KWin script never reported the probe window"
-            moved.clear()
-            target = Geometry(100, 120, 400, 300)
-            await b.set_geometry(opened[0], target)
-            for _ in range(100):
-                if target in moved:
-                    break
-                await asyncio.sleep(0.05)
-            assert target in moved
-        finally:
-            client.kill()
-            client.wait()
-            await b.stop()
-
-    asyncio.run(run())
+    _in_fresh_process(_scenario_moved_window)
 
 
 # ── A KWin settings reload keeps the script (PERC-0097) ───────────────────
 
 
-def test_the_script_survives_a_kwin_settings_reload(
-    virtual_kwin_session: str,
-) -> None:
+async def _scenario_survives_reload() -> None:
+    b = _backend()
+    await b.start()
+    try:
+        subprocess.run(
+            [
+                "dbus-send", "--session", "--print-reply",
+                "--dest=org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure",
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+        async def answers() -> bool:
+            try:
+                return bool(await asyncio.wait_for(b.list_outputs(), timeout=2.0))
+            except TimeoutError:
+                return False
+
+        # The unload, when it happened, came shortly after the reload; keep
+        # asking for longer than that took.
+        await _stays(answers, "the script stopped answering after a KWin reload", 1.5)
+    finally:
+        await b.stop()
+
+
+def test_the_script_survives_a_kwin_settings_reload() -> None:
     """Perch installs its script as a KWin package and KWin leaves that
     package disabled. On every settings reload KWin unloads a disabled
     package's script BY NAME, so a live script loaded under the package's
     own name died with it and Perch heard nothing more until restarted."""
-    import os
-    import subprocess
-
-    async def run() -> None:
-        b = KWinBackend(hotkey_provider=MockHotkeyProvider())
-        await b.start()
-        try:
-            subprocess.run(
-                [
-                    "dbus-send", "--session", "--print-reply",
-                    "--dest=org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure",
-                ],
-                env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": virtual_kwin_session},
-                check=True,
-                capture_output=True,
-            )
-            await asyncio.sleep(1.0)
-            try:
-                outs = await asyncio.wait_for(b.list_outputs(), timeout=5.0)
-            except TimeoutError:
-                pytest.fail("the script stopped answering after a KWin reload")
-            assert outs
-        finally:
-            await b.stop()
-
-    asyncio.run(run())
-
+    _in_fresh_process(_scenario_survives_reload)
 
 
 # ── A window placed by Perch is held there briefly (PERC-0095) ────────────
@@ -255,17 +350,16 @@ for (const w of workspace.windowList()) {
 }
 """
 
+_Where = Callable[[], Awaitable[WindowInfo]]
+_RunJs = Callable[[str], Awaitable[None]]
+
 
 async def _place_then_run(
-    tmp_path: Any, steps: Any
+    tmp_dir: str, steps: Callable[[_Where, Geometry, _RunJs], Awaitable[None]]
 ) -> None:
     """Open the probe window, place it at 100,120 keeping its size, then
     hand ``steps(where, target, run_js)`` the rest. ``run_js`` runs a
     one-shot KWin script, standing in for whatever moves the window."""
-    import os
-    import subprocess
-    import sys
-
     from perch.backend.kwin.scripting import (
         KWIN_SCRIPTING_OBJ,
         KWIN_SERVICE,
@@ -273,22 +367,14 @@ async def _place_then_run(
         install_and_run_script,
         unload_script_if_loaded,
     )
-    from perch.backend.types import Geometry, WindowInfo
 
-    from .conftest import wayland_socket
-
-    b = KWinBackend(hotkey_provider=MockHotkeyProvider())
-    opened: list[str] = []
-    b.window_opened.connect(
-        lambda info: opened.append(info.id)
-        if info.title == "perch-live-probe"
-        else None
-    )
+    b = _backend()
+    opened = _probe_opened(b)
     await b.start()
     scripting = KWinScripting.new_proxy(KWIN_SERVICE, KWIN_SCRIPTING_OBJ)
 
     async def run_js(source: str) -> None:
-        path = tmp_path / "push.js"
+        path = Path(tmp_dir) / "push.js"
         path.write_text(source)
         await unload_script_if_loaded(scripting, "perch-test-push")
         await install_and_run_script(scripting, path, "perch-test-push")
@@ -296,20 +382,13 @@ async def _place_then_run(
     async def where() -> WindowInfo:
         return await b.get_window(opened[0])
 
-    client = subprocess.Popen(
-        [sys.executable, "-c", _CLIENT],
-        env={
-            **os.environ,
-            "QT_QPA_PLATFORM": "wayland",
-            "WAYLAND_DISPLAY": wayland_socket(),
-        },
-    )
+    client = _open_probe_client()
     try:
-        for _ in range(200):
-            if opened:
-                break
-            await asyncio.sleep(0.05)
-        assert opened, "the KWin script never reported the probe window"
+
+        async def is_open() -> bool:
+            return bool(opened)
+
+        await _until(is_open, "the KWin script to report the probe window", 10.0)
         # Position only, as on the desktop: a size change waits for the
         # client to confirm it and would overwrite the push afterwards.
         size = (await where()).geometry
@@ -323,37 +402,49 @@ async def _place_then_run(
         await b.stop()
 
 
-def test_a_placed_window_pushed_straight_back_is_put_back(
-    tmp_path: Any,
-) -> None:
+async def _push_back_steps(where: _Where, target: Geometry, run_js: _RunJs) -> None:
+    async def at_target() -> bool:
+        return (await where()).geometry == target
+
+    async def pushed() -> bool:
+        return (await where()).geometry.x == 600
+
+    await run_js(_PUSH_JS)
+    await _stays(at_target, "a push straight after placement stuck", 0.3)
+    # Wait out the hold; then nothing may undo a move.
+    await asyncio.sleep(_HOLD_S + 0.5)
+    await run_js(_PUSH_JS)
+    await _until(pushed, "the push after the hold to land")
+    await _stays(pushed, "a move after the hold was undone", 0.3)
+
+
+async def _scenario_pushed_back(tmp_dir: str) -> None:
+    await _place_then_run(tmp_dir, _push_back_steps)
+
+
+def test_a_placed_window_pushed_straight_back_is_put_back(tmp_path: Path) -> None:
     """On Plasma Wayland KWin sometimes moved a just-restored window back to
     its own spot a millisecond after accepting Perch's move. The virtual
     KWin does not do that by itself, so a second script does the pushing:
     straight after placement it must be undone, and once the hold is over
     a move must be left alone."""
-
-    async def steps(where: Any, target: Any, run_js: Any) -> None:
-        await run_js(_PUSH_JS)
-        await asyncio.sleep(0.3)
-        assert (await where()).geometry == target, (
-            "a push straight after placement stuck"
-        )
-        await asyncio.sleep(1.0)
-        await run_js(_PUSH_JS)
-        await asyncio.sleep(0.3)
-        assert (await where()).geometry.x == 600, "a move after the hold was undone"
-
-    asyncio.run(_place_then_run(tmp_path, steps))
+    _in_fresh_process(_scenario_pushed_back, str(tmp_path))
 
 
-def test_a_placed_window_may_maximise_itself(tmp_path: Any) -> None:
+async def _maximise_steps(where: _Where, _target: Geometry, run_js: _RunJs) -> None:
+    async def maximised() -> bool:
+        return (await where()).state == WindowState.MAXIMIZED
+
+    await run_js(_MAXIMISE_JS)
+    await _until(maximised, "the window to maximise")
+    await _stays(maximised, "the hold pulled a maximised window back", _HOLD_S)
+
+
+async def _scenario_maximises(tmp_dir: str) -> None:
+    await _place_then_run(tmp_dir, _maximise_steps)
+
+
+def test_a_placed_window_may_maximise_itself(tmp_path: Path) -> None:
     """An app may maximise itself right after opening, restoring its own
     state. The hold must let it, not pull it back to the placed rect."""
-    from perch.backend.types import WindowState
-
-    async def steps(where: Any, _target: Any, run_js: Any) -> None:
-        await run_js(_MAXIMISE_JS)
-        await asyncio.sleep(0.5)
-        assert (await where()).state == WindowState.MAXIMIZED
-
-    asyncio.run(_place_then_run(tmp_path, steps))
+    _in_fresh_process(_scenario_maximises, str(tmp_path))

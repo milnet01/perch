@@ -90,7 +90,11 @@ Two markers gate tests that spawn a **real** compositor:
 - `@pytest.mark.x11` — launches `Xvfb` + `openbox` (fixture in
   `tests/backend/x11/conftest.py`); self-skips when those binaries are absent.
 - `@pytest.mark.kwin` — spawns a private D-Bus + `kwin_wayland --virtual`
-  session (`tests/backend/kwin/conftest.py`).
+  session (`tests/backend/kwin/conftest.py`). KWin and the backend share a
+  temporary `XDG_DATA_HOME`, so Perch's script is never installed into the
+  developer's own KWin scripts folder. Each test runs its scenario in a fresh
+  Python process, because a second backend start in one process does not
+  come up; outcomes are polled against a deadline, not read after a sleep.
 
 They are **opt-in**: run with `pytest -m x11` (or `-m kwin`). They are excluded
 by default in `local_CI.sh` (`pytest -m "not x11 and not kwin"`) because a dev

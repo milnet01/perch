@@ -3,7 +3,9 @@
 Spawns a dedicated ``dbus-daemon`` + ``kwin_wayland --virtual`` so the
 tests run against a real KWin scripting API without touching the user's
 session. The private Wayland socket name includes the PID to avoid
-collisions with concurrent runs.
+collisions with concurrent runs. KWin and the backend share a temporary
+``XDG_DATA_HOME``, so Perch's script is installed there and never into the
+developer's own ``~/.local/share/kwin/scripts``.
 
 Tests marked with ``@pytest.mark.kwin`` use these fixtures and skip
 automatically when ``dbus-daemon`` / ``kwin_wayland`` are not on PATH, or
@@ -22,6 +24,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -109,7 +112,13 @@ def wayland_socket() -> str:
 
 
 @pytest.fixture(scope="module")
-def virtual_kwin_session() -> Iterator[str]:
+def kwin_data_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The ``XDG_DATA_HOME`` the virtual KWin and the backend share."""
+    return tmp_path_factory.mktemp("kwin-data-home")
+
+
+@pytest.fixture(scope="module")
+def virtual_kwin_session(kwin_data_home: Path) -> Iterator[str]:
     """A private ``DBUS_SESSION_BUS_ADDRESS`` with a live virtual KWin.
 
     Module-scoped because spinning up kwin_wayland is slow (~1 s) and
@@ -126,6 +135,8 @@ def virtual_kwin_session() -> Iterator[str]:
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith("WAYLAND_")},
         "DBUS_SESSION_BUS_ADDRESS": address,
+        # KWin resolves installed script packages from here.
+        "XDG_DATA_HOME": str(kwin_data_home),
         # Suppress xdg-desktop-portal activation chatter on the private bus.
         "GNOME_DESKTOP_SESSION_ID": "kwin-virtual-test",
     }
