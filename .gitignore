@@ -81,3 +81,6 @@ AppDir/
 
 # ESLint toolchain for the compositor JavaScript (package.json)
 node_modules/
+
+# Review reports stay local; the two tracked 2026-09-25 files are unaffected.
+docs/reviews/*

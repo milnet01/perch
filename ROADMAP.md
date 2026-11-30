@@ -17,6 +17,29 @@ and community backends land whenever a contributor picks them up.
 
 ---
 
+## Full review fixes — 2026-11-30
+
+Every valid finding from the 2026-11-30 full-codebase review, filed once. These
+come before all other roadmap work. Order: security, then bugs, then the rest.
+Review records are kept locally in docs/reviews/ (gitignored).
+
+### Security
+
+### Bugs
+
+### Promised features not yet built
+
+The docs promise these; the user ruled 2026-11-30 to build them rather than drop
+the promise.
+
+### Tests
+
+### Speed and memory
+
+### Readability and dead code
+
+### Docs and records
+
 ## v1.0.1 — Get it downloadable
 
 Goal: anyone can install Perch without building from source.
