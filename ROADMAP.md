@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=236 -->
+<!-- ants-roadmap-id-high-water: PERC=237 -->
 
 # Perch — Roadmap
 
@@ -39,7 +39,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
 14. Settings tidy and the dialog.py split: PERC-0139, PERC-0140, PERC-0141, PERC-0142, PERC-0144, PERC-0145.
 15. Packaging: PERC-0164, PERC-0165, PERC-0166, PERC-0168, PERC-0169, PERC-0170, PERC-0171, PERC-0172, PERC-0180, PERC-0182, PERC-0183, PERC-0185, PERC-0094.
 16. Tooling: PERC-0173, PERC-0174, PERC-0175, PERC-0176, PERC-0177, PERC-0178, PERC-0179, PERC-0181, PERC-0184.
-17. Remaining tests, then docs and records: PERC-0197, PERC-0198, PERC-0199, PERC-0201, PERC-0202, PERC-0204; PERC-0102, PERC-0103, PERC-0104, PERC-0105, PERC-0106, PERC-0107, PERC-0108, PERC-0235, and the doc side of PERC-0051.
+17. Remaining tests, then docs and records: PERC-0197, PERC-0198, PERC-0199, PERC-0201, PERC-0202, PERC-0204, PERC-0237; PERC-0102, PERC-0103, PERC-0104, PERC-0105, PERC-0106, PERC-0107, PERC-0108, PERC-0235, and the doc side of PERC-0051.
 18. Close: the full test suite, /debt-sweep, then push.
 
 ### Security
@@ -1319,6 +1319,20 @@ the promise.
   other open fixes (hotkeys, X11 untyped windows, Plasma 5 refusal, config
   banner, tray snap, (none), live import) ride with those items.
   **Layman:** Several features that work today have no test that would catch them breaking.
+  Kind: test.
+  Source: review-test-2026-11-30.
+  Lanes: tests.
+
+- 📋 [PERC-0237] **Stop the live KWin fixture leaking D-Bus-activated services.**
+  tests/backend/kwin/conftest.py starts a private dbus-daemon with the
+  default session config, so it activates xdg-desktop-portal and
+  ksecretd. Teardown stops only dbus-daemon and kwin_wayland; the two
+  activated services outlive the run (seen 2026-11-30: one pair per
+  pytest -m kwin run, 16 pairs from one session, stopped by hand).
+  Fix: a bus config with no service directories, or reap the activated
+  services at teardown; then prove no process with the run's bus
+  address survives it. Batch 17.
+  **Layman:** Each run of the KDE tests leaves two background programs running until you log out.
   Kind: test.
   Source: review-test-2026-11-30.
   Lanes: tests.
