@@ -14,7 +14,8 @@ The full matrix:
   ``start()`` then loads a script into the user's own compositor on the
   user's own session bus. ``tests/backend/kwin/test_live_kwin.py`` runs
   the live contract against a private ``kwin_wayland --virtual`` instead.
-* ``x11`` — only when ``$DISPLAY`` is set (live X11 or XWayland).
+* ``x11`` — only when ``$DISPLAY`` is the private Xvfb pytest-xvfb started
+  for this run, never the developer's own display.
 * ``sway`` / ``hyprland`` / ``mutter`` — M6 stubs; gated on their
   respective environment variables.
 
@@ -26,6 +27,8 @@ are testing the mock's driver API, not the contract.
 
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import AsyncIterator
 from typing import cast
 
@@ -69,11 +72,23 @@ def _all_backends() -> dict[str, type[WindowBackend]]:
     return classes
 
 
-_ALL_BACKENDS = _all_backends()
+#: Every backend class Perch ships whose module imports here.
+BACKEND_CLASSES: dict[str, type[WindowBackend]] = _all_backends()
 
 #: Backends whose probe reads the user's live desktop session and whose
 #: ``start()`` changes it. They never join the host-probed matrix.
 _NEVER_ON_HOST = frozenset({"kwin"})
+
+#: Backends that join only on pytest-xvfb's private display: their probe is
+#: true on any desktop, which would point them at the developer's own.
+_PRIVATE_DISPLAY_ONLY = frozenset({"x11"})
+
+
+def on_private_display() -> bool:
+    """True when ``$DISPLAY`` is the Xvfb pytest-xvfb started for this run."""
+    instance = getattr(sys.modules.get("pytest_xvfb"), "xvfb_instance", None)
+    display = getattr(instance, "display", None)
+    return display is not None and os.environ.get("DISPLAY") == f":{display}"
 
 
 def host_backends(
@@ -82,27 +97,34 @@ def host_backends(
     """The backends the compliance suite exercises on this host.
 
     Mock is always in; a real backend joins only if its probe reports
-    ``True`` (``$DISPLAY`` / ``$SWAYSOCK`` / … present) and it is not in
-    ``_NEVER_ON_HOST``.
+    ``True`` (``$DISPLAY`` / ``$SWAYSOCK`` / … present), it is not in
+    ``_NEVER_ON_HOST``, and, if it is in ``_PRIVATE_DISPLAY_ONLY``,
+    pytest-xvfb's display is the current one.
     """
+    private = on_private_display()
     return {
         name: cls
         for name, cls in classes.items()
-        if name not in _NEVER_ON_HOST and cls.is_available()
+        if name not in _NEVER_ON_HOST
+        and (private or name not in _PRIVATE_DISPLAY_ONLY)
+        and cls.is_available()
     }
 
 
-BACKEND_CLASSES: dict[str, type[WindowBackend]] = host_backends(_ALL_BACKENDS)
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Parametrise ``backend_name`` over :func:`host_backends`.
+
+    Chosen here, at collection, not when this file is imported: pytest
+    imports it before pytest-xvfb has started its display, while
+    ``$DISPLAY`` still names the developer's own.
+    """
+    if "backend_name" in metafunc.fixturenames:
+        metafunc.parametrize("backend_name", list(host_backends(BACKEND_CLASSES)))
 
 
 @pytest.fixture(autouse=True)
 def _require_qapp(qapp: object) -> None:
     """Ensure a ``QApplication`` exists so ``QObject`` construction works."""
-
-
-@pytest.fixture(params=list(BACKEND_CLASSES))
-def backend_name(request: pytest.FixtureRequest) -> str:
-    return cast(str, request.param)
 
 
 @pytest.fixture

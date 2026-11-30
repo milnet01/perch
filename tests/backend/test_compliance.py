@@ -71,6 +71,10 @@ async def test_list_windows_returns_frozen_dataclasses(
     if isinstance(backend, MockBackend):
         # The seeded window comes back, so the loop below checks something.
         assert [w.id for w in windows] == ["w1"]
+    elif not windows:
+        # Xvfb runs no window manager, so nothing is managed; an empty loop
+        # would pass without checking a single window.
+        pytest.skip(f"{type(backend).__name__}: no managed windows to check")
     for w in windows:
         assert isinstance(w, WindowInfo)
         assert isinstance(w.geometry, Geometry)
@@ -223,16 +227,33 @@ async def test_set_state_maximized_may_raise_unsupported(
 
 
 # ── The host matrix never reaches the user's desktop ──────────────────────
-def test_kwin_never_joins_the_host_matrix() -> None:
+class _Available(MockBackend):
+    @classmethod
+    def is_available(cls) -> bool:
+        return True
+
+
+def test_kwin_never_joins_the_host_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
     """On a Plasma Wayland desktop the KWin probe is true, and the
     compliance suite then loaded Perch's script into the user's own KWin
     on every local test run, the push gate included."""
-    from tests.backend.conftest import host_backends
+    from tests.backend import conftest
 
-    class _Available(MockBackend):
-        @classmethod
-        def is_available(cls) -> bool:
-            return True
-
-    got = host_backends({"mock": MockBackend, "kwin": _Available, "x11": _Available})
+    monkeypatch.setattr(conftest, "on_private_display", lambda: True)
+    got = conftest.host_backends(
+        {"mock": MockBackend, "kwin": _Available, "x11": _Available}
+    )
     assert sorted(got) == ["mock", "x11"]
+
+
+def test_x11_joins_only_on_the_private_display(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The X11 probe is true whenever $DISPLAY is set, so without
+    pytest-xvfb the suite ran X11 against the developer's own display."""
+    from tests.backend import conftest
+
+    monkeypatch.setenv("DISPLAY", ":4242")
+    assert not conftest.on_private_display()
+    got = conftest.host_backends({"mock": MockBackend, "x11": _Available})
+    assert sorted(got) == ["mock"]

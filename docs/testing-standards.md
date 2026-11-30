@@ -67,9 +67,12 @@ tests/
 
 `tests/backend/test_compliance.py` is the contract test every `WindowBackend`
 must pass. `tests/backend/conftest.py` builds `BACKEND_CLASSES` by lazily
-importing each backend and filtering to those whose `is_available()` env-probe
-returns `True` on the current host — `mock` is always in; `x11` / `sway` /
-`hyprland` / `mutter` join only when their transport is detectable. `kwin`
+importing each backend, and at collection keeps those whose `is_available()`
+env-probe returns `True` on the current host — `mock` is always in; `sway` /
+`hyprland` / `mutter` join only when their transport is detectable. `x11`
+joins only on the private display pytest-xvfb starts, never the developer's
+own; Xvfb runs no window manager, so its window-shape check skips and says
+why. `kwin`
 never joins: its probe is true on any Plasma Wayland desktop, and `start()`
 would load Perch's script into the developer's own KWin. The live KWin
 contract runs against a private `kwin_wayland --virtual` under the `kwin`
