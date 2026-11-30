@@ -22,11 +22,12 @@ This doc was substantially revised during Phase 2 research (see `11-roadmap.md`)
 under `src/perch/backend/{mutter,sway,hyprland}/`. Each ships with a
 `STATUS.md` covering capabilities, what works, what doesn't, and known
 skews. `perch.backend.select()` probes the session environment and picks
-the right backend; the compliance suite filters by
-`WindowBackend.is_available()`. Live-integration tests for the three
-stubs are deferred — the unit-tested decoders + the M5
-`kwin_wayland --virtual` harness pattern carry the weight until
-contributors land equivalents.
+the right backend. The compliance suite runs against all three on every
+host, through fake transports in `tests/backend/fakes/`; see
+[testing-standards.md](testing-standards.md) §Backend compliance suite.
+Live-integration tests against a real Sway, Hyprland or GNOME Shell are
+deferred until contributors land equivalents of the M5
+`kwin_wayland --virtual` harness.
 
 ## Mutter / GNOME Shell
 
@@ -226,7 +227,7 @@ Every backend (stubs included) must pass:
 pytest tests/backend/test_compliance.py
 ```
 
-The suite parameterises over every backend in `tests/backend/conftest.py::BACKEND_CLASSES`. Adding a new backend means registering it there; the existing tests then run against it automatically, skipping cases where the backend declares the relevant capability off.
+The suite parameterises over the backends in `tests/backend/conftest.py::BACKEND_CLASSES`. The three stubs run there against fake transports, so no compositor is needed. Adding a new backend means registering it there; the existing tests then run against it automatically, skipping cases where the backend declares the relevant capability off.
 
 The compliance suite exercises:
 

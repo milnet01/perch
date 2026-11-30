@@ -60,7 +60,8 @@ tests/
   core/                  backend-agnostic engine: rules, snaps, layouts, profiles, reducer, resolver…
   ui/                    Qt dialog/tray/pane tests (need qtbot + offscreen QPA)
   backend/
-    conftest.py          parametrises the compliance suite over every available backend
+    conftest.py          chooses the backends the compliance suite runs against
+    fakes/               fake Sway, Hyprland and Mutter transports for that suite
     test_compliance.py   the backend compliance suite (see below)
     test_mock.py         MockBackend driver
     test_select.py       backend picker (select())
@@ -71,18 +72,30 @@ tests/
 
 `tests/backend/test_compliance.py` is the contract test every `WindowBackend`
 must pass. `tests/backend/conftest.py` builds `BACKEND_CLASSES` by lazily
-importing each backend, and at collection keeps those whose `is_available()`
-env-probe returns `True` on the current host — `mock` is always in; `sway` /
-`hyprland` / `mutter` join only when their transport is detectable. `x11`
-joins only on the private display pytest-xvfb starts, never the developer's
-own; Xvfb runs no window manager, so its window-shape check skips and says
-why. `kwin`
-never joins: its probe is true on any Plasma Wayland desktop, and `start()`
-would load Perch's script into the developer's own KWin. The live KWin
-contract runs against a private `kwin_wayland --virtual` under the `kwin`
-marker instead. No test outside the live markers may reach the developer's
-session bus: the suite must pass with `DBUS_SESSION_BUS_ADDRESS` pointed at
-nothing. The
+importing each backend and chooses the matrix at collection:
+
+- `mock` always joins.
+- `sway`, `hyprland` and `mutter` always join, each against a fake transport
+  from `tests/backend/fakes/`, installed before the backend starts. Their
+  host probes are never used, so they run the same on every host. The Sway
+  fake replaces the `i3ipc` package, which the dev environment does not
+  install. The Hyprland fake serves the request and event sockets and puts a
+  fake `hyprctl` on `PATH`. The Mutter fake replaces the extension's D-Bus
+  proxy. Each fake shows one output and one window.
+- `x11` joins only on the private display pytest-xvfb starts, never the
+  developer's own. Xvfb runs no window manager, so its window-shape check
+  skips and says why.
+- `kwin` never joins: its probe is true on any Plasma Wayland desktop, and
+  `start()` would load Perch's script into the developer's own KWin. The live
+  KWin contract runs against a private `kwin_wayland --virtual` under the
+  `kwin` marker instead.
+
+An item a filed backend bug fails is listed in `KNOWN_FAILURES` in the same
+file, with its roadmap id, as a strict expected failure: the fix makes it
+pass, which fails the run until the entry is removed.
+
+No test outside the live markers may reach the developer's session bus: the
+suite must pass with `DBUS_SESSION_BUS_ADDRESS` pointed at nothing. The
 `backend` fixture parametrises across that set, so one suite exercises the whole
 matrix. Tests that need a synthetically seeded window (`_spawn_window`) guard
 with `isinstance(backend, MockBackend)` and skip against live backends — those

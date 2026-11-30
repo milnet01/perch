@@ -72,7 +72,7 @@ Under-declaring is fine. Start with only the capabilities you've actually verifi
 
 ### 4. Implement `is_available()`
 
-The compliance suite filters backends by `cls.is_available()` at test-collection time, and `perch.backend.select()` uses the same probe to pick the backend at start-up. The probe is **cheap** — env-vars and binaries only, no D-Bus round-trips, no socket connections. Match the environment signal your backend actually needs (e.g. `$SWAYSOCK` for Sway, `$HYPRLAND_INSTANCE_SIGNATURE` + `hyprctl` for Hyprland).
+`perch.backend.select()` uses this probe to pick the backend at start-up, and the compliance suite uses it at test-collection time to decide whether a backend with no fake transport can run on this host. The probe is **cheap** — env-vars and binaries only, no D-Bus round-trips, no socket connections. Match the environment signal your backend actually needs (e.g. `$SWAYSOCK` for Sway, `$HYPRLAND_INSTANCE_SIGNATURE` + `hyprctl` for Hyprland).
 
 ### 5. Pass the compliance suite
 
@@ -82,7 +82,7 @@ Every backend — stub or full — must pass:
 pytest tests/backend/test_compliance.py
 ```
 
-The suite parameterises over [`tests/backend/conftest.py::BACKEND_CLASSES`](tests/backend/conftest.py). Register your backend in `_all_backends()`; the suite picks it up automatically and skips any test whose required capability your backend declares off.
+The suite parameterises over [`tests/backend/conftest.py::BACKEND_CLASSES`](tests/backend/conftest.py). Register your backend in `_all_backends()`; the suite picks it up automatically and skips any test whose required capability your backend declares off. It runs only where `is_available()` is true, unless you add a fake transport in `tests/backend/fakes/` and list it in `FAKED_TRANSPORTS`, as the Sway, Hyprland and Mutter stubs do.
 
 If a test fails because the *contract* is wrong for your compositor, that's a docs discussion (see §1). If it fails because your backend is wrong, fix the backend.
 
