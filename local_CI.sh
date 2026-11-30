@@ -44,7 +44,7 @@
 # every check's output as it runs.
 
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 2
 
 DOCS_ONLY=false
 VERBOSE=false
@@ -86,9 +86,9 @@ fi
 
 # --- pretty output (plain when not a TTY) ------------------------------------
 if [[ -t 1 ]]; then
-  RED=$'\e[31m'; GREEN=$'\e[32m'; YELLOW=$'\e[33m'; BOLD=$'\e[1m'; RESET=$'\e[0m'
+  RED=$'\e[31m'; GREEN=$'\e[32m'; BOLD=$'\e[1m'; RESET=$'\e[0m'
 else
-  RED=''; GREEN=''; YELLOW=''; BOLD=''; RESET=''
+  RED=''; GREEN=''; BOLD=''; RESET=''
 fi
 
 PYTHON="$(command -v python || command -v python3)"
@@ -188,14 +188,26 @@ fi
 GATE_ROOT="${VENV_DIR:-$PWD}"; GATE_ROOT="${GATE_ROOT%/.venv}"
 
 matrix_bin() {  # matrix_bin <version> — print its venv's bin dir, building it if needed
-  local ver="$1" dir="$GATE_ROOT/.venvs/py$ver"
-  if [[ ! -x $dir/bin/python ]]; then
-    uv venv --python "$ver" "$dir" >/dev/null 2>&1 || return 1
-  fi
-  # Cheap when already satisfied; this is the local `pip install -e ".[dev]"`.
-  uv pip install --quiet --python "$dir/bin/python" -e '.[dev]' >/dev/null || return 1
+  local ver="$1"
+  local dir="$GATE_ROOT/.venvs/py$ver"
+  mkdir -p "$GATE_ROOT/.venvs" || return 1
+  # The editable install always points at the main worktree, never at a
+  # pre-push worktree that is deleted when the gate ends; the lock stops two
+  # gates running at once from building the same venv together.
+  (
+    flock 9 || exit 1
+    if [[ ! -x $dir/bin/python ]]; then
+      uv venv --python "$ver" "$dir" >/dev/null 2>&1 || exit 1
+    fi
+    # Cheap when already satisfied; this is the local `pip install -e ".[dev]"`.
+    uv pip install --quiet --python "$dir/bin/python" -e "${GATE_ROOT}[dev]" >/dev/null
+  ) 9>"$dir.lock" || return 1
   printf '%s/bin' "$dir"
 }
+
+# The venvs' editable install points at the main worktree, so put this
+# checkout's own src first: the gate tests the commit it runs in.
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 
 need uv "curl -LsSf https://astral.sh/uv/install.sh | sh"
 for ver in "${MATRIX[@]}"; do
@@ -218,8 +230,9 @@ for ver in "${MATRIX[@]}"; do
   # implies a green CI (the whole point of the gate); run them deliberately
   # with `pytest -m x11`. DBUS_SESSION_BUS_ADDRESS points at nothing, as in
   # ci.yml: no test may reach this desktop's real session bus. `timeout`
-  # mirrors the test job's timeout-minutes: the suite takes seconds, so a run
-  # past ten minutes is a hang and fails rather than stalling the push
+  # stops a hang: the suite takes seconds, so a run past ten minutes is a hang
+  # and fails rather than stalling the push (CI's job limit is looser because
+  # it also installs)
   # (PERC-0088); pyproject's faulthandler_timeout has already printed where.
   run "pytest ($ver)" timeout --kill-after=10 600 \
     env PATH="$BIN:$PATH" QT_QPA_PLATFORM=offscreen \

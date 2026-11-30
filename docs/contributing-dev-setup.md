@@ -62,7 +62,11 @@ the versions are read out of `ci.yml`, so adding one there cannot leave the
 gate testing the old set. Each gets a `uv`-managed environment under
 `.venvs/py<version>` (gitignored, built on first use, and holding the same
 `-e ".[dev]"` install CI performs), so the first run after a matrix change
-takes a few minutes to populate and later ones do not. A version CI tests that
+takes a few minutes to populate and later ones do not. That install always
+points at the main checkout, even when the pre-push hook runs the gate in a
+throwaway worktree; each run puts its own checkout's `src` first on
+`PYTHONPATH`, so it still tests the commit being pushed. A lock stops two
+gates building the same environment at once. A version CI tests that
 this machine cannot build is reported as a **failure**, never skipped quietly:
 a matrix entry that silently drops is exactly the hole that let a 3.14-only
 failure through a green 3.13 run (CI run 33145715623). This needs
@@ -75,7 +79,7 @@ does not use it for the test job.
 **A hung test fails the run instead of stalling it.** Any test still running
 after 60 seconds prints every thread's stack (`faulthandler_timeout` in
 `pyproject.toml`, so CI and a bare `pytest` do it too). Each local test run is
-stopped after ten minutes, as each CI job is by its `timeout-minutes`.
+stopped after ten minutes; each CI job has its own `timeout-minutes`.
 
 **The compositor JavaScript is linted with ESLint**, which needs Node.js and
 `npm` on `PATH`. The gate runs `npm ci` itself the first time (into the
