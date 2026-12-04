@@ -76,47 +76,50 @@ class KWinScript(
 # ── Small orchestration helpers ────────────────────────────────────────────
 
 
-async def install_and_run_script(
-    scripting: KWinScripting, main_js_path: Path, plugin_id: str
+async def load_and_run_script(
+    scripting: KWinScripting, main_js_path: Path, load_name: str
 ) -> tuple[int, KWinScript]:
-    """Load ``main_js_path`` under ``plugin_id`` and call ``run()`` on it.
+    """Load the already-installed ``main_js_path`` under ``load_name`` and run it.
 
-    Returns the ``(script_id, per-script proxy)`` tuple so the caller can
-    later stop / unload by id.
+    Copying the script into place is ``install.ensure_installed``'s job.
+    ``load_name`` is :data:`~perch.backend.kwin.SCRIPT_LOAD_NAME`, never the
+    package id (PERC-0097). Returns the ``(script_id, per-script proxy)``
+    tuple so the caller can later stop / unload by id.
     """
-    script_id = await scripting.load_script(str(main_js_path), plugin_id)
+    script_id = await scripting.load_script(str(main_js_path), load_name)
     if script_id < 0:
         raise RuntimeError(
-            f"KWin refused loadScript for {plugin_id!r}; returned {script_id}"
+            f"KWin refused loadScript for {load_name!r}; returned {script_id}"
         )
     proxy = KWinScript.new_proxy(KWIN_SERVICE, f"/Scripting/Script{script_id}")
     await proxy.run()
-    log.info("loaded KWin script %s as id=%d", plugin_id, script_id)
+    log.info("loaded KWin script %s as id=%d", load_name, script_id)
     return script_id, proxy
 
 
 async def unload_script_if_loaded(
-    scripting: KWinScripting, plugin_id: str
+    scripting: KWinScripting, load_name: str
 ) -> bool:
-    """Best-effort unload. Returns True on success, False otherwise.
+    """Best-effort unload of the script loaded under ``load_name``.
 
-    Used both on backend shutdown and on a defensive pre-install check
-    (``stop`` before ``start`` if we crashed last session).
+    True when nothing is loaded under that name afterwards, including when
+    nothing was. False when KWin could not be asked or refused the unload.
+    Used on shutdown, and before each load to clear a crashed Perch's
+    script.
     """
     try:
-        loaded = await scripting.is_script_loaded(plugin_id)
+        loaded = await scripting.is_script_loaded(load_name)
     except Exception as exc:
         # sdbus-python raises a family of D-Bus exception types that don't
-        # share a common useful base; rather than list each one we treat any
-        # bus-side failure as "probably not loaded" and move on.
-        log.debug("is_script_loaded(%s) raised %s", plugin_id, exc)
+        # share a common useful base, so any bus-side failure counts here.
+        log.debug("is_script_loaded(%s) raised %s", load_name, exc)
         return False
     if not loaded:
         return True
     try:
-        return await scripting.unload_script(plugin_id)
+        return await scripting.unload_script(load_name)
     except Exception as exc:
-        log.warning("unload_script(%s) raised %s", plugin_id, exc)
+        log.warning("unload_script(%s) raised %s", load_name, exc)
         return False
 
 
@@ -126,6 +129,6 @@ __all__ = [
     "KWIN_SERVICE",
     "KWinScript",
     "KWinScripting",
-    "install_and_run_script",
+    "load_and_run_script",
     "unload_script_if_loaded",
 ]

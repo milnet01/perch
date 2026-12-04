@@ -61,9 +61,31 @@ def test_a_name_held_by_another_process_is_not_treated_as_ours(
         holder.wait()
 
 
-def test_reclaiming_our_own_name_within_one_process_succeeds(
+def test_a_released_name_can_be_claimed_again(
     private_bus: str,
 ) -> None:
+    """PERC-0194: stop() releases the name, so a restart in one process
+    claims it afresh and another process can take it after stop."""
+    from perch.backend.kwin.backend import _default_bus_setup
+
+    del private_bus
+
+    async def twice() -> None:
+        release = await _default_bus_setup(_NAME)
+        await release()
+        release = await _default_bus_setup(_NAME)
+        await release()
+
+    started = time.monotonic()
+    asyncio.run(twice())
+    assert time.monotonic() - started < 10
+
+
+def test_a_second_claim_without_release_is_refused(private_bus: str) -> None:
+    """PERC-0194: the same-process case used to count as success while the
+    name stayed on the old connection."""
+    from sdbus.sd_bus_internals import SdBusRequestNameExistsError
+
     from perch.backend.kwin.backend import _default_bus_setup
 
     del private_bus
@@ -72,6 +94,5 @@ def test_reclaiming_our_own_name_within_one_process_succeeds(
         await _default_bus_setup(_NAME)
         await _default_bus_setup(_NAME)
 
-    started = time.monotonic()
-    asyncio.run(twice())
-    assert time.monotonic() - started < 10
+    with pytest.raises(SdBusRequestNameExistsError):
+        asyncio.run(twice())

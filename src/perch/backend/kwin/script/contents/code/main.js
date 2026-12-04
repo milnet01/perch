@@ -3,7 +3,8 @@
 // Runs inside KWin (Plasma 6). Subscribes to workspace.* signals and reports
 // them to the Perch Python process over D-Bus. Listens on a long-poll callback
 // chain against PollCommand so Python can push commands into the JS context
-// with one D-Bus round-trip of latency and zero wakeups while idle.
+// with one D-Bus round-trip of latency. While idle, the only traffic is the
+// poll Python answers with a no-op at its heartbeat ceiling.
 //
 // JSON strings end-to-end: KWin bug 486024 makes typed variadic callDBus
 // marshalling unreliable for numeric signatures (i / u). Every arg in and
@@ -17,22 +18,55 @@ const OBJ = "/KWin";
 const IF  = "io.github.milnet01.Perch.KWin1";
 
 const GEOMETRY_DEBOUNCE_MS = 50;
+// A window with no app id yet is checked every WM_CLASS_POLL_MS and reported
+// as soon as one appears, or with an empty one after WM_CLASS_RETRY_MS.
+const WM_CLASS_POLL_MS = 100;
 const WM_CLASS_RETRY_MS = 1000;
 // How long a placed window is held at its target, and how often it is put
 // back within that time. See holdGeometry.
 const HOLD_MS = 500;
 const HOLD_MAX_REAPPLY = 3;
+// KWin runs no callback when a callDBus reply is an error (probed on
+// kwin_wayland, Plasma 6, 2026-12-04), so a failed PollCommand would end the
+// chain for good. If no reply comes within this long — longer than Python's
+// heartbeat ceiling — poll again.
+const POLL_WATCHDOG_MS = 8000;
+
+// Perch's unique bus name, looked up once at start. Every call goes to it
+// rather than to SVC, so a program that takes SVC after Perch dies hears
+// nothing.
+var perch = "";
+
+function send(method, payload) {
+    callDBus(perch, OBJ, IF, method, payload);
+}
 
 // KWin's QJSEngine has no setTimeout / setInterval. QTimer is the timer, and
 // its signal is `timeout` — `triggered` is QAction's and is undefined here,
 // so connecting to it throws (probed on kwin_wayland, Plasma 6, 2026-09-19).
+// A QTimer made here belongs to the JS engine, so it is kept referenced
+// until it fires or is cancelled; an unreferenced one may be collected
+// before it fires.
+const _pendingTimers = [];
 function singleShot(ms, fn) {
     const timer = new QTimer();
     timer.interval = ms;
     timer.singleShot = true;
-    timer.timeout.connect(fn);
+    timer.timeout.connect(function () {
+        forgetTimer(timer);
+        fn();
+    });
+    _pendingTimers.push(timer);
     timer.start();
     return timer;
+}
+function cancelTimer(timer) {
+    timer.stop();
+    forgetTimer(timer);
+}
+function forgetTimer(timer) {
+    const i = _pendingTimers.indexOf(timer);
+    if (i >= 0) _pendingTimers.splice(i, 1);
 }
 
 // ── Identity / serialisation ───────────────────────────────────────────────
@@ -96,11 +130,14 @@ function describeWindow(w) {
         w: g ? g.width : 0,
         h: g ? g.height : 0,
         output: outputName(w.output),
+        // 0-based; KWin numbers desktops from 1. -1 = on all desktops
+        // (KWin gives an empty list).
         desktop: (w.desktops && w.desktops.length > 0) ? (w.desktops[0].x11DesktopNumber - 1) : -1,
         role: w.windowRole || "",
         // A dialog's owner; "" for a top-level window.
         parent: (w.transient && w.transientFor) ? winId(w.transientFor) : "",
-        // false for a fixed-size window such as a password prompt.
+        // false for a fixed-size window such as a password prompt. KWin's
+        // property is spelled `resizeable`; `w.resizable` is undefined.
         resizable: w.resizeable !== false
     };
 }
@@ -119,53 +156,103 @@ function describeOutput(output) {
 }
 
 // ── Outbound notifications ─────────────────────────────────────────────────
+//
+// One record per window, with one reusable timer. Until a window is announced
+// (WindowAdded sent) nothing else is sent for it: WindowAdded carries the
+// full snapshot. After that, geometry and property changes are coalesced:
+// nothing goes out until the window has been quiet for GEOMETRY_DEBOUNCE_MS.
+// A record dies with its window, timer included, so nothing is sent after
+// WindowRemoved.
 
-function emitWindowAdded(w) {
+const _tracked = {};
+
+function hasAppId(w) {
+    return !!(w.resourceName || w.resourceClass);
+}
+
+function track(w, announced) {
+    const id = winId(w);
+    if (!id || _tracked[id]) return null;
+    const rec = {
+        w: w, id: id, announced: announced, waitedMs: 0,
+        geometry: false, properties: false, timer: new QTimer()
+    };
+    rec.timer.singleShot = true;
+    rec.timer.timeout.connect(function () { onWindowTimer(rec); });
+    _tracked[id] = rec;
+    function geometryChanged() { noteChange(rec, "geometry"); }
+    function propertiesChanged() { noteChange(rec, "properties"); }
+    if (w.frameGeometryChanged) w.frameGeometryChanged.connect(geometryChanged);
+    if (w.outputChanged)        w.outputChanged.connect(geometryChanged);
+    if (w.captionChanged)       w.captionChanged.connect(propertiesChanged);
+    if (w.fullScreenChanged)    w.fullScreenChanged.connect(propertiesChanged);
+    if (w.minimizedChanged)     w.minimizedChanged.connect(propertiesChanged);
+    if (w.maximizedChanged)     w.maximizedChanged.connect(propertiesChanged);
+    if (w.desktopsChanged)      w.desktopsChanged.connect(propertiesChanged);
+    return rec;
+}
+
+function announce(rec) {
+    rec.announced = true;
+    rec.geometry = rec.properties = false;
+    send("WindowAdded", JSON.stringify(describeWindow(rec.w)));
+}
+
+function onWindowAdded(w) {
     if (!w) return;
-    // Withhold until resourceName / resourceClass is non-empty — some apps
-    // (Java Swing, a handful of Electron builds) set WM_CLASS a tick after map.
-    if (!w.resourceName && !w.resourceClass) {
-        // Retry once after 1 s; if it's still empty, fire with empty app_id
-        // and let Perch fall back to title-based identity.
-        singleShot(WM_CLASS_RETRY_MS, function () {
-            callDBus(SVC, OBJ, IF, "WindowAdded", JSON.stringify(describeWindow(w)));
-        });
+    const rec = track(w, false);
+    if (!rec) return;
+    // Some apps (Java Swing, a handful of Electron builds) set WM_CLASS a
+    // tick after map. Wait for it, up to WM_CLASS_RETRY_MS; after that, send
+    // an empty app id and let Perch fall back to title-based identity.
+    if (hasAppId(w)) {
+        announce(rec);
         return;
     }
-    callDBus(SVC, OBJ, IF, "WindowAdded", JSON.stringify(describeWindow(w)));
+    rec.timer.interval = WM_CLASS_POLL_MS;
+    rec.timer.start();
 }
 
-function emitWindowRemoved(w) {
-    if (!w) return;
-    releaseHold(winId(w));
-    callDBus(SVC, OBJ, IF, "WindowRemoved", JSON.stringify({ id: winId(w) }));
+function onWindowTimer(rec) {
+    if (_tracked[rec.id] !== rec) return;
+    if (!rec.announced) {
+        rec.waitedMs += WM_CLASS_POLL_MS;
+        if (hasAppId(rec.w) || rec.waitedMs >= WM_CLASS_RETRY_MS) {
+            announce(rec);
+        } else {
+            rec.timer.start();
+        }
+        return;
+    }
+    const payload = JSON.stringify(describeWindow(rec.w));
+    if (rec.geometry) send("WindowGeometryChanged", payload);
+    if (rec.properties) send("WindowPropertiesChanged", payload);
+    rec.geometry = rec.properties = false;
 }
 
-// frameGeometryChanged fires on every pixel of a user drag; debounce so the
-// D-Bus wire sees one notification per ~50 ms burst.
-const _geomTimers = {};
-function emitWindowGeometryChanged(w) {
+function noteChange(rec, kind) {
+    if (_tracked[rec.id] !== rec || !rec.announced) return;
+    rec[kind] = true;
+    // Restarting the timer resets it, so a drag sends one report once the
+    // window stops moving.
+    rec.timer.interval = GEOMETRY_DEBOUNCE_MS;
+    rec.timer.start();
+}
+
+function onWindowRemoved(w) {
     if (!w) return;
     const id = winId(w);
-    if (!id) return;
-    if (_geomTimers[id]) {
-        // Reset the timer instead of queueing another call.
-        _geomTimers[id].stop();
-    }
-    _geomTimers[id] = singleShot(GEOMETRY_DEBOUNCE_MS, function () {
-        delete _geomTimers[id];
-        const payload = JSON.stringify(describeWindow(w));
-        callDBus(SVC, OBJ, IF, "WindowGeometryChanged", payload);
-    });
-}
-
-function emitWindowPropertiesChanged(w) {
-    if (!w) return;
-    callDBus(SVC, OBJ, IF, "WindowPropertiesChanged", JSON.stringify(describeWindow(w)));
+    releaseHold(id);
+    const rec = _tracked[id];
+    if (!rec) return;
+    delete _tracked[id];
+    rec.timer.stop();
+    // Perch never heard of a window that closed before it was announced.
+    if (rec.announced) send("WindowRemoved", JSON.stringify({ id: id }));
 }
 
 function emitOutputsChanged() {
-    callDBus(SVC, OBJ, IF, "OutputsChanged", "");
+    send("OutputsChanged", "");
 }
 
 // ── Command dispatcher ─────────────────────────────────────────────────────
@@ -249,13 +336,6 @@ function doSetFrameGeometry(op) {
     };
     w.frameGeometry = rect;
     holdGeometry(w, rect);
-    // ``op.preplace`` used to trigger a keepAbove dance to suppress
-    // first-frame flicker during RestoreLastSeen. It connected to
-    // ``QTimer.triggered``, which does not exist (the signal is
-    // ``timeout``), so the timer that was to clear keepAbove never ran
-    // and every such window stayed stuck on top. The flag is still
-    // accepted from the Python side but is a no-op here; see
-    // ``can_preplace_windows = False`` in the backend capabilities.
     return { ok: true };
 }
 
@@ -264,14 +344,15 @@ function doSetFrameGeometry(op) {
 // move (PERC-0095; seen on Plasma Wayland, not reproduced in a virtual
 // KWin). So hold the target for HOLD_MS: if the window leaves it while the
 // user is not dragging or resizing it and it has not gone maximised,
-// fullscreen or minimised, put it back, at most HOLD_MAX_REAPPLY times. A later geometry, maximise, fullscreen, minimise or close command
-// for the same window ends the hold, so it never fights Perch itself.
+// fullscreen or minimised, put it back, at most HOLD_MAX_REAPPLY times. A later
+// geometry, maximise, fullscreen, minimise or close command for the same
+// window ends the hold, so it never fights Perch itself.
 const _holds = {};
 function releaseHold(id) {
     const h = _holds[id];
     if (!h) return;
     delete _holds[id];
-    h.timer.stop();
+    cancelTimer(h.timer);
     h.w.frameGeometryChanged.disconnect(h.onChange);
 }
 function holdGeometry(w, rect) {
@@ -419,74 +500,78 @@ function doQueryActiveWindow() {
 
 // ── Long-poll loop ─────────────────────────────────────────────────────────
 
+function runCommand(cmd) {
+    var result;
+    if (Array.isArray(cmd.batch)) {
+        const results = runBatch(cmd.batch);
+        var ok = true;
+        for (var i = 0; i < results.length; i++) {
+            if (!results[i].ok) ok = false;
+        }
+        result = { ok: ok, batch: results };
+    } else if (typeof cmd.op === "string") {
+        result = runOne(cmd);
+    } else {
+        result = { ok: false, error: "malformed command" };
+    }
+    send("CommandDone", JSON.stringify({ seq: cmd.seq, result: result }));
+}
+
+// Each poll has a number; only the reply to the newest one re-arms, so a
+// late reply to a poll the watchdog gave up on never starts a second chain.
+var pollNumber = 0;
+var pollWatchdog = null;
+
 function poll() {
-    callDBus(SVC, OBJ, IF, "PollCommand", function (reply) {
+    const mine = ++pollNumber;
+    pollWatchdog.stop();
+    pollWatchdog.start();
+    callDBus(perch, OBJ, IF, "PollCommand", function (reply) {
         try {
             const cmd = JSON.parse(reply);
-            if (cmd && cmd.nop) {
-                // Heartbeat ceiling or invalidation — just re-arm.
-            } else if (cmd && typeof cmd.seq === "number") {
-                var result;
-                if (cmd.batch && cmd.batch.length) {
-                    result = { ok: true, batch: runBatch(cmd.batch) };
-                } else if (typeof cmd.op === "string") {
-                    result = runOne(cmd);
-                } else {
-                    result = { ok: false, error: "malformed command" };
-                }
-                callDBus(SVC, OBJ, IF, "CommandDone",
-                    JSON.stringify({ seq: cmd.seq, result: result }));
-            }
+            // A nop is the heartbeat ceiling or an invalidation: re-arm only.
+            if (cmd && !cmd.nop && typeof cmd.seq === "number") runCommand(cmd);
         } catch (e) {
             // Drop the malformed reply and re-arm; Python times the command
             // out. Logged, because silently dropping one hid real bugs.
             print("perch: dropped a command that failed: " + e);
         }
-        poll();
+        if (mine === pollNumber) poll();
     });
 }
 
-// ── Subscriptions ──────────────────────────────────────────────────────────
+// ── Start ──────────────────────────────────────────────────────────────────
 
-workspace.windowAdded.connect(function (w) {
-    emitWindowAdded(w);
-    if (w) {
-        // Wire per-window signals the first time we see this window.
-        if (w.frameGeometryChanged) w.frameGeometryChanged.connect(function () { emitWindowGeometryChanged(w); });
-        if (w.captionChanged)       w.captionChanged.connect(function ()       { emitWindowPropertiesChanged(w); });
-        if (w.fullScreenChanged)    w.fullScreenChanged.connect(function ()    { emitWindowPropertiesChanged(w); });
-        if (w.minimizedChanged)     w.minimizedChanged.connect(function ()     { emitWindowPropertiesChanged(w); });
-        if (w.maximizedChanged)     w.maximizedChanged.connect(function ()     { emitWindowPropertiesChanged(w); });
-        if (w.desktopsChanged)      w.desktopsChanged.connect(function ()      { emitWindowPropertiesChanged(w); });
-        if (w.outputChanged)        w.outputChanged.connect(function ()        { emitWindowGeometryChanged(w); });
-    }
-});
-workspace.windowRemoved.connect(emitWindowRemoved);
-workspace.screensChanged.connect(emitOutputsChanged);
-if (workspace.currentDesktopChanged) {
-    workspace.currentDesktopChanged.connect(emitOutputsChanged);
-}
-
-// Also wire the windows that already exist when the script loads.
-(function wireExisting() {
-    const all = workspace.windowList();
-    for (var i = 0; i < all.length; i++) {
-        const w = all[i];
-        if (!w) continue;
-        if (w.frameGeometryChanged) w.frameGeometryChanged.connect(function () { emitWindowGeometryChanged(w); });
-        if (w.captionChanged)       w.captionChanged.connect(function ()       { emitWindowPropertiesChanged(w); });
-        if (w.fullScreenChanged)    w.fullScreenChanged.connect(function ()    { emitWindowPropertiesChanged(w); });
-        if (w.minimizedChanged)     w.minimizedChanged.connect(function ()     { emitWindowPropertiesChanged(w); });
-        if (w.maximizedChanged)     w.maximizedChanged.connect(function ()     { emitWindowPropertiesChanged(w); });
-        if (w.desktopsChanged)      w.desktopsChanged.connect(function ()      { emitWindowPropertiesChanged(w); });
-        if (w.outputChanged)        w.outputChanged.connect(function ()        { emitWindowGeometryChanged(w); });
-    }
-})();
-
-poll();
 // Version string sent to Python on startup. Must match ``metadata.json``'s
 // ``KPlugin.Version`` and ``perch.backend.kwin.BUNDLED_SCRIPT_VERSION``.
 // Kept as a literal here because KWin's JS sandbox has no JSON-file reader;
 // install-time parity is verified by ``tests/backend/kwin/test_bundled_script.py``.
-const SCRIPT_VERSION = "1.1.4";
-callDBus(SVC, OBJ, IF, "ScriptReady", JSON.stringify({ version: SCRIPT_VERSION }));
+const SCRIPT_VERSION = "1.2.0";
+
+function start(owner) {
+    perch = String(owner);
+    workspace.windowAdded.connect(onWindowAdded);
+    workspace.windowRemoved.connect(onWindowRemoved);
+    workspace.screensChanged.connect(emitOutputsChanged);
+    // Windows that already exist are known to Perch through queryWindows,
+    // so they count as announced.
+    const all = workspace.windowList();
+    for (var i = 0; i < all.length; i++) {
+        if (all[i]) track(all[i], true);
+    }
+    pollWatchdog = new QTimer();
+    pollWatchdog.interval = POLL_WATCHDOG_MS;
+    pollWatchdog.singleShot = true;
+    pollWatchdog.timeout.connect(function () {
+        print("perch: no reply to PollCommand; polling again");
+        poll();
+    });
+    poll();
+    send("ScriptReady", JSON.stringify({ version: SCRIPT_VERSION }));
+}
+
+// Perch loads this script just after taking SVC, so SVC's owner now is
+// Perch. If the lookup fails, start() never runs and Perch times out waiting
+// for ScriptReady.
+callDBus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+    "GetNameOwner", SVC, start);

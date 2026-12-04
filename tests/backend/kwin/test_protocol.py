@@ -7,7 +7,6 @@ import json
 import pytest
 
 from perch.backend.kwin.protocol import (
-    CommandError,
     decode_output_entry,
     decode_window_info,
     encode_command,
@@ -20,7 +19,6 @@ from perch.backend.kwin.protocol import (
     op_set_full_screen,
     op_set_maximize_mode,
     op_set_minimized,
-    unwrap_ok,
 )
 from perch.backend.types import Geometry, WindowState, WindowType
 
@@ -29,15 +27,11 @@ def test_op_set_frame_geometry_includes_only_present_fields() -> None:
     op = op_set_frame_geometry("id-1", Geometry(10, 20, 300, 400))
     assert op == {"op": "setFrameGeometry", "id": "id-1", "x": 10, "y": 20, "w": 300, "h": 400}
     assert "output" not in op
-    assert "preplace" not in op
 
 
-def test_op_set_frame_geometry_preserves_output_and_preplace() -> None:
-    op = op_set_frame_geometry(
-        "id-1", Geometry(0, 0, 100, 100), output="HDMI-A-1", preplace=True
-    )
+def test_op_set_frame_geometry_preserves_output() -> None:
+    op = op_set_frame_geometry("id-1", Geometry(0, 0, 100, 100), output="HDMI-A-1")
     assert op["output"] == "HDMI-A-1"
-    assert op["preplace"] is True
 
 
 def test_op_set_maximize_mode_coerces_bools() -> None:
@@ -155,21 +149,3 @@ def test_decode_output_entry_uses_expected_defaults() -> None:
     assert out["geometry"] == Geometry(0, 0, 1920, 1080)
     assert out["scale"] == 1.0  # default
     assert out["refresh_mhz"] == 0  # default
-
-
-def test_unwrap_ok_returns_dict_on_success() -> None:
-    r = unwrap_ok({"ok": True, "extra": 1})
-    assert r["extra"] == 1
-
-
-def test_unwrap_ok_raises_command_error_with_kind() -> None:
-    with pytest.raises(CommandError) as excinfo:
-        unwrap_ok({"ok": False, "error": "unknown_window", "id": "x"})
-    assert excinfo.value.kind == "unknown_window"
-    assert excinfo.value.detail["id"] == "x"
-
-
-def test_unwrap_ok_raises_on_malformed_result() -> None:
-    with pytest.raises(CommandError) as excinfo:
-        unwrap_ok("not-a-dict")  # type: ignore[arg-type]
-    assert excinfo.value.kind == "malformed_result"

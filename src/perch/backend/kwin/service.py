@@ -19,11 +19,14 @@ import json
 import logging
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Protocol
 
 from sdbus import DbusInterfaceCommonAsync, dbus_method_async, get_current_message
+
+from perch.backend.base import BackendDisconnected
 
 from . import INTERFACE_NAME, OBJECT_PATH, SERVICE_NAME
 from .protocol import encode_command, encode_nop
@@ -84,9 +87,10 @@ class PerchKWin1(
 ):
     """Exports ``io.github.milnet01.Perch.KWin1`` on ``/KWin``.
 
-    All methods take a single ``s`` argument (JSON-encoded dict, per the
-    KWin bug 486024 workaround). ``PollCommand`` is the only method that
-    returns data; the rest are fire-and-forget.
+    Every method except ``PollCommand`` takes a single ``s`` argument
+    (JSON-encoded dict, per the KWin bug 486024 workaround).
+    ``PollCommand`` takes none and is the only method that returns data;
+    the rest are fire-and-forget.
     """
 
     def __init__(self, sink: EventSink) -> None:
@@ -95,14 +99,22 @@ class PerchKWin1(
         # (seq, encoded command). The seq lets PollCommand skip a command
         # whose caller has already given up on it.
         self._queue: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+        # A command taken off the queue by a poll that was invalidated at the
+        # same moment; the next poll hands it out first.
+        self._requeued: deque[tuple[int, str]] = deque()
         self._completions: dict[int, tuple[asyncio.Future[dict[str, Any]], int]] = {}
         self._next_seq: int = 0
         self._invalidated: asyncio.Event = asyncio.Event()
         self.script_ready: asyncio.Event = asyncio.Event()
-        # Unique bus name of the KWin script, pinned on its ScriptReady.
-        # ``None`` until then, and while it is None every caller is
-        # accepted — there is nothing yet to compare against.
-        self._script_sender: str | None = None
+        #: Unique bus name of ``org.kde.KWin``'s owner, set and kept current
+        #: by the backend. The script runs inside KWin, so its calls arrive
+        #: from that connection (probed 2026-12-04). ``None`` while KWin
+        #: is unknown or gone; then every bus caller is refused.
+        self.kwin_owner: str | None = None
+        #: Event-loop time of the latest ``PollCommand``, and how many are
+        #: being held now: the backend's watchdog reads both.
+        self.last_poll_at: float = 0.0
+        self.polls_in_flight: int = 0
         self.counters: ServiceCounters = ServiceCounters()
 
     # ── Lifecycle helpers (called by the backend) ──────────────────────────
@@ -121,29 +133,27 @@ class PerchKWin1(
         self._invalidated = asyncio.Event()
         old.set()
 
-    def reset_script_sender(self) -> None:
-        """Forget the pinned script and wait for a fresh ``ScriptReady``.
-
-        Used when KWin restarts: the reloaded script calls from a new
-        unique bus name, and every call from it would otherwise be dropped
-        as foreign.
-        """
-        self._script_sender = None
+    def expect_new_script(self) -> None:
+        """Wait for a fresh ``ScriptReady`` before reporting the script ready."""
         self.script_ready = asyncio.Event()
 
-    def reset_completion_state(self) -> None:
-        """Fail every pending command with :class:`asyncio.CancelledError`.
+    def reset_completion_state(self, reason: str = "the KWin script is gone") -> None:
+        """Fail every pending command with :class:`BackendDisconnected`.
 
-        Used when the backend is shutting down — if we just drop the
-        futures the caller awaits on them forever. Distinct from
-        :meth:`invalidate_polls` (which wakes the script-side long-poll)
-        because a shutdown must abort both the script-side pump *and* the
-        backend-side awaiters.
+        Used when the backend stops and when KWin or its script is lost.
+        Dropping the futures would leave each caller waiting forever, and
+        cancelling them raised ``CancelledError``, which the core does not
+        catch. Queued commands are dropped too: the script they were for is
+        gone. Distinct from :meth:`invalidate_polls`, which wakes the
+        script-side long-poll.
         """
         for fut, _ in self._completions.values():
             if not fut.done():
-                fut.cancel()
+                fut.set_exception(BackendDisconnected(reason))
         self._completions.clear()
+        self._requeued.clear()
+        while not self._queue.empty():
+            self._queue.get_nowait()
 
     async def execute(self, cmd: dict[str, Any], timeout: float = 5.0) -> dict[str, Any]:
         """Queue a command, await its reply, return the parsed ``result`` dict.
@@ -152,7 +162,7 @@ class PerchKWin1(
         key but must *not* supply ``seq`` — the sequence number is stamped
         here. Raises :class:`TimeoutError` if no ``CommandDone`` for the
         matching ``seq`` arrives within ``timeout`` seconds, and
-        :class:`asyncio.CancelledError` if the service is torn down first.
+        :class:`BackendDisconnected` if the script is lost first.
         """
         loop = asyncio.get_running_loop()
         self._next_seq += 1
@@ -184,13 +194,14 @@ class PerchKWin1(
     # ── D-Bus methods invoked by the JS script ─────────────────────────────
 
     def _from_script(self) -> bool:
-        """False when this call came from someone other than the script.
+        """False when this call came from anyone but KWin.
 
         The service sits on the session bus, so any process at the same UID
-        can call it — and these methods feed the reducer and the state
-        store. Perch loads the script itself, so the first caller, the one
-        that sends ``ScriptReady``, is the real one; every later call has
-        to arrive from the same unique bus name.
+        can call it, and these methods feed the reducer and the state store.
+        The script runs inside KWin, so its calls arrive from KWin's own
+        connection: the current owner of ``org.kde.KWin``. Trusting that,
+        rather than the first caller, leaves no window before the script
+        starts or after a KWin restart.
 
         ``docs/security-standards.md`` puts a same-UID attacker out of
         scope, so this is cheap insurance rather than a boundary. A call
@@ -199,53 +210,43 @@ class PerchKWin1(
         to compare and refusing would only break the caller that is
         already inside the process.
         """
-        expected = self._script_sender
-        if expected is None:
-            return True
         sender = _current_sender()
-        if sender is None or sender == expected:
+        if sender is None or (self.kwin_owner is not None and sender == self.kwin_owner):
             return True
         self.counters.foreign_calls += 1
-        log.warning(
-            "dropping call from %r: the KWin script is %r", sender, expected
-        )
+        log.warning("dropping call from %r: KWin is %r", sender, self.kwin_owner)
         return False
+
+    def _deliver(
+        self, counter: str, payload: str, handler: Callable[[dict[str, Any]], None]
+    ) -> None:
+        """Count one inbound event and hand its decoded payload to the sink."""
+        if not self._from_script():
+            return
+        setattr(self.counters, counter, getattr(self.counters, counter) + 1)
+        data = _safe_json(payload)
+        if data is not None:
+            handler(data)
 
     @dbus_method_async(input_signature="s", result_signature="")
     async def WindowAdded(self, payload: str) -> None:
-        if not self._from_script():
-            return
-        self.counters.window_added += 1
-        data = _safe_json(payload)
-        if data is not None:
-            self._sink.on_window_added(data)
+        self._deliver("window_added", payload, self._sink.on_window_added)
 
     @dbus_method_async(input_signature="s", result_signature="")
     async def WindowRemoved(self, payload: str) -> None:
-        if not self._from_script():
-            return
-        self.counters.window_removed += 1
-        data = _safe_json(payload)
-        if data is not None:
-            self._sink.on_window_removed(data)
+        self._deliver("window_removed", payload, self._sink.on_window_removed)
 
     @dbus_method_async(input_signature="s", result_signature="")
     async def WindowGeometryChanged(self, payload: str) -> None:
-        if not self._from_script():
-            return
-        self.counters.window_geometry_changed += 1
-        data = _safe_json(payload)
-        if data is not None:
-            self._sink.on_window_geometry_changed(data)
+        self._deliver(
+            "window_geometry_changed", payload, self._sink.on_window_geometry_changed
+        )
 
     @dbus_method_async(input_signature="s", result_signature="")
     async def WindowPropertiesChanged(self, payload: str) -> None:
-        if not self._from_script():
-            return
-        self.counters.window_properties_changed += 1
-        data = _safe_json(payload)
-        if data is not None:
-            self._sink.on_window_properties_changed(data)
+        self._deliver(
+            "window_properties_changed", payload, self._sink.on_window_properties_changed
+        )
 
     @dbus_method_async(input_signature="s", result_signature="")
     async def OutputsChanged(self, _payload: str) -> None:
@@ -256,13 +257,8 @@ class PerchKWin1(
 
     @dbus_method_async(input_signature="s", result_signature="")
     async def ScriptReady(self, payload: str) -> None:
-        # First contact pins the sender for every later call. A second
-        # ScriptReady from a different name is refused rather than allowed
-        # to re-pin, or the check would be one call away from useless.
         if not self._from_script():
             return
-        if self._script_sender is None:
-            self._script_sender = _current_sender()
         data = _safe_json(payload) or {}
         self.script_ready.set()
         self._sink.on_script_ready(data)
@@ -274,7 +270,16 @@ class PerchKWin1(
         self.counters.poll_requests += 1
         invalidated = self._invalidated  # snapshot: survives swap from invalidate_polls()
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + POLL_CEILING_SECONDS
+        self.last_poll_at = loop.time()
+        self.polls_in_flight += 1
+        try:
+            return await self._hold_poll(invalidated, loop.time() + POLL_CEILING_SECONDS)
+        finally:
+            self.polls_in_flight -= 1
+            self.last_poll_at = loop.time()
+
+    async def _hold_poll(self, invalidated: asyncio.Event, deadline: float) -> str:
+        loop = asyncio.get_running_loop()
         while (remaining := deadline - loop.time()) > 0:
             got = await self._next_or_invalidated(invalidated, remaining)
             if got is _Wake.INVALIDATED:
@@ -294,7 +299,15 @@ class PerchKWin1(
     async def _next_or_invalidated(
         self, invalidated: asyncio.Event, timeout: float
     ) -> tuple[int, str] | _Wake | None:
-        """The next queued command, ``_Wake.INVALIDATED``, or ``None`` on timeout."""
+        """The next queued command, ``_Wake.INVALIDATED``, or ``None`` on timeout.
+
+        Invalidation wins: a command that arrived in the same instant is put
+        back for the next poll rather than handed to a script that is gone.
+        """
+        if invalidated.is_set():
+            return _Wake.INVALIDATED
+        if self._requeued:
+            return self._requeued.popleft()
         get_task = asyncio.create_task(self._queue.get())
         inv_task = asyncio.create_task(invalidated.wait())
         try:
@@ -307,11 +320,12 @@ class PerchKWin1(
             for t in (get_task, inv_task):
                 if not t.done():
                     t.cancel()
-        if get_task in done and not get_task.cancelled():
-            return get_task.result()
+        got = get_task.result() if get_task in done and not get_task.cancelled() else None
         if inv_task in done:
+            if got is not None:
+                self._requeued.appendleft(got)
             return _Wake.INVALIDATED
-        return None
+        return got
 
     @dbus_method_async(input_signature="s", result_signature="")
     async def CommandDone(self, payload: str) -> None:
@@ -320,7 +334,8 @@ class PerchKWin1(
         self.counters.commands_completed += 1
         data = _safe_json(payload)
         if data is None:
-            log.warning("CommandDone: malformed payload: %r", payload)
+            # Not the payload itself: a result can carry window titles.
+            log.warning("CommandDone: malformed payload (%d characters)", len(payload))
             return
         seq = data.get("seq")
         entry = self._completions.pop(seq, None) if isinstance(seq, int) else None

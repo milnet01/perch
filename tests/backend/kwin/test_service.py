@@ -189,13 +189,15 @@ async def test_execute_times_out_if_command_done_never_arrives() -> None:
     assert svc.pending_replies() == 0
 
 
-async def test_reset_completion_state_cancels_pending_futures() -> None:
+async def test_reset_completion_state_fails_pending_futures() -> None:
+    from perch.backend.base import BackendDisconnected
+
     svc = PerchKWin1(_RecordingSink())
     # Use a long timeout so the test doesn't race the normal TimeoutError path.
     exec_task = asyncio.create_task(svc.execute(op_close_window("w"), timeout=10.0))
     await asyncio.sleep(0)
     svc.reset_completion_state()
-    with pytest.raises(asyncio.CancelledError):
+    with pytest.raises(BackendDisconnected):
         await exec_task
     assert svc.pending_replies() == 0
 
@@ -255,3 +257,86 @@ def service_mod_maxlen() -> int:
     import perch.backend.kwin.service as service_mod
 
     return service_mod.LATENCY_SAMPLES
+
+
+# ── Batch 5 (2026-12-04): KWin trust, errors, poll loss ─────────────────────
+
+
+async def test_only_kwins_own_connection_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0186: the first caller used to be pinned, so whoever said
+    ScriptReady first became "the script". The script runs inside KWin,
+    so only KWin's own connection is ever the script."""
+    import perch.backend.kwin.service as service_mod
+
+    sink = _RecordingSink()
+    svc = PerchKWin1(sink)
+    svc.kwin_owner = ":1.1"
+    monkeypatch.setattr(service_mod, "_current_sender", lambda: ":1.99")
+    await svc.ScriptReady(json.dumps({"version": "x"}))
+    await svc.WindowAdded(json.dumps({"id": "w"}))
+    assert not svc.script_ready.is_set()
+    assert sink.added == []
+    assert svc.counters.foreign_calls == 2
+    monkeypatch.setattr(service_mod, "_current_sender", lambda: ":1.1")
+    await svc.WindowAdded(json.dumps({"id": "w"}))
+    assert sink.added == [{"id": "w"}]
+
+
+async def test_bus_callers_are_refused_while_kwins_connection_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0186: with no KWin owner known there is nothing to trust."""
+    import perch.backend.kwin.service as service_mod
+
+    sink = _RecordingSink()
+    svc = PerchKWin1(sink)
+    monkeypatch.setattr(service_mod, "_current_sender", lambda: ":1.5")
+    await svc.WindowAdded(json.dumps({"id": "w"}))
+    assert sink.added == []
+
+
+async def test_a_malformed_command_done_is_not_logged_raw(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """PERC-0186: the raw payload can hold window titles."""
+    svc = PerchKWin1(_RecordingSink())
+    with caplog.at_level("DEBUG"):
+        await svc.CommandDone('{"seq": 1, "result": {"title": "Bank - Secret"')
+    assert "Secret" not in caplog.text
+
+
+async def test_losing_kwin_fails_waiting_commands_as_disconnected() -> None:
+    """PERC-0190: callers got CancelledError, which the core does not catch."""
+    from perch.backend.base import BackendDisconnected
+
+    svc = PerchKWin1(_RecordingSink())
+    task = asyncio.create_task(svc.execute(op_close_window("w"), timeout=10.0))
+    await asyncio.sleep(0)
+    svc.reset_completion_state()
+    with pytest.raises(BackendDisconnected):
+        await task
+
+
+async def test_a_command_taken_as_the_poll_is_invalidated_is_kept() -> None:
+    """PERC-0194: when the queue and the invalidation woke together, the
+    command went to the poll being thrown away and was lost."""
+    from perch.backend.kwin.service import _Wake
+
+    svc = PerchKWin1(_RecordingSink())
+    svc._queue.put_nowait((7, "cmd"))
+    dead = asyncio.Event()
+    dead.set()
+    got = await svc._next_or_invalidated(dead, 1.0)
+    assert got is _Wake.INVALIDATED
+    assert await svc._next_or_invalidated(asyncio.Event(), 1.0) == (7, "cmd")
+
+    # Both arriving while the poll waits: the command is put back.
+    dying = asyncio.Event()
+    waiting = asyncio.create_task(svc._next_or_invalidated(dying, 1.0))
+    await asyncio.sleep(0)
+    svc._queue.put_nowait((8, "cmd"))
+    dying.set()
+    assert await waiting is _Wake.INVALIDATED
+    assert await svc._next_or_invalidated(asyncio.Event(), 1.0) == (8, "cmd")

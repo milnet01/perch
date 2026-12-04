@@ -1,10 +1,10 @@
 """``KWinBackend`` — the concrete :class:`WindowBackend` for Plasma 6 Wayland.
 
-One of the two v1 backends, and complete:
+Complete:
 
 * Transport lifecycle: ``start`` acquires the session-bus name, exports the
   :class:`PerchKWin1` service, loads the bundled JS script, and awaits the
-  script's ``ScriptReady`` notification.
+  script's ``ScriptReady`` notification; ``stop`` undoes each step.
 * :attr:`capabilities` matches ``docs/05-backend-kwin.md``.
 * Enumeration queries (``list_windows`` / ``list_outputs`` / ``get_window`` /
   ``current_desktop`` / ``desktop_count``) round-trip through the
@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 import logging
 import os
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -60,7 +61,6 @@ from .hotkeys import (
 )
 from .install import ensure_installed
 from .protocol import (
-    CommandError,
     decode_output_entry,
     decode_window_info,
     op_batch,
@@ -76,17 +76,16 @@ from .protocol import (
     op_set_full_screen,
     op_set_maximize_mode,
     op_set_minimized,
-    unwrap_ok,
 )
 from .scripting import (
     KWIN_SCRIPTING_OBJ,
     KWIN_SERVICE,
     KWinScript,
     KWinScripting,
-    install_and_run_script,
+    load_and_run_script,
     unload_script_if_loaded,
 )
-from .service import PerchKWin1
+from .service import POLL_CEILING_SECONDS, PerchKWin1
 
 log = logging.getLogger("perch.backend.kwin")
 
@@ -100,8 +99,21 @@ SCRIPT_READY_TIMEOUT_S = 5.0
 #: always a symptom of a dead script rather than a slow one.
 COMMAND_TIMEOUT_S = 5.0
 
+#: A script polls again at once after each reply, so no ``PollCommand`` for
+#: longer than the heartbeat ceiling plus this margin means its poll chain
+#: is broken; the backend then reloads it.
+POLL_WATCHDOG_S = POLL_CEILING_SECONDS + 5.0
 
-_BusSetup = Callable[[str], Awaitable[None]]
+#: How many closed window ids are remembered, so late reports for them are
+#: dropped (``window_closed`` is terminal, docs/03 §Event ordering).
+CLOSED_IDS_KEPT = 256
+
+
+#: Releases what a ``_BusSetup`` claimed.
+_ReleaseName = Callable[[], Awaitable[None]]
+_BusSetup = Callable[[str], Awaitable[_ReleaseName | None]]
+#: The unique bus name of ``org.kde.KWin``'s current owner.
+_KWinOwner = Callable[[], Awaitable[str]]
 _ScriptingFactory = Callable[[], Awaitable["KWinScripting"]]
 _ScriptInstaller = Callable[[], Path]
 #: Yields ``(old_owner, new_owner)`` each time ``org.kde.KWin`` changes hands.
@@ -132,9 +144,9 @@ _CAPABILITIES = Capabilities(
 class KWinBackend(WindowBackend):
     """KWin / Plasma 6 Wayland backend.
 
-    Instantiable with no arguments for production use; tests can pass
-    ``bus_setup`` / ``scripting_factory`` / ``script_installer`` overrides
-    to swap out the pieces that need a live session bus.
+    Instantiable with no arguments for production use. Every keyword
+    argument replaces one piece that needs a live session bus or KWin, so
+    tests can run without either.
     """
 
     def __init__(
@@ -146,6 +158,7 @@ class KWinBackend(WindowBackend):
         script_installer: _ScriptInstaller | None = None,
         hotkey_provider: HotkeyProvider | None = None,
         kwin_owner_changes: _OwnerChanges | None = None,
+        kwin_owner: _KWinOwner | None = None,
     ) -> None:
         super().__init__()
         self._load_name = load_name
@@ -154,7 +167,11 @@ class KWinBackend(WindowBackend):
         self._script_installer = script_installer or ensure_installed
         self._hotkey_provider: HotkeyProvider | None = hotkey_provider
         self._kwin_owner_changes = kwin_owner_changes or _default_kwin_owner_changes
+        self._kwin_owner = kwin_owner or _default_kwin_owner
+        self._release_name: _ReleaseName | None = None
         self._watch_task: asyncio.Task[None] | None = None
+        self._poll_watch_task: asyncio.Task[None] | None = None
+        self._reloading = False
 
         self._service: PerchKWin1 | None = None
         self._scripting: KWinScripting | None = None
@@ -162,13 +179,26 @@ class KWinBackend(WindowBackend):
         self._script_id: int | None = None
         self._connected: bool = False
 
-        # Keyed by WindowId. Rebuilt on every query; also mutated by event
-        # handlers so get_window() can return fresh state without a
-        # round-trip for each call.
+        # The last snapshot seen of each open window, from events and
+        # queries. Only used to drop repeated reports; get_window always
+        # asks KWin. list_windows replaces it, and losing KWin empties it.
         self._windows: dict[WindowId, WindowInfo] = {}
-        # Cache of known outputs so on_outputs_changed can diff and emit
-        # proper output_added / output_removed / output_changed signals.
+        # Windows closed lately, newest last: reports about them are dropped.
+        self._closed: deque[WindowId] = deque(maxlen=CLOSED_IDS_KEPT)
+        # Outputs as of the latest list_outputs; set_geometry checks a
+        # monitor name against it.
         self._outputs: dict[OutputName, OutputInfo] = {}
+        # Outputs as last announced through the output signals. The diff
+        # runs against this, never against _outputs, which any query
+        # rewrites. None until the first list_outputs seeds it: before then
+        # nobody holds a list to keep current.
+        self._emitted_outputs: dict[OutputName, OutputInfo] | None = None
+        # One reconcile at a time; a change during one runs it once more.
+        self._reconcile_task: asyncio.Task[None] | None = None
+        self._reconcile_again = False
+        # Window signals held back until a reconcile announces the output
+        # they name (docs/03 §Event ordering), in arrival order.
+        self._held: list[Callable[[], None]] = []
         # Background tasks we spawn from sync event handlers — held so the
         # asyncio runtime doesn't GC them mid-flight.
         self._bg_tasks: set[asyncio.Task[None]] = set()
@@ -216,35 +246,21 @@ class KWinBackend(WindowBackend):
     async def _start(self) -> None:
         _probe_session_env()
         try:
-            await self._bus_setup(SERVICE_NAME)
+            self._release_name = await self._bus_setup(SERVICE_NAME)
         except Exception as exc:
             raise BackendUnavailable(f"could not acquire {SERVICE_NAME}: {exc}") from exc
 
         self._service = PerchKWin1(self)
+        try:
+            self._service.kwin_owner = await self._kwin_owner()
+        except Exception as exc:
+            raise BackendUnavailable(f"KWin is not on the session bus: {exc}") from exc
         await self._service.export()
 
         self._scripting = await self._scripting_factory()
-        # Defensive: if Perch crashed previously, the same name may still
-        # be registered. Unload now so loadScript can bind a fresh instance.
         # A Perch before PERC-0097 loaded under the package id; unload that
         # too, or its script would keep polling beside the new one.
-        await unload_script_if_loaded(self._scripting, self._load_name)
-        await unload_script_if_loaded(self._scripting, PLUGIN_ID)
-
-        main_js = self._script_installer()
-        self._script_id, self._per_script = await install_and_run_script(
-            self._scripting, main_js, self._load_name
-        )
-
-        try:
-            await asyncio.wait_for(
-                self._service.script_ready.wait(),
-                timeout=SCRIPT_READY_TIMEOUT_S,
-            )
-        except TimeoutError as exc:
-            raise BackendUnavailable(
-                f"KWin script did not signal ScriptReady within {SCRIPT_READY_TIMEOUT_S}s"
-            ) from exc
+        await self._load_script(also_unload=PLUGIN_ID)
 
         if self._hotkey_provider is None:
             self._hotkey_provider = await choose_provider(self._emit_hotkey_fired)
@@ -258,6 +274,33 @@ class KWinBackend(WindowBackend):
         self._connected = True
         self.backend_connected.emit()
         self._watch_task = asyncio.create_task(self._watch_kwin())
+        self._poll_watch_task = asyncio.create_task(self._watch_polls())
+
+    async def _load_script(self, also_unload: str | None = None) -> None:
+        """Load the bundled script into KWin and wait for its ``ScriptReady``.
+
+        Unloads first whatever is loaded under the load name: a crashed
+        Perch's script, or the one being replaced.
+        """
+        assert self._service is not None and self._scripting is not None
+        await unload_script_if_loaded(self._scripting, self._load_name)
+        if also_unload is not None:
+            await unload_script_if_loaded(self._scripting, also_unload)
+        main_js = self._script_installer()
+        self._script_id, self._per_script = await load_and_run_script(
+            self._scripting, main_js, self._load_name
+        )
+        try:
+            await asyncio.wait_for(
+                self._service.script_ready.wait(), timeout=SCRIPT_READY_TIMEOUT_S
+            )
+        except TimeoutError as exc:
+            raise BackendUnavailable(
+                f"KWin script did not signal ScriptReady within {SCRIPT_READY_TIMEOUT_S}s"
+            ) from exc
+        # The script polls before it says ScriptReady; start the watchdog's
+        # clock here either way.
+        self._service.last_poll_at = asyncio.get_running_loop().time()
 
     async def _watch_kwin(self) -> None:
         """Follow ``org.kde.KWin`` across a crash or restart (docs/05 §Lifecycle 3).
@@ -267,50 +310,70 @@ class KWinBackend(WindowBackend):
         """
         try:
             async for old_owner, new_owner in self._kwin_owner_changes():
+                if self._service is not None:
+                    self._service.kwin_owner = new_owner or None
                 if not new_owner:
                     self._on_kwin_lost("KWin went away")
                 elif new_owner != old_owner:
-                    await self._reload_script()
+                    await self._reload_script("KWin restarted")
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("watching org.kde.KWin failed; a KWin restart will not be recovered")
 
+    async def _watch_polls(self) -> None:
+        """Reload a script whose poll chain broke while KWin stayed up.
+
+        KWin runs no callback when a ``PollCommand`` reply is an error, and
+        the script then stops asking for commands. The script re-polls on its
+        own after a while; this catches a script that does not.
+        """
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(POLL_WATCHDOG_S)
+            service = self._service
+            if (
+                self._connected
+                and service is not None
+                and service.polls_in_flight == 0
+                and loop.time() - service.last_poll_at > POLL_WATCHDOG_S
+            ):
+                log.warning("the KWin script stopped polling; reloading it")
+                await self._reload_script("the KWin script stopped responding")
+
     def _on_kwin_lost(self, reason: str) -> None:
         if not self._connected:
             return
         self._connected = False
+        self._windows.clear()
         if self._service is not None:
             self._service.invalidate_polls()
-            self._service.reset_completion_state()
+            self._service.reset_completion_state(reason)
         self.backend_disconnected.emit(reason)
 
-    async def _reload_script(self) -> None:
-        """Re-install and re-run the script into the new KWin instance."""
-        if self._service is None or self._scripting is None:
+    async def _reload_script(self, reason: str) -> None:
+        """Re-install and re-run the script, into a new KWin or the same one."""
+        if self._service is None or self._scripting is None or self._reloading:
             return
-        self._on_kwin_lost("KWin restarted")
-        self._service.reset_script_sender()
+        self._reloading = True
         try:
-            await unload_script_if_loaded(self._scripting, self._load_name)
-            main_js = self._script_installer()
-            self._script_id, self._per_script = await install_and_run_script(
-                self._scripting, main_js, self._load_name
-            )
-            await asyncio.wait_for(
-                self._service.script_ready.wait(), timeout=SCRIPT_READY_TIMEOUT_S
-            )
-        except Exception as exc:
-            log.error("could not reload the KWin script after a restart: %s", exc)
-            self.backend_error.emit(
-                QCoreApplication.translate(
-                    "perch.backend",
-                    "KWin restarted and Perch could not reconnect to it: {err}",
-                ).format(err=str(exc))
-            )
-            return
-        self._connected = True
-        self.backend_connected.emit()
+            self._on_kwin_lost(reason)
+            self._service.expect_new_script()
+            try:
+                await self._load_script()
+            except Exception as exc:
+                log.error("could not reload the KWin script: %s", exc)
+                self.backend_error.emit(
+                    QCoreApplication.translate(
+                        "perch.backend",
+                        "Perch lost its connection to KWin and could not reconnect: {err}",
+                    ).format(err=str(exc))
+                )
+                return
+            self._connected = True
+            self.backend_connected.emit()
+        finally:
+            self._reloading = False
 
     async def stop(self) -> None:
         # Deliberately NOT gated on _connected, which start() sets only on its
@@ -322,8 +385,12 @@ class KWinBackend(WindowBackend):
 
         # Cancel before anything else is torn down, so no background task
         # runs against a half-stopped backend.
-        tasks = [t for t in (self._watch_task, *self._bg_tasks) if t is not None]
-        self._watch_task = None
+        tasks = [
+            t
+            for t in (self._watch_task, self._poll_watch_task, *self._bg_tasks)
+            if t is not None
+        ]
+        self._watch_task = self._poll_watch_task = self._reconcile_task = None
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -350,10 +417,18 @@ class KWinBackend(WindowBackend):
             self._service.reset_completion_state()
 
         self._windows.clear()
+        self._held.clear()
+        self._emitted_outputs = None
         self._service = None
         self._scripting = None
         self._per_script = None
         self._script_id = None
+        if self._release_name is not None:
+            release, self._release_name = self._release_name, None
+            try:
+                await release()
+            except Exception as exc:
+                log.warning("could not release %s: %s", SERVICE_NAME, exc)
         if was_connected:
             # Only announce a disconnect if there was a connection to lose;
             # unwinding a failed start() must not emit one.
@@ -367,52 +442,53 @@ class KWinBackend(WindowBackend):
 
     # ── Enumeration ────────────────────────────────────────────────────────
 
-    async def list_windows(self) -> list[WindowInfo]:
+    async def _call(
+        self,
+        cmd: dict[str, Any],
+        *,
+        wid: WindowId | None = None,
+        monitor: OutputName | None = None,
+    ) -> dict[str, Any]:
+        """Send one command; return its result, or raise a taxonomy error.
+
+        docs/03 §Errors: a timeout, a lost script and a refused command all
+        leave as :class:`BackendError` subtypes. Error text names the
+        command and the script's error kind, never the result, which can
+        carry window titles.
+        """
         self._require_connected()
         assert self._service is not None
-        result = await self._service.execute(op_query_windows(), timeout=COMMAND_TIMEOUT_S)
-        unwrap_ok(result)
+        what = str(cmd.get("op", "batch"))
+        try:
+            result = await self._service.execute(cmd, timeout=COMMAND_TIMEOUT_S)
+        except TimeoutError as exc:
+            raise BackendError(
+                f"KWin did not answer {what} within {COMMAND_TIMEOUT_S}s"
+            ) from exc
+        if not isinstance(result, dict) or not result.get("ok"):
+            kind = str(result.get("error", "")) if isinstance(result, dict) else ""
+            if wid is not None and isinstance(result, dict):
+                self._translate_error(wid, kind, monitor=monitor, batch=result.get("batch"))
+            raise BackendError(f"KWin refused {what}: {kind or 'malformed result'}")
+        return result
+
+    async def list_windows(self) -> list[WindowInfo]:
+        result = await self._call(op_query_windows())
         payloads = result.get("windows")
-        if not isinstance(payloads, list):
-            return []
         infos: list[WindowInfo] = []
-        for entry in payloads:
-            if not isinstance(entry, dict):
-                continue
-            try:
-                info = decode_window_info(entry)
-            except (KeyError, ValueError, TypeError) as exc:
-                log.debug(
-                    "list_windows: skipping malformed entry (%s): %s",
-                    summarize_keys(entry),
-                    exc,
-                )
-                continue
-            infos.append(info)
-            self._windows[info.id] = info
+        for entry in payloads if isinstance(payloads, list) else []:
+            info = _decode_window(entry, "list_windows")
+            if info is not None:
+                infos.append(info)
+        # A full list: anything missing from it has closed.
+        self._windows = {info.id: info for info in infos}
         return infos
 
     async def get_window(self, wid: WindowId) -> WindowInfo:
-        self._require_connected()
-        assert self._service is not None
-        try:
-            result = await self._service.execute(
-                op_query_window(wid), timeout=COMMAND_TIMEOUT_S
-            )
-        except CommandError as exc:
-            # Shouldn't happen at this layer — execute returns the dict as-is;
-            # but if a future sdbus change wraps it we surface UnknownWindow.
-            if exc.kind == "unknown_window":
-                raise UnknownWindow(wid) from exc
-            raise
-        if not result.get("ok"):
-            if result.get("error") == "unknown_window":
-                raise UnknownWindow(wid)
-            raise BackendError(f"get_window failed: {result!r}")
-        payload = result.get("window")
-        if not isinstance(payload, dict):
-            raise BackendError(f"get_window malformed response: {result!r}")
-        info = decode_window_info(payload)
+        result = await self._call(op_query_window(wid), wid=wid)
+        info = _decode_window(result.get("window"), "get_window")
+        if info is None:
+            raise BackendError("get_window: KWin sent a malformed window")
         self._windows[info.id] = info
         return info
 
@@ -423,36 +499,30 @@ class KWinBackend(WindowBackend):
         as null or a non-``normalWindow`` (e.g. focus on the desktop, a
         menu, a tooltip).
         """
-        self._require_connected()
-        assert self._service is not None
-        result = await self._service.execute(
-            op_query_active_window(), timeout=COMMAND_TIMEOUT_S
-        )
-        unwrap_ok(result)
+        result = await self._call(op_query_active_window())
         payload = result.get("window")
         if payload is None:
             return None
-        if not isinstance(payload, dict):
-            raise BackendError(
-                f"get_active_window malformed response: {result!r}"
-            )
-        info = decode_window_info(payload)
+        info = _decode_window(payload, "get_active_window")
+        if info is None:
+            raise BackendError("get_active_window: KWin sent a malformed window")
         self._windows[info.id] = info
         return info
 
     async def list_outputs(self) -> list[OutputInfo]:
-        self._require_connected()
-        assert self._service is not None
-        result = await self._service.execute(op_query_outputs(), timeout=COMMAND_TIMEOUT_S)
-        unwrap_ok(result)
+        result = await self._call(op_query_outputs())
         raw = result.get("outputs")
-        if not isinstance(raw, list):
-            return []
         outputs: list[OutputInfo] = []
-        for i, entry in enumerate(raw):
-            if not isinstance(entry, dict):
+        for entry in raw if isinstance(raw, list) else []:
+            try:
+                decoded = decode_output_entry(entry)
+            except (AttributeError, ValueError, TypeError) as exc:
+                log.debug(
+                    "list_outputs: skipping malformed entry (%s): %s",
+                    summarize_keys(entry),
+                    exc,
+                )
                 continue
-            decoded = decode_output_entry(entry)
             outputs.append(
                 OutputInfo(
                     name=decoded["name"],
@@ -466,32 +536,24 @@ class KWinBackend(WindowBackend):
                     # KWin's notion of "primary" is not reliably exposed by
                     # the scripting API; first-listed output is the de-facto
                     # primary on every Plasma configuration I've seen.
-                    is_primary=(i == 0),
+                    is_primary=not outputs,
                     is_connected=True,
                 )
             )
         self._outputs = {o.name: o for o in outputs}
+        if self._emitted_outputs is None:
+            self._emitted_outputs = dict(self._outputs)
         return outputs
 
     async def current_desktop(self) -> DesktopIndex:
-        self._require_connected()
-        assert self._service is not None
-        result = await self._service.execute(
-            op_query_current_desktop(), timeout=COMMAND_TIMEOUT_S
-        )
-        unwrap_ok(result)
+        result = await self._call(op_query_current_desktop())
         raw = result.get("desktop")
         if isinstance(raw, int):
             return raw
         return 0
 
     async def desktop_count(self) -> int:
-        self._require_connected()
-        assert self._service is not None
-        result = await self._service.execute(
-            op_query_desktop_count(), timeout=COMMAND_TIMEOUT_S
-        )
-        unwrap_ok(result)
+        result = await self._call(op_query_desktop_count())
         raw = result.get("count")
         if isinstance(raw, int) and raw > 0:
             return raw
@@ -507,7 +569,6 @@ class KWinBackend(WindowBackend):
         desktop: DesktopIndex | None = None,
     ) -> None:
         self._require_connected()
-        assert self._service is not None
         if monitor is not None and monitor not in self._outputs:
             # Hit the wire once in case the cache is stale before we raise.
             await self.list_outputs()
@@ -517,29 +578,10 @@ class KWinBackend(WindowBackend):
         ops: list[dict[str, Any]] = []
         if desktop is not None:
             ops.append(op_set_desktop(wid, desktop))
-        ops.append(
-            op_set_frame_geometry(wid, geom, output=monitor)
-        )
-
-        payload = op_batch(ops) if len(ops) > 1 else ops[0]
-        try:
-            result = await self._service.execute(payload, timeout=COMMAND_TIMEOUT_S)
-        except CommandError as exc:
-            self._translate_error(wid, exc.kind, monitor=monitor)
-            raise
-        if not result.get("ok"):
-            self._translate_error(
-                wid,
-                str(result.get("error", "")),
-                monitor=monitor,
-                batch=result.get("batch"),
-            )
-            # _translate_error raises if it can; fall through if not mapped.
-            raise BackendError(f"set_geometry failed: {result!r}")
+        ops.append(op_set_frame_geometry(wid, geom, output=monitor))
+        await self._call(op_batch(ops) if len(ops) > 1 else ops[0], wid=wid, monitor=monitor)
 
     async def set_state(self, wid: WindowId, state: WindowState) -> None:
-        self._require_connected()
-        assert self._service is not None
         ops: list[dict[str, Any]] = []
         if state is WindowState.FULLSCREEN:
             # Fullscreen supersedes everything.
@@ -563,30 +605,10 @@ class KWinBackend(WindowBackend):
             ]
         else:  # pragma: no cover — enum exhausted above
             raise BackendUnsupported(f"unknown window state: {state!r}")
-
-        payload = op_batch(ops) if len(ops) > 1 else ops[0]
-        try:
-            result = await self._service.execute(payload, timeout=COMMAND_TIMEOUT_S)
-        except CommandError as exc:
-            self._translate_error(wid, exc.kind)
-            raise
-        if not result.get("ok"):
-            self._translate_error(wid, str(result.get("error", "")), batch=result.get("batch"))
-            raise BackendError(f"set_state failed: {result!r}")
+        await self._call(op_batch(ops) if len(ops) > 1 else ops[0], wid=wid)
 
     async def close_window(self, wid: WindowId) -> None:
-        self._require_connected()
-        assert self._service is not None
-        try:
-            result = await self._service.execute(
-                op_close_window(wid), timeout=COMMAND_TIMEOUT_S
-            )
-        except CommandError as exc:
-            self._translate_error(wid, exc.kind)
-            raise
-        if not result.get("ok"):
-            self._translate_error(wid, str(result.get("error", "")))
-            raise BackendError(f"close_window failed: {result!r}")
+        await self._call(op_close_window(wid), wid=wid)
 
     async def register_hotkey(self, accel: str, callback_id: str) -> None:
         self._require_connected()
@@ -626,8 +648,8 @@ class KWinBackend(WindowBackend):
     ) -> None:
         """Raise the right backend-taxonomy exception for a script error kind.
 
-        Called from every command site; each caller re-raises a generic
-        BackendError if nothing matches so we never swallow an unknown code.
+        Called from :meth:`_call`, which raises a generic BackendError if
+        nothing matches so an unknown code is never swallowed.
         When a batched op fails, ``batch`` carries the per-op results so we
         can surface the first failure rather than the top-level 'ok' flag.
         """
@@ -646,35 +668,30 @@ class KWinBackend(WindowBackend):
     # ── EventSink: service → Qt signals ────────────────────────────────────
 
     def on_window_added(self, payload: dict[str, Any]) -> None:
-        try:
-            info = decode_window_info(payload)
-        except (KeyError, ValueError, TypeError) as exc:
-            log.warning(
-                "WindowAdded: malformed payload %r: %s",
-                redact_payload(payload),
-                exc,
-            )
+        info = _decode_window(payload, "WindowAdded", level=logging.WARNING)
+        if info is None:
             return
+        with contextlib.suppress(ValueError):
+            self._closed.remove(info.id)  # an id KWin reused
         self._windows[info.id] = info
-        self.window_opened.emit(info)
-        self.geometry_changed.emit(info.id, info.geometry, info.monitor, info.desktop)
+
+        def emit() -> None:
+            self.window_opened.emit(info)
+            self.geometry_changed.emit(info.id, info.geometry, info.monitor, info.desktop)
+
+        self._emit_window_event(info.monitor, emit)
 
     def on_window_removed(self, payload: dict[str, Any]) -> None:
         wid = payload.get("id")
         if not isinstance(wid, str):
             return
         self._windows.pop(wid, None)
-        self.window_closed.emit(wid)
+        self._closed.append(wid)
+        self._emit_window_event(None, lambda: self.window_closed.emit(wid))
 
     def on_window_geometry_changed(self, payload: dict[str, Any]) -> None:
-        try:
-            info = decode_window_info(payload)
-        except (KeyError, ValueError, TypeError) as exc:
-            log.debug(
-                "WindowGeometryChanged: malformed payload %r: %s",
-                redact_payload(payload),
-                exc,
-            )
+        info = _decode_window(payload, "WindowGeometryChanged")
+        if info is None or info.id in self._closed:
             return
         previous = self._windows.get(info.id)
         self._windows[info.id] = info
@@ -684,43 +701,81 @@ class KWinBackend(WindowBackend):
             or previous.monitor != info.monitor
             or previous.desktop != info.desktop
         ):
-            self.geometry_changed.emit(info.id, info.geometry, info.monitor, info.desktop)
+            self._emit_window_event(
+                info.monitor,
+                lambda: self.geometry_changed.emit(
+                    info.id, info.geometry, info.monitor, info.desktop
+                ),
+            )
 
     def on_window_properties_changed(self, payload: dict[str, Any]) -> None:
-        try:
-            info = decode_window_info(payload)
-        except (KeyError, ValueError, TypeError) as exc:
-            log.debug(
-                "WindowPropertiesChanged: malformed payload %r: %s",
-                redact_payload(payload),
-                exc,
-            )
+        info = _decode_window(payload, "WindowPropertiesChanged")
+        if info is None or info.id in self._closed:
+            return
+        if self._windows.get(info.id) == info:
             return
         self._windows[info.id] = info
-        self.window_changed.emit(info)
+        self._emit_window_event(info.monitor, lambda: self.window_changed.emit(info))
+
+    def _emit_window_event(self, monitor: OutputName | None, emit: Callable[[], None]) -> None:
+        """Emit now, or hold until the output the event names is announced.
+
+        docs/03 §Event ordering: output events come before window events
+        naming the output. Once one event is held, later ones queue behind
+        it, so order is kept.
+        """
+        unknown = (
+            bool(monitor)
+            and self._emitted_outputs is not None
+            and monitor not in self._emitted_outputs
+        )
+        if not unknown and not self._held:
+            emit()
+            return
+        self._held.append(emit)
+        if unknown:
+            self._schedule_reconcile()
 
     def on_outputs_changed(self) -> None:
-        # We can't do a D-Bus round-trip synchronously from the sink; spawn
-        # a task that re-queries + diffs + emits the proper per-output
-        # signals. The D-Bus call that got us here returns immediately.
-        task = asyncio.create_task(self._reconcile_outputs())
-        self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+        # The D-Bus call that got us here returns at once; the re-query
+        # runs in a task.
+        self._schedule_reconcile()
+
+    def _schedule_reconcile(self) -> None:
+        if self._reconcile_task is not None and not self._reconcile_task.done():
+            self._reconcile_again = True
+            return
+        self._reconcile_task = asyncio.create_task(self._reconcile_outputs())
+        self._bg_tasks.add(self._reconcile_task)
+        self._reconcile_task.add_done_callback(self._bg_tasks.discard)
 
     async def _reconcile_outputs(self) -> None:
-        prev = dict(self._outputs)  # snapshot before list_outputs rewrites it
+        """Re-query outputs and announce each difference, once."""
         try:
-            fresh = await self.list_outputs()
-        except (BackendError, CommandError) as exc:
-            log.warning("outputs reconciliation failed: %s", exc)
-            return
-        fresh_map = {o.name: o for o in fresh}
-        for name, info in fresh_map.items():
+            while True:
+                self._reconcile_again = False
+                try:
+                    fresh = await self.list_outputs()
+                except BackendError as exc:
+                    log.warning("outputs reconciliation failed: %s", exc)
+                    return
+                self._announce_outputs({o.name: o for o in fresh})
+                if not self._reconcile_again:
+                    return
+        finally:
+            held, self._held = self._held, []
+            for emit in held:
+                emit()
+
+    def _announce_outputs(self, fresh: dict[OutputName, OutputInfo]) -> None:
+        prev = self._emitted_outputs or {}
+        self._emitted_outputs = dict(fresh)
+        for name, info in fresh.items():
             if name not in prev:
                 self.output_added.emit(info)
             elif prev[name] != info:
                 self.output_changed.emit(info)
-        for name in prev.keys() - fresh_map.keys():
+        for name in prev.keys() - fresh.keys():
             self.output_removed.emit(name)
 
     def on_script_ready(self, payload: dict[str, Any]) -> None:
@@ -739,32 +794,41 @@ class KWinBackend(WindowBackend):
 # ── Dependency-injection indirection (for tests) ───────────────────────────
 
 
-async def _default_bus_setup(service_name: str) -> None:
-    """Open the session bus and claim ``service_name``.
+async def _default_bus_setup(service_name: str) -> _ReleaseName:
+    """Open the session bus, claim ``service_name`` and return its release.
 
-    Each start() opens a fresh connection, so a restart within one process
-    finds the name still held by its own earlier connection and sdbus
-    raises :class:`SdBusRequestNameExistsError`. That case is success. The
-    same error with the name held by ANOTHER process means a second Perch;
-    swallowing it there let this copy believe it owned the service while
-    every command timed out, so it is re-raised.
+    Each start() opens a fresh connection and stop() releases the name, so
+    a name already held means another process: a second Perch. Swallowing
+    that let this copy believe it owned the service while every command
+    timed out, so it is raised.
     """
     from sdbus import (
         request_default_bus_name_async,
         sd_bus_open_user,
         set_default_bus,
     )
-    from sdbus.sd_bus_internals import SdBusRequestNameExistsError
+
+    bus = sd_bus_open_user()
+    set_default_bus(bus)
+    await request_default_bus_name_async(service_name)
+
+    async def release() -> None:
+        msg = bus.new_method_call_message(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "ReleaseName",
+        )
+        msg.append_data("s", service_name)
+        await bus.call_async(msg)
+
+    return release
+
+
+async def _default_kwin_owner() -> str:
     from sdbus_async.dbus_daemon import FreedesktopDbus
 
-    set_default_bus(sd_bus_open_user())
-    try:
-        await request_default_bus_name_async(service_name)
-    except SdBusRequestNameExistsError:
-        daemon = FreedesktopDbus()
-        owner = await daemon.get_name_owner(service_name)
-        if await daemon.get_connection_pid(owner) != os.getpid():
-            raise
+    return await FreedesktopDbus().get_name_owner(KWIN_SERVICE)
 
 
 async def _default_kwin_owner_changes() -> AsyncIterator[tuple[str, str]]:
@@ -792,12 +856,19 @@ def _probe_session_env() -> None:
 
     * ``XDG_SESSION_TYPE`` == ``wayland``
     * ``XDG_CURRENT_DESKTOP`` contains ``KDE``
+    * ``KDE_SESSION_VERSION`` >= 6 (the script uses the Plasma 6 API)
 
-    If either is clearly violated we raise; otherwise we proceed optimistically
-    and the bus probe will handle the rest.
+    If one is clearly violated we raise. An unset variable passes; on a
+    machine without KWin the first KWin call (the owner lookup or
+    ``loadScript``) then fails.
     """
     session_type = os.environ.get("XDG_SESSION_TYPE", "")
     current_desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    plasma = os.environ.get("KDE_SESSION_VERSION", "").strip()
+    if plasma.isdigit() and int(plasma) < 6:
+        raise BackendUnavailable(
+            f"KWinBackend requires Plasma 6 (KDE_SESSION_VERSION={plasma!r})"
+        )
     if session_type and session_type != "wayland":
         raise BackendUnavailable(
             f"KWinBackend requires a Wayland session (XDG_SESSION_TYPE={session_type!r})"
@@ -809,8 +880,23 @@ def _probe_session_env() -> None:
         )
 
 
+def _decode_window(
+    payload: Any, where: str, level: int = logging.DEBUG
+) -> WindowInfo | None:
+    """Decode a window snapshot from the script; log and return None if malformed."""
+    if not isinstance(payload, dict):
+        log.log(level, "%s: skipping malformed window (%s)", where, summarize_keys(payload))
+        return None
+    try:
+        return decode_window_info(payload)
+    except (KeyError, ValueError, TypeError) as exc:
+        log.log(level, "%s: malformed payload %r: %s", where, redact_payload(payload), exc)
+        return None
+
+
 __all__ = [
     "COMMAND_TIMEOUT_S",
+    "POLL_WATCHDOG_S",
     "SCRIPT_READY_TIMEOUT_S",
     "KWinBackend",
 ]

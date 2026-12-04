@@ -78,13 +78,15 @@ The script's job is to be KWin's *in-process eyes and hands* on Perch's behalf.
 
 The script cannot export a D-Bus method, so Python→script commands flow via **long-poll with callback chaining** (kdotool-style; validated in Phase 2.5 against real Plasma 6 scripts).
 
-1. At startup the script makes a `callDBus(PERCH, /KWin, ..., "PollCommand", callback)` call.
+1. At startup the script looks up Perch's unique bus name (`org.freedesktop.DBus.GetNameOwner`) and sends every later call there, then makes a `callDBus(perch, /KWin, ..., "PollCommand", callback)` call.
 2. Python **holds the reply** until a command is queued, or up to a heartbeat ceiling of ~5 s (after which it returns `{"nop": true}` so KWin doesn't GC the pending callback).
 3. When the callback fires, the script parses the JSON command, executes it (e.g. `w.frameGeometry = {x, y, width, height}` — a plain object, because the sandbox defines no `Qt`), calls `CommandDone` with one JSON string `{"seq": …, "result": …}`, and **re-arms the long-poll** by calling `PollCommand` again.
 
+KWin runs no callback when a `callDBus` reply is an error (probed on Plasma 6, 2026-12-04), so one failed `PollCommand` would end the chain. The script therefore polls again if no reply comes within `POLL_WATCHDOG_MS`, longer than the heartbeat ceiling; only the reply to its newest poll re-arms. Python, for its part, reloads the script when no `PollCommand` arrives within `POLL_WATCHDOG_S` (§Lifecycle 3).
+
 Why long-poll, not tight polling:
 
-- Zero wasted wakeups — KWin only runs JS when Perch has something to say.
+- Few wakeups — KWin runs JS when Perch has something to say, and once per heartbeat ceiling while idle.
 - Latency is a single D-Bus round-trip (sub-millisecond), not a polling interval.
 - Validated in the wild: `kdotool` uses the same pattern and it's known to work across Plasma 6.0–6.4.
 - The original Phase-1 design used 50 ms polling; it was replaced during Phase 2.5 research because long-poll is demonstrably better and no more complex to implement.
@@ -99,14 +101,16 @@ For bulk operations (apply a whole layout), Python emits a single command with a
 
 The script subscribes to `workspace.windowAdded`, `workspace.windowRemoved`, per-window `frameGeometryChanged`/`captionChanged`/`fullScreenChanged`/`minimizedChanged`/`maximizedChanged`/`desktopsChanged`/`outputChanged`, and `workspace.screensChanged`, and `callDBus`es each one into Perch.
 
+Nothing is sent for a window before its `WindowAdded` (which carries the full snapshot) or after its `WindowRemoved`. A window that closes before it is announced is never reported. Each window has one reusable timer; geometry and property changes restart it, so one report goes out once the window has been quiet for `GEOMETRY_DEBOUNCE_MS`.
+
 Every method on `io.github.milnet01.Perch.KWin1` has signature `s` (one JSON-encoded string) — see "JSON strings end-to-end" below — so the D-Bus layer stays dumb about payload shape. The table below gives the JSON fields each method delivers:
 
 | KWin signal (Plasma 6) | Perch D-Bus method (`s` payload) | Payload fields |
 |---|---|---|
 | `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role` |
 | `workspace.windowRemoved(window)` | `WindowRemoved` | `id` |
-| `window.frameGeometryChanged(old)` | `WindowGeometryChanged` (debounced 50 ms) | same as `WindowAdded` (full snapshot) |
-| `window.captionChanged()` (and other property signals) | `WindowPropertiesChanged` | same as `WindowAdded` |
+| `window.frameGeometryChanged(old)` | `WindowGeometryChanged` (debounced) | same as `WindowAdded` (full snapshot) |
+| `window.captionChanged()` (and other property signals) | `WindowPropertiesChanged` (debounced) | same as `WindowAdded` |
 | `workspace.screensChanged()` | `OutputsChanged` | empty string (Perch re-queries via `queryOutputs` command) |
 
 `id` is `window.internalId.toString()` (a QUuid), stable for the window's lifetime. `desktop` is 0-based (`-1` = sticky / all desktops); the script converts from KWin's 1-based `x11DesktopNumber` at the boundary.
@@ -124,19 +128,21 @@ Uses **`sdbus-python`** for D-Bus. The backend owns the `io.github.milnet01.Perc
 ### Lifecycle
 
 1. `start()`:
-   a. Probe `$KDE_SESSION_VERSION` ≥ 6 and `$XDG_SESSION_TYPE` ≥ `wayland`. Refuse older Plasmas (Plasma 5 support is out of v1 scope; see [11-roadmap.md](11-roadmap.md)).
-   b. Acquire the bus name `io.github.milnet01.Perch` (release it in `stop`).
+   a. Refuse a session whose `$KDE_SESSION_VERSION` is below 6, whose `$XDG_SESSION_TYPE` is not `wayland`, or whose `$XDG_CURRENT_DESKTOP` does not name KDE (Plasma 5 support is out of v1 scope; see [11-roadmap.md](11-roadmap.md)). An unset variable passes; on a machine without KWin the owner lookup in step b fails instead.
+   b. Acquire the bus name `io.github.milnet01.Perch` (released in `stop`; a name already held means another Perch, and start fails). Look up the owner of `org.kde.KWin`: the service accepts calls from that connection only.
    c. Install the bundled script:
       - For Flatpak installs, ensure the script is copied to the host's `~/.local/share/kwin/scripts/org.milnet01.perch/` (see [10-packaging.md](10-packaging.md)). KWin runs on the host and cannot read Flatpak's `/app/` path — or its sandboxed `$XDG_DATA_HOME`.
       - First unload any script left loaded under the load name (a crashed Perch's) or under the package id `org.milnet01.perch` (where a Perch before PERC-0097 loaded it).
       - Call `org.kde.KWin.Scripting.loadScript(path, name)` → `run()`, with `name` = `org.milnet01.perch.live`. The two-argument form is required so `unloadScript(name)` later works; the single-argument form loads anonymously and cannot be unloaded cleanly. The name must not be the package id: on every settings reload KWin unloads, by name, the script of each installed package not enabled in `kwinrc`, and Perch's package is never enabled. Under the package id, every KWin settings reload silently cut Perch off from KWin (PERC-0097).
-   d. Wait up to 2 s for the first `WindowAdded` or `OutputsChanged` to confirm the script is alive and wired.
+   d. Wait up to `SCRIPT_READY_TIMEOUT_S` for the script's `ScriptReady`.
    e. Emit `backend_connected`.
 2. `stop()`:
    a. **Invalidate in-flight `PollCommand` awaiters** (see "Poll invalidation" below). Without this, an orphan awaiter from the previous JS instance consumes the next queued command and routes its reply to a KWin callback that no longer exists.
    b. Unload the script via `Scripting.unloadScript(name)` (returns `bool`).
    c. Release the bus name.
-3. If the script disappears (KWin crash/restart): Perch watches `NameOwnerChanged` for `org.kde.KWin`. When the name loses its owner it invalidates polls (same reason), fails in-flight commands and emits `backend_disconnected`. When a new owner appears it forgets the old script's bus name, re-installs and re-runs the script, waits for `ScriptReady` and re-emits `backend_connected`; a failed reload emits `backend_error`. Hotkey bindings are not re-registered. Window state is not lost because `state.json` on disk is authoritative.
+3. If the script disappears (KWin crash/restart): Perch watches `NameOwnerChanged` for `org.kde.KWin`. When the name loses its owner it invalidates polls (same reason), fails in-flight commands with `BackendDisconnected`, forgets its window snapshots and emits `backend_disconnected`. When a new owner appears it trusts that connection instead, re-installs and re-runs the script, waits for `ScriptReady` and re-emits `backend_connected`; a failed reload emits `backend_error`. The same reload runs when KWin stays up but no `PollCommand` has arrived for `POLL_WATCHDOG_S`: the script's poll chain broke. Hotkey bindings are not re-registered. Window state is not lost because `state.json` on disk is authoritative.
+
+Every failure a call can meet (a timeout, a lost script, a refused or malformed reply) leaves the backend as a [03-backend-interface.md](03-backend-interface.md) §Errors type. Error text names the command and the script's error kind, never the reply, which can carry window titles.
 
 ### Poll invalidation
 
@@ -150,7 +156,7 @@ The fix is a generation-gated `PollCommand`:
 2. Each `PollCommand` snapshots `self._invalidated` at entry and races `queue.get()` against `invalidated.wait()` (plus the 5 s heartbeat ceiling).
 3. On unload / reload, `stop()` calls `invalidate_polls()`: atomically swaps in a fresh `Event` and signals the old one. All orphan awaiters bound to the old event immediately return `{"nop": true, "reason": "invalidated"}`; all new `PollCommand` calls see the fresh event.
 
-Inbound ordering: `stop()` must call `invalidate_polls()` *before* `unloadScript`, to guarantee orphans are drained before KWin tears down the callbacks.
+Inbound ordering: `stop()` must call `invalidate_polls()` *before* `unloadScript`, to guarantee orphans are drained before KWin tears down the callbacks. A command that reaches a poll in the same instant it is invalidated is put back for the next poll, not lost.
 
 ### Script installation strategy
 
@@ -197,7 +203,7 @@ is broken or filesystem intervened).
 
 ### Outputs
 
-`workspace.screens` on Plasma 6 returns `QList<KWin::Output*>`. The script exports an `Outputs()` method (poll-reply, not a live D-Bus method) returning a JSON blob. Perch also listens to `workspace.screensChanged` to trigger re-enumeration.
+`workspace.screens` on Plasma 6 returns `QList<KWin::Output*>`. Perch reads it with the `queryOutputs` command, and the script sends `OutputsChanged` on `workspace.screensChanged`. Perch then re-queries once (a change arriving meanwhile runs it once more) and announces each difference from the outputs it last announced, so a change is reported once whatever other queries ran. A window event naming an output not yet announced is held until that re-query has announced it ([03-backend-interface.md](03-backend-interface.md) §Event ordering guarantees).
 
 The legacy `org.kde.KWin.Management.screens` D-Bus interface exists but is less complete than the script-sourced path; prefer the script.
 
@@ -316,7 +322,7 @@ If/when Plasma 5 support is added (post-v1), it ships as a *second* bundled scri
 
 ## Edge cases
 
-- **Window with no `app_id`** (some Java / Electron apps early in startup): the script withholds `WindowAdded` until `app_id` is non-empty, with a 1 s fallback after which it fires with `app_id=""` and the core uses title-based identity.
+- **Window with no `app_id`** (some Java / Electron apps early in startup): the script withholds `WindowAdded`, checking every `WM_CLASS_POLL_MS`, and sends it as soon as `app_id` is non-empty; after `WM_CLASS_RETRY_MS` it sends `app_id=""` and the core uses title-based identity.
 - **XWayland clients** are reported by KWin alongside native Wayland windows. They have `resourceClass` set and often empty `resourceName`; the core handles identity uniformly.
 - **Per-output scaling**: KWin reports logical coordinates; Perch stores them as-is.
 - **Decorations**: the script's `frameGeometry` values include server-side decorations. Numbers are directly comparable to what the X11 backend produces *after* `_NET_FRAME_EXTENTS` subtraction — documented so cross-session-type continuity works.

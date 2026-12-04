@@ -20,10 +20,10 @@ if TYPE_CHECKING:
     from .backend import KWinBackend as KWinBackend
 
 #: Directory containing the bundled KWin script (``metadata.json`` +
-#: ``contents/code/main.js``). Shipped inside the wheel; installers mirror
-#: this tree into ``$XDG_DATA_HOME/kwin/scripts/org.milnet01.perch/`` at
-#: runtime — KWin on Wayland runs on the host and cannot read Flatpak's
-#: ``/app/`` or a dev checkout's ``src/`` path directly.
+#: ``contents/code/main.js``). Shipped inside the wheel; at runtime
+#: ``install.ensure_installed`` mirrors this tree into
+#: ``install.target_dir()`` — KWin on Wayland runs on the host and cannot
+#: read Flatpak's ``/app/`` or a dev checkout's ``src/`` path directly.
 BUNDLED_SCRIPT_DIR: Path = Path(__file__).resolve().parent / "script"
 
 #: KPackage plugin id. Matches ``metadata.json`` ``KPlugin.Id`` and names
@@ -41,7 +41,7 @@ SCRIPT_LOAD_NAME: str = "org.milnet01.perch.live"
 
 #: The script version that the Python half is wired to. Kept in one place
 #: so drift between ``metadata.json`` and the installer can be checked.
-BUNDLED_SCRIPT_VERSION: str = "1.1.4"
+BUNDLED_SCRIPT_VERSION: str = "1.2.0"
 
 #: Session-bus name owned by the Python process.
 SERVICE_NAME: str = "io.github.milnet01.Perch"

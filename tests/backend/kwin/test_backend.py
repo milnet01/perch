@@ -49,6 +49,13 @@ def _no_live_kwin_watch(monkeypatch: pytest.MonkeyPatch) -> None:
         "perch.backend.kwin.backend._default_kwin_owner_changes", _quiet
     )
 
+    async def _owner() -> str:
+        return ":1.kwin"
+
+    monkeypatch.setattr(
+        "perch.backend.kwin.backend._default_kwin_owner", _owner, raising=False
+    )
+
 
 @pytest.fixture(autouse=True)
 def _mock_hotkey_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,7 +164,7 @@ def _unready_service(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def _mock_run_script(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     m = AsyncMock(return_value=(0, MagicMock()))
-    monkeypatch.setattr("perch.backend.kwin.backend.install_and_run_script", m)
+    monkeypatch.setattr("perch.backend.kwin.backend.load_and_run_script", m)
     return m
 
 
@@ -869,8 +876,7 @@ def test_service_drops_calls_from_a_foreign_sender(
 ) -> None:
     """The service is on the session bus, so any same-UID peer can call it.
 
-    Perch loads the script itself, so the sender that says ScriptReady is
-    the real one and every later call has to match it.
+    The script runs inside KWin, so only KWin's connection is accepted.
     """
     from perch.backend.kwin import service as service_mod
 
@@ -886,7 +892,7 @@ def test_service_drops_calls_from_a_foreign_sender(
 
     sink = _Sink()
     service = service_mod.PerchKWin1(cast(Any, sink))
-    service._script_sender = ":1.42"
+    service.kwin_owner = ":1.42"
 
     monkeypatch.setattr(service_mod, "_current_sender", lambda: ":1.99")
     asyncio.run(service.WindowAdded('{"id": "w1"}'))
@@ -915,7 +921,7 @@ def test_service_accepts_direct_calls_with_no_message_in_flight() -> None:
 
     sink = _Sink()
     service = service_mod.PerchKWin1(cast(Any, sink))
-    service._script_sender = ":1.42"
+    service.kwin_owner = ":1.42"
 
     asyncio.run(service.WindowAdded('{"id": "w1"}'))
     assert len(sink.added) == 1
@@ -1004,3 +1010,262 @@ async def test_start_failures_surface_as_backend_unavailable(
     with pytest.raises(BackendUnavailable) as info:
         await b.start()
     assert isinstance(info.value.__cause__, ScriptVersionMismatch)
+
+
+# ── Batch 5 (2026-12-04): KWin trust, errors, outputs, poll loss ────────────
+
+
+def _out(name: str, w: int = 100) -> dict[str, Any]:
+    return {"name": name, "x": 0, "y": 0, "w": w, "h": 100, "scale": 1.0, "refresh_mhz": 60000}
+
+
+def _win(wid: str, output: str = "A", **extra: Any) -> dict[str, Any]:
+    return {
+        "id": wid, "type": "normal", "state": "normal", "x": 0, "y": 0,
+        "w": 100, "h": 100, "output": output, "desktop": 0, **extra,
+    }
+
+
+async def _drain(b: KWinBackend) -> None:
+    for _ in range(50):
+        if not b._bg_tasks:
+            return
+        await asyncio.gather(*list(b._bg_tasks), return_exceptions=True)
+
+
+async def test_plasma_5_is_refused(
+    monkeypatch: pytest.MonkeyPatch, wayland_env: None, _bus_setup: AsyncMock
+) -> None:
+    """PERC-0051: docs/05 promises Plasma 5 is refused; KDE_SESSION_VERSION
+    was never read."""
+    monkeypatch.setenv("KDE_SESSION_VERSION", "5")
+    b = KWinBackend(bus_setup=_bus_setup)
+    with pytest.raises(BackendUnavailable, match="Plasma 6"):
+        await b.start()
+    _bus_setup.assert_not_awaited()
+
+
+async def test_the_service_trusts_kwins_current_connection(
+    started_backend: Any, _ready_service: list[PerchKWin1]
+) -> None:
+    """PERC-0186: the service accepts only org.kde.KWin's owner, and follows
+    it across a KWin restart."""
+    changes = _OwnerChanges()
+    b = await started_backend(
+        kwin_owner=AsyncMock(return_value=":1.7"), kwin_owner_changes=changes
+    )
+    svc = _ready_service[0]
+    assert svc.kwin_owner == ":1.7"
+    changes.queue.put_nowait((":1.7", ""))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    # cast: mypy keeps the narrowing from the assert above across the awaits.
+    assert cast(Any, svc).kwin_owner is None
+    await b.stop()
+
+
+async def test_backend_errors_carry_no_window_titles(started_backend: Any) -> None:
+    """PERC-0186: result!r put window titles into BackendError text."""
+    from perch.backend.base import BackendError
+
+    b = await started_backend()
+    b._service.execute = AsyncMock(
+        return_value={"ok": False, "error": "boom", "window": {"title": "Bank - Secret"}}
+    )
+    with pytest.raises(BackendError) as info:
+        await b.close_window("w")
+    assert "Secret" not in str(info.value)
+    b._service.execute = AsyncMock(return_value={"ok": True, "window": ["Bank - Secret"]})
+    with pytest.raises(BackendError) as info:
+        await b.get_active_window()
+    assert "Secret" not in str(info.value)
+
+
+async def test_every_kwin_failure_is_a_backend_error(started_backend: Any) -> None:
+    """PERC-0190: the core catches only BackendError; a refused query,
+    a timeout and a malformed window all escaped as other types."""
+    from perch.backend.base import BackendError
+
+    b = await started_backend()
+    b._service.execute = AsyncMock(return_value={"ok": False, "error": "exception: x"})
+    with pytest.raises(BackendError):
+        await b.list_windows()
+    b._service.execute = AsyncMock(side_effect=TimeoutError())
+    with pytest.raises(BackendError):
+        await b.current_desktop()
+    b._service.execute = AsyncMock(return_value={"ok": True, "window": {"no-id": 1}})
+    with pytest.raises(BackendError):
+        await b.get_window("w")
+    b._service.execute = AsyncMock(
+        return_value={"ok": True, "outputs": [{**_out("A"), "scale": "x"}, _out("B")]}
+    )
+    assert [o.name for o in await b.list_outputs()] == ["B"]
+
+
+async def test_a_command_in_flight_when_kwin_dies_ends_disconnected(
+    started_backend: Any,
+) -> None:
+    """PERC-0190: the caller got CancelledError, and the layout stopped
+    part-way with nothing logged."""
+    changes = _OwnerChanges()
+    b = await started_backend(kwin_owner_changes=changes)
+    task = asyncio.create_task(b.list_windows())
+    await asyncio.sleep(0)
+    changes.queue.put_nowait((":1.10", ""))
+    with pytest.raises(BackendDisconnected):
+        await asyncio.wait_for(task, 1.0)
+    await b.stop()
+
+
+async def test_two_quick_output_changes_announce_a_new_output_once(
+    started_backend: Any,
+) -> None:
+    """PERC-0191: each reconcile diffed against a snapshot of the shared
+    cache, so two quick OutputsChanged emitted output_added twice."""
+    b = await started_backend()
+    added: list[str] = []
+    b.output_added.connect(lambda info: added.append(info.name))
+
+    async def _execute(_cmd: Any, timeout: float = 0) -> Any:
+        await asyncio.sleep(0.01)
+        return {"ok": True, "outputs": answer}
+
+    answer = [_out("A")]
+    b._service.execute = _execute
+    await b.list_outputs()
+    answer = [_out("A"), _out("C")]
+    b.on_outputs_changed()
+    b.on_outputs_changed()
+    await _drain(b)
+    assert added == ["C"]
+
+
+async def test_a_refresh_before_the_reconcile_does_not_hide_a_new_output(
+    started_backend: Any,
+) -> None:
+    """PERC-0191: any list_outputs call (set_geometry makes one) rewrote
+    the cache the reconcile diffed against."""
+    b = await started_backend()
+    added: list[str] = []
+    b.output_added.connect(lambda info: added.append(info.name))
+    answers = iter([[_out("A")], [_out("A"), _out("C")], [_out("A"), _out("C")]])
+    b._service.execute = AsyncMock(
+        side_effect=lambda *_a, **_k: {"ok": True, "outputs": next(answers)}
+    )
+    await b.list_outputs()
+    await b.list_outputs()  # someone else refreshes first
+    b.on_outputs_changed()
+    await _drain(b)
+    assert added == ["C"]
+
+
+async def test_a_window_on_a_new_output_waits_for_that_output(
+    started_backend: Any,
+) -> None:
+    """PERC-0191 / docs/03 §Event ordering: output events come before window
+    events that name the output."""
+    b = await started_backend()
+    order: list[str] = []
+    b.output_added.connect(lambda info: order.append(f"output {info.name}"))
+    b.geometry_changed.connect(lambda wid, _g, m, _d: order.append(f"window {m}"))
+    answers = iter([[_out("A")], [_out("A"), _out("C")]])
+    b._service.execute = AsyncMock(
+        side_effect=lambda *_a, **_k: {"ok": True, "outputs": next(answers)}
+    )
+    await b.list_outputs()
+    b.on_window_geometry_changed(_win("w-1", output="C"))
+    await _drain(b)
+    assert order == ["output C", "window C"]
+
+
+async def test_a_script_that_stops_polling_is_reloaded(
+    started_backend: Any,
+    _ready_service: list[PerchKWin1],
+    _mock_run_script: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0192: only a KWin owner change was watched, so a script whose
+    poll chain broke left Perch saying connected while nothing worked."""
+    import perch.backend.kwin.backend as backend_mod
+
+    monkeypatch.setattr(backend_mod, "POLL_WATCHDOG_S", 0.05, raising=False)
+    b = await started_backend(kwin_owner_changes=_OwnerChanges())
+    svc = _ready_service[0]
+    events: list[str] = []
+    b.backend_disconnected.connect(lambda _r: events.append("disconnected"))
+    b.backend_connected.connect(lambda: events.append("connected"))
+
+    def _reload(*_a: Any, **_k: Any) -> Any:
+        svc.script_ready.set()
+        return (1, MagicMock())
+
+    _mock_run_script.side_effect = _reload
+    for _ in range(40):
+        await asyncio.sleep(0.01)
+        if events == ["disconnected", "connected"]:
+            break
+    assert events[:2] == ["disconnected", "connected"]
+    await b.stop()
+
+
+def test_no_window_events_after_a_window_closes() -> None:
+    """PERC-0193 / docs/03: window_closed is terminal; a late geometry or
+    property report re-created the window."""
+    b = _drive_events()
+    seen: list[str] = []
+    b.geometry_changed.connect(lambda wid, *_a: seen.append(f"geom {wid}"))
+    b.window_changed.connect(lambda info: seen.append(f"props {info.id}"))
+    b.on_window_added(_win("w-1"))
+    seen.clear()
+    b.on_window_removed({"id": "w-1"})
+    b.on_window_geometry_changed(_win("w-1", x=5))
+    b.on_window_properties_changed(_win("w-1", title="t"))
+    assert seen == []
+    assert "w-1" not in b._windows
+
+
+async def test_stop_releases_the_bus_name(
+    wayland_env: None,
+    _scripting: MagicMock,
+    _installer: Any,
+    _ready_service: list[PerchKWin1],
+    _mock_run_script: AsyncMock,
+    _mock_unload_script: AsyncMock,
+) -> None:
+    """PERC-0194 / docs/05 §Lifecycle 2c: stop() never released the name."""
+    release = AsyncMock()
+    b = KWinBackend(
+        bus_setup=AsyncMock(return_value=release),
+        scripting_factory=AsyncMock(return_value=_scripting),
+        script_installer=_installer,
+    )
+    await b.start()
+    await b.stop()
+    release.assert_awaited_once()
+
+
+async def test_the_window_cache_forgets_closed_and_lost_windows(
+    started_backend: Any,
+) -> None:
+    """PERC-0194: list_windows only added, and KWin loss kept every entry."""
+    changes = _OwnerChanges()
+    b = await started_backend(kwin_owner_changes=changes)
+    b.on_window_added(_win("old"))
+    b._service.execute = AsyncMock(return_value={"ok": True, "windows": [_win("w1")]})
+    await b.list_windows()
+    assert set(b._windows) == {"w1"}
+    changes.queue.put_nowait((":1.10", ""))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert b._windows == {}
+    await b.stop()
+
+
+def test_an_unchanged_property_report_is_not_repeated() -> None:
+    """PERC-0230: every property signal re-emitted window_changed."""
+    b = _drive_events()
+    changed: list[str] = []
+    b.window_changed.connect(lambda info: changed.append(info.id))
+    b.on_window_properties_changed(_win("w-1", title="a"))
+    b.on_window_properties_changed(_win("w-1", title="a"))
+    assert changed == ["w-1"]

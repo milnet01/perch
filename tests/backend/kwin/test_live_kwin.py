@@ -157,6 +157,10 @@ async def _scenario_start_enumerates_outputs() -> None:
 
         assert await b.desktop_count() >= 1
         assert await b.current_desktop() == 0
+        # The script's calls come from KWin's own connection, the only one
+        # the service trusts (PERC-0186): none was refused.
+        assert b._service is not None
+        assert b._service.counters.foreign_calls == 0
     finally:
         await b.stop()
 
@@ -364,7 +368,7 @@ async def _place_then_run(
         KWIN_SCRIPTING_OBJ,
         KWIN_SERVICE,
         KWinScripting,
-        install_and_run_script,
+        load_and_run_script,
         unload_script_if_loaded,
     )
 
@@ -377,7 +381,7 @@ async def _place_then_run(
         path = Path(tmp_dir) / "push.js"
         path.write_text(source)
         await unload_script_if_loaded(scripting, "perch-test-push")
-        await install_and_run_script(scripting, path, "perch-test-push")
+        await load_and_run_script(scripting, path, "perch-test-push")
 
     async def where() -> WindowInfo:
         return await b.get_window(opened[0])

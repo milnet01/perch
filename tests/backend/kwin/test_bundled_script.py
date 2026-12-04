@@ -77,9 +77,11 @@ def test_main_js_declares_expected_outbound_methods() -> None:
         "ScriptReady",
     ):
         # A call to it, not the name anywhere (a comment would pass).
-        assert re.search(rf'callDBus\(SVC, OBJ, IF, "{method}"', main_js), (
-            f"script is missing outbound method: {method}"
-        )
+        assert re.search(
+            rf'(?:send\(|callDBus\(perch, OBJ, IF, )"{method}"', main_js
+        ), f"script is missing outbound method: {method}"
+    # Calls go to Perch's unique name, never the well-known one (PERC-0186).
+    assert not re.search(r"callDBus\(SVC\b", main_js)
 
 
 def test_main_js_handles_every_inbound_op() -> None:

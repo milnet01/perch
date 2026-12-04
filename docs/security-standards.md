@@ -79,9 +79,14 @@ client of them, not a sandbox around them.
 
 Perch's own bus services are still pinned to the caller they expect, because
 that costs nothing and one caller is not in fact the same-UID case above: a
-Flatpak holding `--socket=session-bus`. `PerchKWin1` records the unique bus
-name that sends `ScriptReady` — the script Perch loaded itself — and drops
-every later call from anywhere else. The GNOME extension validates its
+Flatpak holding `--socket=session-bus`. The KWin script runs inside KWin, so
+its calls arrive from KWin's own bus connection. `PerchKWin1` accepts calls
+only from the current owner of `org.kde.KWin`, follows that owner across a
+KWin restart, and drops every other caller. In the other direction the script
+looks up Perch's unique bus name once at start and sends everything there, so
+a program that takes `io.github.milnet01.Perch` after Perch exits hears
+nothing. The KWin backend keeps window titles out of its error messages and
+log lines (`perch.logging_privacy`). The GNOME extension validates its
 arguments but cannot yet do the same for its caller; `ROADMAP.md` PERC-0070
 carries why and what it would take.
 

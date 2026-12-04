@@ -26,6 +26,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 from ...paths import is_flatpak, xdg_base
 from . import BUNDLED_SCRIPT_DIR, BUNDLED_SCRIPT_VERSION, PLUGIN_ID
@@ -88,28 +89,25 @@ def bundled_source() -> Path:
     return BUNDLED_SCRIPT_DIR
 
 
-def _read_version(target: Path) -> str | None:
-    """Read ``KPlugin.Version`` from an installed script, or ``None``.
+def _read_kplugin(target: Path) -> dict[str, Any]:
+    """The ``KPlugin`` block of an installed script's metadata, or ``{}``.
 
-    Returns ``None`` if the file is missing / unreadable / malformed.
+    Empty when the file is missing, unreadable or malformed.
     """
     metadata = target / "metadata.json"
-    if not metadata.is_file():
-        return None
     try:
         data = json.loads(metadata.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         log.debug("unreadable metadata at %s: %s", metadata, exc)
-        return None
-    if not isinstance(data, dict):
-        return None
-    kplugin = data.get("KPlugin")
-    if not isinstance(kplugin, dict):
-        return None
-    version = kplugin.get("Version")
-    if isinstance(version, str):
-        return version
-    return None
+        return {}
+    kplugin = data.get("KPlugin") if isinstance(data, dict) else None
+    return kplugin if isinstance(kplugin, dict) else {}
+
+
+def _read_version(target: Path) -> str | None:
+    """Read ``KPlugin.Version`` from an installed script, or ``None``."""
+    version = _read_kplugin(target).get("Version")
+    return version if isinstance(version, str) else None
 
 
 def current_installed_version(target: Path | None = None) -> str | None:
@@ -149,12 +147,7 @@ def _mirror_tree(source: Path, target: Path) -> None:
 
 
 def _is_our_install(target: Path) -> bool:
-    try:
-        data = json.loads((target / "metadata.json").read_text())
-    except (OSError, ValueError):
-        return False
-    kplugin = data.get("KPlugin") if isinstance(data, dict) else None
-    return isinstance(kplugin, dict) and kplugin.get("Id") == PLUGIN_ID
+    return _read_kplugin(target).get("Id") == PLUGIN_ID
 
 
 def _tree_digest(root: Path) -> str:
@@ -163,9 +156,7 @@ def _tree_digest(root: Path) -> str:
     Walks the tree deterministically (sorted) and hashes each relative
     path plus its bytes. Used by :func:`ensure_installed` to detect
     when the on-disk script has drifted from the bundled source even
-    though ``metadata.json``'s version still matches — the bug that
-    made v1.1.0's ``Qt.rect`` fix land on GitHub but never reach the
-    user's running KWin session.
+    though ``metadata.json``'s version still matches.
 
     Returns an empty-tree sentinel (``"empty"``) if ``root`` is missing
     or holds no files, so a first-time install reliably mismatches.
@@ -206,8 +197,7 @@ def ensure_installed(
     the copy. Version-only matching is not enough — a bugfix to
     ``main.js`` that didn't bump ``BUNDLED_SCRIPT_VERSION`` would
     otherwise be shadowed by a stale install, and the user would keep
-    loading the broken script forever (this exact bug landed in
-    v1.1.0 before M9.f.14).
+    loading the broken script forever.
     """
     src = source if source is not None else bundled_source()
     tgt = target if target is not None else target_dir()

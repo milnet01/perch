@@ -34,7 +34,6 @@ def op_set_frame_geometry(
     geom: Geometry,
     *,
     output: OutputName | None = None,
-    preplace: bool = False,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "op": "setFrameGeometry",
@@ -46,8 +45,6 @@ def op_set_frame_geometry(
     }
     if output is not None:
         payload["output"] = output
-    if preplace:
-        payload["preplace"] = True
     return payload
 
 
@@ -187,25 +184,3 @@ def decode_output_entry(payload: dict[str, Any]) -> dict[str, Any]:
         "scale": float(payload.get("scale", 1.0)),
         "refresh_mhz": int(payload.get("refresh_mhz", 0)),
     }
-
-
-# ── Command-result helpers ─────────────────────────────────────────────────
-
-
-class CommandError(RuntimeError):
-    """A ``CommandDone`` reply from the JS script carried ``ok:false``."""
-
-    def __init__(self, kind: str, detail: dict[str, Any]) -> None:
-        super().__init__(f"kwin script error: {kind} ({detail!r})")
-        self.kind = kind
-        self.detail = detail
-
-
-def unwrap_ok(result: dict[str, Any]) -> dict[str, Any]:
-    """Raise :class:`CommandError` unless ``result['ok']`` is truthy."""
-    if not isinstance(result, dict):
-        raise CommandError("malformed_result", {"result": result})
-    if not result.get("ok"):
-        kind = str(result.get("error", "unknown"))
-        raise CommandError(kind, result)
-    return result
