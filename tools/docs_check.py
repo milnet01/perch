@@ -9,10 +9,11 @@ Two checks, both zero-judgement:
 2. **Drift** — a retired or forbidden string must not appear outside the
    documents that exist to record it.
 
-This is the gate's half of ``/perch-docs-check``. That skill is the wider
-scan: it also reads tense against the roadmap's milestone state, and judges
-whether a swapped library named in prose is history or a live claim. Those
-need a reader, so they are deliberately not here — a gate that needs
+Judging whether a doc still matches the shipped code, and whether a swapped
+library named in prose is history or a live claim, is left to the global
+debt-sweep and check-doc-facts skills (the swapped names are this project's dead_names map
+in .claude/workflow.json). Those need a reader, so they are deliberately
+not here — a gate that needs
 judgement is a gate that gets tuned until it passes. The swapped-library
 grep is the worked example: every occurrence in this repo today is correct
 rationale, so allow-listing them would leave the check vacuous.

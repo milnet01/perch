@@ -150,9 +150,9 @@ verdict() {  # verdict "<label>" -- print the summary and exit
 # Every relative link in the docs set resolves, and no retired or forbidden
 # string has crept outside the documents that exist to record it. Stdlib-only,
 # so it needs neither the venv nor a system package -- which is what lets
-# --docs run it on its own. The wider drift scan (tense against the roadmap,
-# whether a swapped library in prose is history or a live claim) needs a reader
-# and stays in the /perch-docs-check skill.
+# --docs run it on its own. The wider drift scan (does a doc still match the
+# shipped code; is a swapped library in prose history or a live claim) needs a
+# reader and is the global debt-sweep and check-doc-facts skills' job.
 run "docs check (links + drift)" "$PYTHON" tools/docs_check.py
 # Mirrors ci.yml's docs job: every file .claude/bump.json lists carries
 # pyproject's version, so a hand edit that breaks the lockstep is caught

@@ -1,0 +1,12 @@
+{
+  "dead_names": {
+    "clientAdded": "windowAdded",
+    "clientRemoved": "windowRemoved",
+    "clientList": "windowList",
+    "clientActivated": "windowActivated",
+    "dbus-next": "sdbus",
+    "python-ewmh": "python-xlib",
+    "asyncqt": "qasync",
+    "tomli_w": "tomlkit"
+  }
+}

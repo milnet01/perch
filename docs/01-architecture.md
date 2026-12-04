@@ -161,7 +161,7 @@ Everything else is in the Python stdlib.
 
 - **`QtAsyncio`** (PySide6 6.6+'s official asyncio integration) — still technical preview, lacks `asyncSlot`, incomplete. Perch stays on `qasync` for v1.
 - **`xcffib`** — lower-latency XCB bindings, but ergonomically raw for an EWMH workload. Revisit only if `python-xlib` upstream breaks.
-- **`dbus-next`**, **`python-ewmh`** — original Phase-1 picks, swapped in Phase 2; see `docs/11-roadmap.md`.
+- **`dbus-next`**, **`python-ewmh`** — original Phase-1 picks, retired in Phase 2; see `docs/11-roadmap.md`.
 
 ## Event loop bootstrap
 

@@ -13,8 +13,7 @@ Docs and code are edited in the **same change**, never in a follow-up:
 - Adding, changing, or removing user-visible behaviour updates the relevant `docs/` file in the same PR.
 - Changing an internal contract (the `WindowBackend` interface, the state/config schema, identity rules) updates the corresponding numbered doc in the same PR.
 - Removing a feature removes **every** mention of it from `docs/` — no ghost features left in the prose.
-- Before declaring work done, grep the touched docs for future-tense tells (`planned`, `will be`, `to be added`, `not yet`, `in progress`, `coming`) and rewrite any that describe now-shipped behaviour. The `/perch-docs-check` scan looks for the same set, but grep first.
-
+- Before declaring work done, grep the touched docs for future-tense tells (`planned`, `will be`, `to be added`, `not yet`, `in progress`, `coming`) and rewrite any that describe now-shipped behaviour.
 The invariant this protects: **reading `docs/` at any commit on `main` tells the reader what the code does at that commit.** Drift from it is treated as a broken build, not paperwork.
 
 ## Structure of `docs/`
@@ -43,11 +42,11 @@ Either way, apply the **six-month test**: a reader opening the doc six months on
 
 - Links between docs are **relative** (`[03-backend-interface.md](03-backend-interface.md)`, `[../CLAUDE.md](../CLAUDE.md)`), never absolute paths or bare URLs to the repo.
 - When linking to a heading, verify the anchor resolves against the current heading text — renamed headings silently break `#anchor` links.
-- When a doc is renamed, moved, or a section removed, fix every inbound link in the same change. `/perch-docs-check` flags broken cross-references but does not repair them.
+- When a doc is renamed, moved, or a section removed, fix every inbound link in the same change. The docs check in `local_CI.sh` flags broken cross-references but does not repair them.
 
 ## Review gates
 
-- **`/perch-docs-check`** — the on-demand, read-only drift scan across `docs/` (plus `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`): stale library names, retired API symbols, obsolete Python-version floors, future-tense claims on shipped features, broken cross-references. Run it after any non-trivial doc change and before every release. It reports; it does not edit.
+- **`debt-sweep`** and **`check-doc-facts`** — the drift scan, run after any non-trivial doc change and before every release: docs that no longer match the code, broken links and anchors, and the retired names in `.claude/workflow.json`'s `dead_names` map. Retired KWin API symbols and a pre-3.12 Python floor are also caught by the docs check in `local_CI.sh`.
 - **`review-contract`** — every new or edited **spec / standards / design doc** (the numbered `NN-` docs, this file, other non-numbered standards docs) runs through the `review-contract` skill the moment the draft is complete. Run it *before* implementation — a wrong contract makes the implementation wrong by construction. Later loops run cold (no briefing on prior findings), and the skill caps the loop rather than running to zero findings. **Exempt:** per-feature test specs — when written, they live at `tests/features/<name>/spec.md` (the `write-test` skill's output; the directory is created on first use) — these are tiny per-feature test contracts, not multi-file design docs, and a self-read suffices.
 
 ## See also
