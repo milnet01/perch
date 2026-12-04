@@ -25,7 +25,7 @@ import contextlib
 import logging
 import os
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -631,6 +631,21 @@ class KWinBackend(WindowBackend):
         if self._hotkey_provider is None:
             return
         await self._hotkey_provider.unregister(callback_id)
+
+    async def set_hotkeys(self, bindings: Mapping[str, tuple[str, str]]) -> dict[str, str]:
+        # The portal binds a whole set per session, so the set goes to the
+        # provider in one piece rather than one register_hotkey at a time.
+        self._require_connected()
+        if self._hotkey_provider is None:
+            return {cb: "no hotkey provider available" for cb in bindings}
+        failures = await self._hotkey_provider.bind_all(bindings)
+        for reason in failures.values():
+            self.backend_error.emit(
+                QCoreApplication.translate("perch.backend", "Hotkey unavailable: {err}").format(
+                    err=reason
+                )
+            )
+        return failures
 
     def _emit_hotkey_fired(self, callback_id: str) -> None:
         """Sink for the hotkey provider's ``on_fired`` callback."""

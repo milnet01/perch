@@ -33,7 +33,12 @@ from perch.core.layouts import Layout, LayoutValidationError, parse_layouts
 from perch.core.matching import MatchPattern
 from perch.core.profiles import Profile, ProfileValidationError, parse_profiles
 from perch.core.rules import Rule, RuleValidationError, parse_rules
-from perch.core.snaps import SnapPreset, SnapValidationError, parse_snaps
+from perch.core.snaps import (
+    SnapPreset,
+    SnapValidationError,
+    parse_snaps,
+    split_builtin_hotkeys,
+)
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +82,11 @@ class Config:
     schema_version: int = CURRENT_SCHEMA_VERSION
     general: GeneralSettings = field(default_factory=GeneralSettings)
     exclusions: list[MatchPattern] = field(default_factory=list)
+    #: User-defined presets. A ``[snaps]`` entry that only binds a hotkey to
+    #: a built-in is not here but in ``builtin_hotkeys``.
     snaps: dict[str, SnapPreset] = field(default_factory=dict)
+    #: Hotkeys bound to built-in presets by hotkey-only ``[snaps]`` entries.
+    builtin_hotkeys: dict[str, str] = field(default_factory=dict)
     rules: list[Rule] = field(default_factory=list)
     layouts: dict[str, Layout] = field(default_factory=dict)
     profiles: list[Profile] = field(default_factory=list)
@@ -226,7 +235,8 @@ def validate(document: dict[str, Any]) -> Config:
     except ExclusionValidationError as exc:
         raise SchemaError(str(exc)) from exc
     try:
-        snaps = parse_snaps(raw_snaps)
+        raw_user_snaps, builtin_hotkeys = split_builtin_hotkeys(raw_snaps)
+        snaps = parse_snaps(raw_user_snaps)
     except SnapValidationError as exc:
         raise SchemaError(str(exc)) from exc
     warnings: list[str] = []
@@ -260,6 +270,7 @@ def validate(document: dict[str, Any]) -> Config:
         general=_parse_general(document.get("general")),
         exclusions=exclusions,
         snaps=snaps,
+        builtin_hotkeys=builtin_hotkeys,
         rules=rules,
         layouts=layouts,
         profiles=profiles,

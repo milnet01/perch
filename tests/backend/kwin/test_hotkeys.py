@@ -22,116 +22,11 @@ from perch.backend.kwin.hotkeys import (
     HotkeyParseError,
     KGlobalAccelProvider,
     MockHotkeyProvider,
-    ParsedAccel,
     PortalGlobalShortcutsProvider,
-    _accel_to_qt_key,
-    _portable_to_xdg_accel,
     choose_provider,
     generate_callback_id,
-    parse_accel,
 )
 from perch.portal import request_path
-
-# ── parse_accel ───────────────────────────────────────────────────────────
-
-
-def test_parse_accel_single_key() -> None:
-    assert parse_accel("F12") == ParsedAccel(modifiers=(), key="F12")
-
-
-def test_parse_accel_with_modifiers() -> None:
-    parsed = parse_accel("Ctrl+Alt+Q")
-    assert parsed.modifiers == ("Ctrl", "Alt")
-    assert parsed.key == "Q"
-
-
-def test_parse_accel_is_case_insensitive_for_modifiers() -> None:
-    parsed = parse_accel("ctrl+ALT+F5")
-    assert parsed.modifiers == ("Ctrl", "Alt")
-    assert parsed.key == "F5"
-
-
-def test_parse_accel_preserves_key_case() -> None:
-    p1 = parse_accel("F12")
-    p2 = parse_accel("f12")
-    assert p1.key == "F12"
-    assert p2.key == "f12"
-
-
-def test_parse_accel_deterministic_modifier_order() -> None:
-    # The input order shouldn't affect the output order.
-    a = parse_accel("Shift+Ctrl+F12")
-    b = parse_accel("Ctrl+Shift+F12")
-    assert a.modifiers == b.modifiers == ("Ctrl", "Shift")
-
-
-def test_parse_accel_rejects_empty() -> None:
-    with pytest.raises(HotkeyParseError):
-        parse_accel("")
-    with pytest.raises(HotkeyParseError):
-        parse_accel("   ")
-
-
-def test_parse_accel_rejects_duplicate_modifiers() -> None:
-    with pytest.raises(HotkeyParseError, match="duplicate"):
-        parse_accel("Ctrl+Ctrl+A")
-
-
-def test_parse_accel_rejects_unknown_modifier() -> None:
-    with pytest.raises(HotkeyParseError, match="unknown modifier"):
-        parse_accel("Hyper+A")
-
-
-def test_parse_accel_rejects_trailing_plus() -> None:
-    with pytest.raises(HotkeyParseError):
-        parse_accel("Ctrl+")
-
-
-@pytest.mark.parametrize("alias,expected", [
-    ("Super+A", "Meta"),
-    ("Win+A", "Meta"),
-    ("CONTROL+A", "Ctrl"),
-])
-def test_parse_accel_modifier_aliases(alias: str, expected: str) -> None:
-    p = parse_accel(alias)
-    assert p.modifiers == (expected,)
-
-
-# ── kglobalaccel_trigger ──────────────────────────────────────────────────
-
-
-def test_kglobalaccel_trigger_rendering() -> None:
-    assert parse_accel("Ctrl+Alt+Q").kglobalaccel_trigger() == "Ctrl+Alt+Q"
-
-
-# ── _accel_to_qt_key ──────────────────────────────────────────────────────
-
-
-def test_qt_key_encodes_f12_with_ctrl_alt() -> None:
-    parsed = parse_accel("Ctrl+Alt+F12")
-    # Qt::Key_F12 = 0x01000030 + 11 = 0x0100003B
-    # Ctrl = 0x04000000, Alt = 0x08000000
-    expected = 0x04000000 | 0x08000000 | 0x0100003B
-    assert _accel_to_qt_key(parsed) == expected
-
-
-def test_qt_key_encodes_letter() -> None:
-    parsed = parse_accel("Meta+Q")
-    expected = 0x10000000 | ord("Q")
-    assert _accel_to_qt_key(parsed) == expected
-
-
-def test_qt_key_rejects_named_key() -> None:
-    with pytest.raises(HotkeyParseError, match="doesn't know how to encode"):
-        _accel_to_qt_key(parse_accel("Ctrl+Return"))
-
-
-def test_qt_key_rejects_f0_and_f36() -> None:
-    with pytest.raises(HotkeyParseError):
-        _accel_to_qt_key(parse_accel("F0"))
-    with pytest.raises(HotkeyParseError):
-        _accel_to_qt_key(parse_accel("F36"))
-
 
 # ── MockHotkeyProvider ────────────────────────────────────────────────────
 
@@ -235,29 +130,6 @@ def test_generate_callback_id_is_prefixed_and_unique() -> None:
 # ── Portal: accel translation ─────────────────────────────────────────────
 
 
-def test_portable_to_xdg_letter_combo() -> None:
-    assert _portable_to_xdg_accel("Ctrl+Shift+Q") == "CTRL+SHIFT+Q"
-
-
-def test_portable_to_xdg_meta_becomes_logo() -> None:
-    assert _portable_to_xdg_accel("Meta+Space") == "LOGO+Space"
-
-
-def test_portable_to_xdg_preserves_special_keys() -> None:
-    assert _portable_to_xdg_accel("Ctrl+Left") == "CTRL+Left"
-
-
-def test_portable_to_xdg_empty_input() -> None:
-    assert _portable_to_xdg_accel("") == ""
-
-
-def test_portable_to_xdg_keeps_the_plus_key() -> None:
-    """PERC-0058: "+" is both separator and key; Qt writes the key as a
-    trailing "+", and splitting then dropping empty fields lost it."""
-    assert _portable_to_xdg_accel("Ctrl++") == "CTRL+plus"
-    assert _portable_to_xdg_accel("Ctrl+Shift++") == "CTRL+SHIFT+plus"
-    assert _portable_to_xdg_accel("+") == "plus"
-
 
 # ── Portal: PortalGlobalShortcutsProvider flow (fake portal) ──────────────
 
@@ -328,6 +200,10 @@ class _FakePortal:
         )
         self._bind_response = bind_response or (PORTAL_RESPONSE_SUCCESS, {})
         self._activated = _FakeAsyncIterator([])
+        self.closed: list[str] = []
+
+    async def close_session(self, handle: str) -> None:
+        self.closed.append(handle)
 
     async def sender(self) -> str:
         return _FAKE_SENDER
@@ -354,7 +230,13 @@ class _FakePortal:
         self, options: dict[str, tuple[str, Any]]
     ) -> str:
         self.create_session_calls.append(options)
-        return self._respond(options, self._session_response)
+        status, results = self._session_response
+        n = len(self.create_session_calls)
+        if n > 1 and "session_handle" in results:
+            # A real portal hands every session its own handle.
+            sig, handle = results["session_handle"]
+            results = {**results, "session_handle": (sig, f"{handle}{n}")}
+        return self._respond(options, (status, results))
 
     async def bind_shortcuts(
         self,
@@ -374,6 +256,7 @@ class _FakePortal:
         return self._activated
 
     def provider(self, **kwargs: Any) -> PortalGlobalShortcutsProvider:
+        kwargs.setdefault("session_closer", self.close_session)
         return PortalGlobalShortcutsProvider(
             portal_factory=lambda: self,  # type: ignore[arg-type,return-value]
             response_subscriber=self.subscribe,
@@ -409,7 +292,7 @@ async def test_portal_provider_happy_path_creates_session_and_binds() -> None:
     assert len(shortcuts) == 1
     shortcut_id, sc_opts = shortcuts[0]
     assert shortcut_id == "perch-quit"
-    assert sc_opts["preferred_trigger"] == ("s", "CTRL+SHIFT+Q")
+    assert sc_opts["preferred_trigger"] == ("s", "CTRL+SHIFT+q")  # xkb keysym
     assert sc_opts["description"] == ("s", "Quit")
 
     await provider.stop()
@@ -477,53 +360,26 @@ async def test_choose_provider_env_portal_forces_portal_path(
     assert fake_provider.started is True
 
 
-async def test_choose_provider_portal_probe_success_picks_portal(
+async def test_choose_provider_picks_a_portal_that_starts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With a portal factory given AND the probe returning True, portal wins."""
     monkeypatch.delenv("PERCH_HOTKEY_PROVIDER", raising=False)
     portal_like = MockHotkeyProvider()
     kglob_like = MockHotkeyProvider()
-
-    async def _probe_yes() -> bool:
-        return True
-
     provider = await choose_provider(
         lambda _cid: None,
         kglobal_factory=lambda: kglob_like,
         portal_factory=lambda: portal_like,
-        portal_available=_probe_yes,
     )
     assert provider is portal_like
     assert kglob_like.started is False
 
 
-async def test_choose_provider_portal_probe_failure_falls_back_to_kglobalaccel(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("PERCH_HOTKEY_PROVIDER", raising=False)
-    portal_like = MockHotkeyProvider()
-    kglob_like = MockHotkeyProvider()
-
-    async def _probe_no() -> bool:
-        return False
-
-    provider = await choose_provider(
-        lambda _cid: None,
-        kglobal_factory=lambda: kglob_like,
-        portal_factory=lambda: portal_like,
-        portal_available=_probe_no,
-    )
-    assert provider is kglob_like
-    assert portal_like.started is False
-
-
 async def test_choose_provider_falls_back_when_the_portal_session_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """PERC-0048: the probe only proves CreateSession exists. A session
-    that then fails raised out of the backend's start() instead of taking
-    the documented KGlobalAccel fallback."""
+    """PERC-0048: a session that failed raised out of the backend's start()
+    instead of taking the documented KGlobalAccel fallback."""
     monkeypatch.delenv("PERCH_HOTKEY_PROVIDER", raising=False)
     kglob_like = MockHotkeyProvider()
 
@@ -531,38 +387,28 @@ async def test_choose_provider_falls_back_when_the_portal_session_fails(
         async def start(self, on_fired: Any) -> None:
             raise BackendDisconnectedProvider("portal CreateSession: no response")
 
-    async def _probe_yes() -> bool:
-        return True
-
     provider = await choose_provider(
         lambda _cid: None,
         kglobal_factory=lambda: kglob_like,
         portal_factory=_FailingPortal,
-        portal_available=_probe_yes,
     )
     assert provider is kglob_like
     assert kglob_like.started is True
 
 
-async def test_choose_provider_env_kglobalaccel_skips_probe(
+async def test_choose_provider_env_kglobalaccel_skips_the_portal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PERCH_HOTKEY_PROVIDER", "kglobalaccel")
     kglob_like = MockHotkeyProvider()
-
-    probe_calls: list[bool] = []
-
-    async def _probe() -> bool:
-        probe_calls.append(True)
-        return True
-
+    portal_like = MockHotkeyProvider()
     provider = await choose_provider(
         lambda _cid: None,
         kglobal_factory=lambda: kglob_like,
-        portal_available=_probe,
+        portal_factory=lambda: portal_like,
     )
     assert provider is kglob_like
-    assert probe_calls == []  # env override means we never probed
+    assert portal_like.started is False
 
 
 async def test_a_signal_pump_that_fails_is_restarted(
@@ -589,3 +435,381 @@ async def test_a_signal_pump_that_fails_is_restarted(
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+# ── PERC-0187: the KGlobalAccel proxies use KDE's real interface ──────────
+# tests/fixtures/dbus/ holds copies of /usr/share/dbus-1/interfaces/ files:
+# KGlobalAccel and its Component from kglobalacceld6 6.8.3 /
+# kf6-kglobalaccel 6.32.0, GlobalShortcuts and Session from
+# xdg-desktop-portal (openSUSE Tumbleweed, 2026-12-04).
+
+import xml.etree.ElementTree as ET  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from sdbus import DbusInterfaceCommonAsync  # noqa: E402
+from sdbus.dbus_proxy_async_method import DbusMethodAsync  # noqa: E402
+from sdbus.dbus_proxy_async_signal import DbusSignalAsync  # noqa: E402
+
+_DBUS_XML = Path(__file__).parents[2] / "fixtures" / "dbus"
+_XML_FOR_INTERFACE = {
+    "org.kde.KGlobalAccel": "kf6_org.kde.KGlobalAccel.xml",
+    "org.kde.kglobalaccel.Component": "kf6_org.kde.kglobalaccel.Component.xml",
+    "org.freedesktop.portal.GlobalShortcuts": "org.freedesktop.portal.GlobalShortcuts.xml",
+    "org.freedesktop.portal.Session": "org.freedesktop.portal.Session.xml",
+}
+
+
+def _xml_members(interface: str) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """(kind, name) → every (in-signature, out-signature) the XML declares."""
+    root = ET.parse(_DBUS_XML / _XML_FOR_INTERFACE[interface]).getroot()
+    out: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for iface in root.iter("interface"):
+        if iface.get("name") != interface:
+            continue
+        for member in iface:
+            if member.tag not in ("method", "signal"):
+                continue
+            args = [a for a in member if a.tag == "arg"]
+            if member.tag == "signal":
+                sig_in, sig_out = "", "".join(a.get("type", "") for a in args)
+            else:
+                sig_in = "".join(
+                    a.get("type", "") for a in args if a.get("direction", "in") == "in"
+                )
+                sig_out = "".join(
+                    a.get("type", "") for a in args if a.get("direction") == "out"
+                )
+            out.setdefault((member.tag, member.get("name", "")), []).append(
+                (sig_in, sig_out)
+            )
+    return out
+
+
+def _proxy_members(cls: type) -> list[tuple[str, str, str, str, str]]:
+    found = []
+    for attr in vars(cls).values():
+        if isinstance(attr, DbusMethodAsync):
+            found.append(
+                ("method", attr.method_name, attr.input_signature,
+                 attr.result_signature, attr.interface_name)
+            )
+        elif isinstance(attr, DbusSignalAsync):
+            found.append(
+                ("signal", attr.signal_name, "", attr.signal_signature,
+                 attr.interface_name)
+            )
+    return found
+
+
+def test_hotkey_proxies_match_the_shipped_interface_files() -> None:
+    """Every D-Bus member the hotkey providers call exists with the shape the
+    service declares. setShortcutKeys was declared asaib→ai (KF6: no such
+    method), and globalShortcutPressed was looked for on the wrong interface."""
+    from perch.backend.kwin import hotkeys as hk
+
+    proxies = [
+        c for c in vars(hk).values()
+        if isinstance(c, type)
+        and issubclass(c, DbusInterfaceCommonAsync)
+        and c.__module__ == hk.__name__
+    ]
+    seen: set[tuple[str, str, str]] = set()
+    for cls in proxies:
+        for kind, name, sig_in, sig_out, iface in _proxy_members(cls):
+            declared = _xml_members(iface)
+            assert (kind, name) in declared, f"{iface} has no {kind} {name}"
+            assert (sig_in, sig_out) in declared[(kind, name)], (
+                f"{iface}.{name}: Perch uses ({sig_in!r}, {sig_out!r}); "
+                f"the service declares {declared[(kind, name)]!r}"
+            )
+            seen.add((kind, name, iface))
+    # The calls KGlobalAccel needs, on the interfaces that carry them.
+    for needed in (
+        ("method", "doRegister", "org.kde.KGlobalAccel"),
+        ("method", "setShortcutKeys", "org.kde.KGlobalAccel"),
+        ("method", "globalShortcutAvailable", "org.kde.KGlobalAccel"),
+        ("method", "unregister", "org.kde.KGlobalAccel"),
+        ("signal", "globalShortcutPressed", "org.kde.kglobalaccel.Component"),
+        ("method", "Close", "org.freedesktop.portal.Session"),
+    ):
+        assert needed in seen, f"no proxy declares {needed}"
+
+
+class _FakeKGlobalAccel:
+    """KGlobalAccel as measured live on Plasma 6.8 (2026-12-04): a key set on
+    an action that was never doRegister'ed is refused (empty reply), a key
+    another component owns is still granted, and only
+    globalShortcutAvailable tells the two apart."""
+
+    def __init__(self, taken: set[int] | None = None) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.taken = taken or set()
+        self._registered: set[str] = set()
+        self.unregister_result = True
+
+    async def do_register(self, action_id: list[str]) -> None:
+        self.calls.append(("doRegister", list(action_id)))
+        self._registered.add(action_id[1])
+
+    async def global_shortcut_available(
+        self, key: tuple[list[int]], component: str
+    ) -> bool:
+        self.calls.append(("globalShortcutAvailable", key, component))
+        return key[0][0] not in self.taken
+
+    async def set_shortcut_keys(
+        self, action_id: list[str], keys: list[tuple[list[int]]], flags: int
+    ) -> list[tuple[list[int]]]:
+        self.calls.append(("setShortcutKeys", list(action_id), keys, flags))
+        if action_id[1] not in self._registered:
+            return []
+        return [([seq[0][0], 0, 0, 0],) for seq in keys]
+
+    async def unregister(self, component: str, action: str) -> bool:
+        self.calls.append(("unregister", component, action))
+        return self.unregister_result
+
+
+class _FakeComponent:
+    def __init__(self) -> None:
+        self.presses: asyncio.Queue[tuple[str, str, int]] = asyncio.Queue()
+
+    @property
+    def global_shortcut_pressed(self) -> _FakeComponent:
+        return self
+
+    def catch(self) -> _FakeComponent:
+        return self
+
+    def __aiter__(self) -> _FakeComponent:
+        return self
+
+    async def __anext__(self) -> tuple[str, str, int]:
+        return await self.presses.get()
+
+
+def _kga_provider(
+    fake: _FakeKGlobalAccel, component: _FakeComponent | None = None
+) -> KGlobalAccelProvider:
+    comp = component or _FakeComponent()
+    return KGlobalAccelProvider(
+        proxy_factory=lambda: fake,  # type: ignore[arg-type,return-value]
+        component_factory=lambda: comp,  # type: ignore[arg-type,return-value]
+    )
+
+
+async def test_kglobalaccel_registers_the_action_before_setting_its_key() -> None:
+    fake = _FakeKGlobalAccel()
+    provider = _kga_provider(fake)
+    await provider.start(lambda _cid: None)
+    await provider.register("cb-1", "Ctrl+Alt+Q", description="Quit")
+    names = [c[0] for c in fake.calls]
+    assert names.index("doRegister") < names.index("setShortcutKeys")
+    _, action_id, keys, flags = next(c for c in fake.calls if c[0] == "setShortcutKeys")
+    assert action_id == ["perch", "cb-1", "Perch", "Quit"]
+    assert keys == [([0x0C000051],)]
+    assert flags == 0x2 | 0x4  # SetPresent | NoAutoloading
+    await provider.stop()
+
+
+async def test_kglobalaccel_refuses_a_key_another_component_owns() -> None:
+    meta_left = 0x10000000 | 0x01000012
+    fake = _FakeKGlobalAccel(taken={meta_left})
+    provider = _kga_provider(fake)
+    await provider.start(lambda _cid: None)
+    with pytest.raises(HotkeyBusyError):
+        await provider.register("cb-1", "Meta+Left")
+    assert not any(c[0] == "setShortcutKeys" for c in fake.calls)
+    await provider.stop()
+
+
+async def test_kglobalaccel_binds_named_keys() -> None:
+    fake = _FakeKGlobalAccel()
+    provider = _kga_provider(fake)
+    await provider.start(lambda _cid: None)
+    await provider.register("cb-1", "Meta+Left")
+    await provider.register("cb-2", "Ctrl+Esc")
+    sets = [c for c in fake.calls if c[0] == "setShortcutKeys"]
+    assert [s[2] for s in sets] == [
+        [([0x10000000 | 0x01000012],)],
+        [([0x04000000 | 0x01000000],)],
+    ]
+    await provider.stop()
+
+
+async def test_kglobalaccel_press_on_the_component_fires_the_callback() -> None:
+    fake, comp = _FakeKGlobalAccel(), _FakeComponent()
+    provider = _kga_provider(fake, comp)
+    fired: list[str] = []
+    await provider.start(fired.append)
+    await provider.register("cb-1", "Ctrl+Alt+Q")
+    comp.presses.put_nowait(("other-app", "cb-1", 0))
+    comp.presses.put_nowait(("perch", "cb-1", 0))
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert fired == ["cb-1"]
+    await provider.stop()
+
+
+def test_kglobalaccel_listens_on_perchs_component_path() -> None:
+    from perch.backend.kwin.hotkeys import KGLOBAL_ACCEL_COMPONENT_PATH
+
+    assert KGLOBAL_ACCEL_COMPONENT_PATH == "/component/perch"
+
+
+async def test_kglobalaccel_unregister_uses_component_and_action_names(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake = _FakeKGlobalAccel()
+    provider = _kga_provider(fake)
+    await provider.start(lambda _cid: None)
+    await provider.register("cb-1", "Ctrl+Alt+Q")
+    fake.unregister_result = False
+    with caplog.at_level("WARNING", logger="perch.backend.kwin.hotkeys"):
+        await provider.unregister("cb-1")
+    assert ("unregister", "perch", "cb-1") in fake.calls
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+    await provider.stop()
+
+
+# ── PERC-0188: the portal binds the whole set in one call per session ────
+
+
+async def test_portal_binds_every_shortcut_in_one_call_on_a_fresh_session() -> None:
+    """GlobalShortcuts.xml: an application can only bind a session's
+    shortcuts once. A second hotkey needs a new session carrying both."""
+    fake = _FakePortal()
+    provider = fake.provider()
+    await provider.start(on_fired=lambda _cid: None)
+    await provider.register("snap-a", "Ctrl+Alt+A")
+    await provider.register("snap-b", "Ctrl+Alt+B")
+    assert len(fake.create_session_calls) == 2
+    last_ids = sorted(sc[0] for sc in fake.bind_calls[-1][1])
+    assert last_ids == ["snap-a", "snap-b"]
+    sessions = [call[0] for call in fake.bind_calls]
+    assert len(set(sessions)) == len(sessions)
+    await provider.stop()
+
+
+async def test_portal_closes_the_replaced_and_the_last_session() -> None:
+    fake = _FakePortal()
+    provider = fake.provider(session_closer=fake.close_session)
+    await provider.start(on_fired=lambda _cid: None)
+    await provider.register("snap-a", "Ctrl+Alt+A")
+    first = fake.bind_calls[0][0]
+    await provider.register("snap-b", "Ctrl+Alt+B")
+    assert fake.closed == [first]
+    await provider.stop()
+    assert len(fake.closed) == 2
+
+
+@pytest.mark.parametrize(
+    ("accel", "trigger"),
+    [
+        ("Esc", "Escape"),
+        ("Ctrl+Alt+T", "CTRL+ALT+t"),
+        ("Meta+PgUp", "LOGO+Prior"),
+        ("Ctrl+Del", "CTRL+Delete"),
+        ("Ctrl+Backspace", "CTRL+BackSpace"),
+        ("Ctrl++", "CTRL+plus"),
+        ("Super+Left", "LOGO+Left"),
+    ],
+)
+async def test_portal_sends_xkb_keysym_names(accel: str, trigger: str) -> None:
+    fake = _FakePortal()
+    provider = fake.provider()
+    await provider.start(on_fired=lambda _cid: None)
+    await provider.register("cb", accel)
+    _, shortcuts, _, _ = fake.bind_calls[-1]
+    assert shortcuts[0][1]["preferred_trigger"] == ("s", trigger)
+    await provider.stop()
+
+
+async def test_choose_provider_falls_back_on_any_portal_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A portal error other than BackendDisconnectedProvider used to escape
+    and fail the whole KWin start."""
+    from perch.backend.kwin import hotkeys as hk
+
+    monkeypatch.delenv("PERCH_HOTKEY_PROVIDER", raising=False)
+
+    async def _yes() -> bool:
+        return True
+
+    # Older code probed before starting; keep that probe off the real bus.
+    monkeypatch.setattr(hk, "_is_portal_available", lambda _f: _yes(), raising=False)
+    kglob_like = MockHotkeyProvider()
+
+    class _BrokenPortal(MockHotkeyProvider):
+        async def start(self, on_fired: Any) -> None:
+            raise RuntimeError("org.freedesktop.DBus.Error.AccessDenied")
+
+    provider = await choose_provider(
+        lambda _cid: None,
+        kglobal_factory=lambda: kglob_like,
+        portal_factory=_BrokenPortal,
+    )
+    assert provider is kglob_like
+
+
+# ── PERC-0189: idempotent start, a back-off that resets, Ctrl++ ──────────
+
+
+async def test_a_second_portal_start_keeps_one_listener() -> None:
+    fake = _FakePortal()
+    provider = fake.provider()
+    await provider.start(lambda _cid: None)
+    pump = provider._activated_task
+    await provider.start(lambda _cid: None)
+    assert provider._activated_task is pump
+    assert len(fake.create_session_calls) == 1
+    await provider.stop()
+
+
+async def test_a_second_kglobalaccel_start_keeps_one_listener() -> None:
+    fake, comp = _FakeKGlobalAccel(), _FakeComponent()
+    provider = _kga_provider(fake, comp)
+    fired: list[str] = []
+    await provider.start(lambda _cid: None)
+    await provider.start(fired.append)
+    await provider.register("cb-1", "Ctrl+Alt+Q")
+    comp.presses.put_nowait(("perch", "cb-1", 0))
+    comp.presses.put_nowait(("perch", "cb-1", 0))
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert fired == ["cb-1", "cb-1"]  # each press once, to the latest callback
+    await provider.stop()
+
+
+async def test_pump_back_off_resets_after_a_healthy_run() -> None:
+    from perch.backend.kwin.hotkeys import _supervise_pump
+
+    now = [0.0]
+    delays: list[float] = []
+    runs = [0]
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) >= 4:
+            raise asyncio.CancelledError
+
+    async def pump() -> None:
+        runs[0] += 1
+        if runs[0] == 3:
+            now[0] += 3600.0  # a long healthy run before this failure
+        raise RuntimeError("bus error")
+
+    with pytest.raises(asyncio.CancelledError):
+        await _supervise_pump(
+            "test", pump, first_delay_s=1.0, max_delay_s=30.0,
+            clock=lambda: now[0], sleep=fake_sleep,
+        )
+    assert delays == [1.0, 2.0, 1.0, 2.0]
+
+
+async def test_the_plus_key_binds_on_kwin() -> None:
+    provider = MockHotkeyProvider()
+    await provider.start(lambda _cid: None)
+    await provider.register("cb-1", "Ctrl++")
+    assert "cb-1" in provider.bindings

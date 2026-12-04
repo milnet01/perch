@@ -52,6 +52,7 @@ def _seed_config(tmp_path: Path) -> Path:
 def _open_dialog(
     tmp_path: Path,
     xdg_env: Path,
+    backend: Any = None,
 ) -> tuple[ConfigDialog, Path, list[tuple[Path, Any]]]:
     """Build a dialog against the commented fixture; capture save calls."""
     config_path = _seed_config(tmp_path)
@@ -72,6 +73,7 @@ def _open_dialog(
     dialog = ConfigDialog(
         config,
         fixture_path,
+        backend=backend,
         save_callback=fake_save,
         load_document_callback=load_document,
     )
@@ -261,6 +263,52 @@ def test_hotkeys_page_persists_accel_on_ok(
     assert len(saves) == 1
     saved_text = path.read_text(encoding="utf-8")
     assert "Ctrl+Alt+C" in saved_text
+
+
+def test_hotkeys_page_lists_the_built_in_snaps(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path,
+) -> None:
+    """PERC-0115: only user-defined snaps had rows, so the built-in left
+    half, maximize and the rest could not get a hotkey."""
+    dialog, _path, _saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_HOTKEYS]
+    assert isinstance(page, HotkeysPage)
+    assert {"left-half", "right-half", "maximize"} <= set(page._edits)
+
+
+def test_load_suggested_bindings_fills_empty_rows_and_saves_them(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path,
+) -> None:
+    dialog, path, _saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_HOTKEYS]
+    assert isinstance(page, HotkeysPage)
+    page.suggest_button.click()
+    assert page._edits["left-half"].accel() == "Meta+Ctrl+Alt+Left"
+    # A binding the user already has is kept.
+    assert page._edits["center-60"].accel() == "Meta+C"
+    dialog._on_ok()
+    saved = load_or_create(path)
+    assert saved.builtin_hotkeys["left-half"] == "Meta+Ctrl+Alt+Left"
+    assert saved.snaps["center-60"].hotkey == "Meta+C"
+
+
+def test_hotkeys_page_greys_out_where_the_desktop_cannot_bind(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path,
+) -> None:
+    from perch.backend.mock import MockBackend
+
+    backend = MockBackend()
+    backend.set_capabilities(replace(backend.capabilities, can_register_hotkeys=False))
+    dialog, _path, _saves = _open_dialog(tmp_path, xdg_env, backend=backend)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_HOTKEYS]
+    assert isinstance(page, HotkeysPage)
+    assert not any(edit.isEnabled() for edit in page._edits.values())
+    assert not page.suggest_button.isEnabled()
+    assert page.unsupported_label is not None
+    assert "compositor" in page.unsupported_label.text().lower()
 
 
 def test_exclusions_page_delete_drops_entry_and_persists(

@@ -60,7 +60,7 @@ The compositor-agnostic middle of the program. It owns:
 - **Configuration** — parsed from disk, edited via the UI, written back atomically. See [02-state-format.md](02-state-format.md).
 - **State** — the current set of known-managed windows, last-seen geometries, active profile, active layout.
 - **Rules engine** — evaluates rules on window events and emits geometry actions. See [07-rules-engine.md](07-rules-engine.md).
-- **Hotkey dispatcher** — subscribes to global hotkeys (via the backend or via `KGlobalAccel` on Plasma) and translates them into snap actions.
+- **Hotkey dispatcher** — `src/perch/core/hotkeys.py` registers each snap's saved hotkey with the backend (`set_hotkeys`) at startup and after every settings save, and turns a press (`hotkey_fired`) into a snap of the focused window. See [08-ui.md](08-ui.md) §Hotkeys.
 - **Event reducer** — consumes backend events (`window_opened`, `window_closed`, `geometry_changed`, `output_changed`), updates state, and decides what, if anything, to push back to the backend.
 
 The core has no direct dependency on any compositor library. It only talks to a `WindowBackend` instance.

@@ -171,3 +171,109 @@ async def test_main_reports_the_start_of_shutdown(
             on_shutdown=lambda: calls.append(True),
         )
     assert calls == [True]
+
+
+
+# ── PERC-0218: snap hotkeys are registered and run ─────────────────────────
+
+
+async def test_main_registers_snap_hotkeys_and_runs_the_snap_on_a_press(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, xdg_env: Path
+) -> None:
+    """Nothing outside perch.backend called register_hotkey or listened to
+    hotkey_fired, so a hotkey set in Settings did nothing."""
+    import asyncio
+
+    from perch.core.hotkeys import callback_id
+    from perch.core.snaps import parse_snaps
+
+    del xdg_env
+    backend = MockBackend()
+    monkeypatch.setattr(perch_app, "_select_backend", lambda: backend)
+    monkeypatch.setattr(autostart, "sync_from_config", lambda _c: None)
+    config = load_or_create()
+    config = replace(
+        config,
+        general=replace(config.general, onboarding_completed=True),
+        snaps=parse_snaps({
+            "center-60": {
+                "geometry": {"x": "20%", "y": "20%", "w": "60%", "h": "60%"},
+                "hotkey": "Meta+C",
+            }
+        }),
+    )
+    monkeypatch.setattr("perch.app.load_or_create", lambda: config)
+    snapped: list[str] = []
+
+    async def fake_snap(_reducer: Any, preset: str) -> None:
+        snapped.append(preset)
+
+    monkeypatch.setattr(perch_app, "_snap_active_window", fake_snap)
+    seen: dict[str, Any] = {}
+
+    async def drive() -> None:
+        # main() cancels every other task as it shuts down, so it runs as
+        # this test's own task and this helper drives it.
+        try:
+            for _ in range(100):
+                if backend.hotkeys:
+                    break
+                await asyncio.sleep(0.02)
+            seen["registered"] = dict(backend.hotkeys)
+            backend._fire_hotkey(callback_id("center-60"))
+            for _ in range(50):
+                if snapped:
+                    break
+                await asyncio.sleep(0.02)
+        finally:
+            QApplication.instance().aboutToQuit.emit()  # type: ignore[union-attr]
+
+    driver = asyncio.ensure_future(drive())
+    await asyncio.wait_for(
+        perch_app.main(have_sni_host=True, gnome_wayland=False), timeout=10
+    )
+    assert driver.done()
+    assert seen["registered"] == {callback_id("center-60"): "Meta+C"}
+    assert snapped == ["center-60"]
+    del qtbot
+
+
+async def test_a_settings_save_re_registers_snap_hotkeys(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    from perch.core.hotkeys import SnapHotkeys, callback_id
+    from perch.core.snaps import parse_snaps
+    from perch.core.state_store import StateStore
+    from perch.ui.tray import TrayController
+
+    del xdg_env
+    monkeypatch.setattr(autostart, "sync_from_config", lambda _config: None)
+    old = load_or_create()
+    backend = MockBackend()
+    await backend.start()
+    reducer = Reducer(backend, old, StateStore(tmp_path / "state.json"))
+    controller = TrayController(perch_app._initial_tray_state(old, backend=backend))
+    hotkeys = SnapHotkeys(backend, on_snap=lambda _name: None)
+    fresh = replace(
+        old,
+        snaps=parse_snaps({
+            "left": {
+                "geometry": {"x": "0%", "y": "0%", "w": "50%", "h": "100%"},
+                "hotkey": "Meta+Left",
+            }
+        }),
+    )
+
+    perch_app._apply_saved_config(
+        fresh, controller=controller, reducer=reducer, app=qapp, hotkeys=hotkeys
+    )
+    for _ in range(50):
+        if backend.hotkeys:
+            break
+        await asyncio.sleep(0.02)
+    assert backend.hotkeys == {callback_id("left"): "Meta+Left"}

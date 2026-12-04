@@ -106,11 +106,11 @@ carries why and what it would take.
 
 ## Global hotkeys
 
-Registered through the compositor/portal, never by snooping input. Order of
-preference ([08-ui.md](08-ui.md) §Hotkeys): the
-`org.freedesktop.portal.GlobalShortcuts` portal first (user sees a permission
-prompt, best for sandboxed Flatpak), then KGlobalAccel on Plasma, then
-`XGrabKey` on X11. On GNOME Wayland without portal support Perch **does not
+Registered through the compositor/portal, never by snooping input
+([08-ui.md](08-ui.md) §Hotkeys): the
+`org.freedesktop.portal.GlobalShortcuts` portal inside a Flatpak (the desktop
+can show its own prompt), KGlobalAccel on Plasma otherwise, and `XGrabKey` on
+X11. On GNOME Wayland without portal support Perch **does not
 self-grab** — it greys the rows and says so, rather than falling back to a
 key-logging shim. Autostart likewise goes through
 `org.freedesktop.portal.Background` with a user consent prompt

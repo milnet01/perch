@@ -50,9 +50,9 @@ if TYPE_CHECKING:
     from .x11 import X11Backend as X11Backend
 
 #: Probe order for :func:`select`. The first backend whose
-#: :meth:`WindowBackend.is_available` returns ``True`` wins, with one
-#: exception — X11 is a fallback for any X11 / XWayland session when no
-#: Wayland-native backend matches. See ``docs/03-backend-interface.md``
+#: :meth:`WindowBackend.is_available` returns ``True`` wins. X11 is last, so
+#: it is the fallback for any X11 / XWayland session no Wayland-native
+#: backend matches. See ``docs/03-backend-interface.md``
 #: §Backend selection.
 _BACKEND_MODULES: tuple[tuple[str, str, str], ...] = (
     # (probe-name, import path, class name)
@@ -74,9 +74,10 @@ def select(override: str | None = None) -> type[WindowBackend]:
     through to :class:`~perch.backend.x11.X11Backend`.
 
     Args:
-        override: If set, look up the matching entry in :data:`_BACKEND_MODULES`
-            by name (``"kwin"``, ``"mutter"``, ``"sway"``, ``"hyprland"``,
-            ``"x11"``, ``"mock"``) and return that class without probing. Used
+        override: If set, return the backend of that name without probing:
+            ``"kwin"``, ``"mutter"``, ``"sway"``, ``"hyprland"`` or ``"x11"`` from
+            :data:`_BACKEND_MODULES`, or ``"mock"``, which is handled on its own.
+            Surrounding spaces and letter case are ignored. Used
             by tests and by the ``PERCH_BACKEND`` environment variable
             (documented in ``docs/03-backend-interface.md``).
 
@@ -84,7 +85,7 @@ def select(override: str | None = None) -> type[WindowBackend]:
         BackendUnavailable: No backend's transport is detectable on the
             current host.
     """
-    explicit = override or os.environ.get("PERCH_BACKEND")
+    explicit = (override or os.environ.get("PERCH_BACKEND") or "").strip().lower()
     if explicit:
         if explicit == "mock":
             from .mock import MockBackend

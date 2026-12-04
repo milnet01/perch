@@ -62,6 +62,7 @@ from .hotkeys import (
     compute_numlock_mask,
     compute_scrolllock_mask,
     grab_hotkey,
+    keycode_for,
     normalise_modifier_state,
     parse_portable_accel,
     ungrab_hotkey,
@@ -297,6 +298,9 @@ class X11Backend(WindowBackend):
             self._d = None
         self._atoms = None
         self._info_cache.clear()
+        # The grabs died with the connection; a later start() begins empty.
+        self._hotkeys.clear()
+        self._hotkey_lookup.clear()
         self._outputs_cache.clear()
         self._key_release_times.clear()
 
@@ -546,33 +550,55 @@ class X11Backend(WindowBackend):
         delete_atom = atoms["WM_DELETE_WINDOW"]
         return any(int(a) == delete_atom for a in prop.value)
 
-    # ── Hotkeys (optional) ─────────────────────────────────────────────────
+    # ── Hotkeys (required; may raise BackendUnsupported) ───────────────────
     async def register_hotkey(self, accel: str, callback_id: str) -> None:
         d = self._require_connected()
-        # Drop any prior registration under this callback_id; the contract
-        # treats register_hotkey as idempotent replacement.
-        if callback_id in self._hotkeys:
-            await self.unregister_hotkey(callback_id)
+        # Check the new key fully before touching the old binding, so a bad
+        # replacement leaves the working one in place.
         try:
             parsed = parse_portable_accel(accel)
+            keycode_for(d, parsed)
         except HotkeyParseError as exc:
             raise BackendUnsupported(
                 f"cannot register hotkey {accel!r}: {exc!s}"
             ) from exc
+        # The contract treats register_hotkey as idempotent replacement.
+        previous = self._hotkeys.get(callback_id)
+        if previous is not None:
+            await self.unregister_hotkey(callback_id)
         try:
             keycode = grab_hotkey(
                 d, parsed, self._numlock_mask, self._scrolllock_mask
             )
-        except HotkeyBusyError as exc:
-            # Surface as a non-fatal backend warning; the core can prompt the
-            # user to pick a different accelerator. Reraise as
-            # BackendUnsupported so the caller's error handling is uniform.
+        except (HotkeyBusyError, HotkeyParseError) as exc:
+            if previous is not None:
+                self._grab_again(callback_id, previous[2])
+            if isinstance(exc, HotkeyParseError):
+                raise BackendUnsupported(
+                    f"cannot register hotkey {accel!r}: {exc!s}"
+                ) from exc
+            # A non-fatal backend warning as well as the raise, so the core
+            # can prompt for a different accelerator.
             self.backend_error.emit(
                 f"hotkey unavailable: {accel!r} is already grabbed"
             )
             raise BackendUnsupported(
                 f"hotkey unavailable: {accel!r} is already grabbed"
             ) from exc
+        self._hotkeys[callback_id] = (keycode, parsed.modifiers, parsed)
+        self._hotkey_lookup[(keycode, parsed.modifiers)] = callback_id
+
+    def _grab_again(self, callback_id: str, parsed: ParsedHotkey) -> None:
+        """Restore a binding a failed replacement released; best effort."""
+        if self._d is None:
+            return
+        try:
+            keycode = grab_hotkey(
+                self._d, parsed, self._numlock_mask, self._scrolllock_mask
+            )
+        except (HotkeyBusyError, HotkeyParseError) as exc:
+            log.warning("could not restore hotkey %s: %s", callback_id, exc)
+            return
         self._hotkeys[callback_id] = (keycode, parsed.modifiers, parsed)
         self._hotkey_lookup[(keycode, parsed.modifiers)] = callback_id
 

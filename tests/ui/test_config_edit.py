@@ -379,6 +379,16 @@ def test_apply_snap_hotkey_missing_snap_raises() -> None:
         apply_snap_hotkey(doc, "no-such-snap", "Meta+X")
 
 
+def test_apply_snap_hotkey_on_a_built_in_writes_a_hotkey_only_entry() -> None:
+    from perch.config.schema import validate
+
+    doc = tomlkit.parse("schema_version = 1\n")
+    apply_snap_hotkey(doc, "left-half", "Meta+Left")
+    assert validate(doc.unwrap()).builtin_hotkeys == {"left-half": "Meta+Left"}
+    apply_snap_hotkey(doc, "left-half", None)
+    assert "left-half" not in doc.get("snaps", {})
+
+
 # ── Profile mutators ────────────────────────────────────────────────────
 
 

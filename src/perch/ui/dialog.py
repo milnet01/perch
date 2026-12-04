@@ -11,8 +11,9 @@ Layout per ``docs/08-ui.md`` §Config dialog. Pages:
   ``GeometryEditor``.
 * Profiles — per-profile topology + overrides editor reusing the
   layout-entry editor.
-* Hotkeys — live :class:`HotkeyEdit` per snap preset; persists to
-  ``config.toml`` and re-registers with the active backend on save.
+* Hotkeys — live :class:`HotkeyEdit` per snap, built-in and user-defined;
+  persists to ``config.toml``, and the app re-registers them once the save
+  lands.
 * Exclusions — drag-reorder + delete.
 * Import / Export — file-picker based config transfer with a dry-run
   diff panel.
@@ -99,6 +100,7 @@ from perch.core.state_store import StateStore
 from .entry_editor import EntryEditorDialog
 from .onboarding import run_setup_wizard
 from .rules_model import RulesModel, summarise_apply, summarise_match
+from .tray import BUILTIN_SNAP_MENU_ITEMS
 from .widgets import HotkeyEdit
 from .windows_model import WindowsTableModel
 
@@ -2164,61 +2166,105 @@ class _OverrideEditorDialog(QDialog):
         )
 
 
-class HotkeysPage(QWidget):
-    """Live :class:`HotkeyEdit` per snap preset.
+#: "Load suggested bindings" on the Hotkeys page (docs/08-ui.md §Default
+#: bindings), in Qt's own spelling of each chord. Ctrl+Alt+Meta keeps clear of
+#: the keys desktops bind by default:
+#: KDE uses Meta+arrows for its own tiling, GNOME Ctrl+Alt+arrows for workspaces.
+SUGGESTED_HOTKEYS: dict[str, str] = {
+    "left-half": "Meta+Ctrl+Alt+Left",
+    "right-half": "Meta+Ctrl+Alt+Right",
+    "maximize": "Meta+Ctrl+Alt+Up",
+    "center-in-place": "Meta+Ctrl+Alt+Down",
+    "center-60": "Meta+Ctrl+Alt+C",
+    "top-left": "Meta+Ctrl+Alt+U",
+    "top-right": "Meta+Ctrl+Alt+I",
+    "bottom-left": "Meta+Ctrl+Alt+J",
+    "bottom-right": "Meta+Ctrl+Alt+K",
+}
 
-    Edits mutate the tomlkit document via
-    :func:`perch.config.edit.apply_snap_hotkey` on commit and take
-    effect on the next Perch reload / backend restart — the registered
-    transports (portal / KGlobalAccel / XGrabKey) re-read the snap
-    hotkey table at backend start.
+
+class HotkeysPage(QWidget):
+    """One :class:`HotkeyEdit` per snap: the built-in snaps the tray offers,
+    then the user's own ``[snaps]``. A user snap of a built-in's name replaces
+    the built-in's row.
+
+    Commit writes ``[snaps.<name>].hotkey`` via
+    :func:`perch.config.edit.apply_snap_hotkey` (a hotkey-only entry for a
+    built-in); the app registers the new set as soon as the save lands.
+    Where the backend cannot register hotkeys the rows are greyed out and a
+    note says to bind keys in the compositor's own settings.
     """
 
     def __init__(
-        self, state: _DialogState, parent: QWidget | None = None
+        self,
+        state: _DialogState,
+        parent: QWidget | None = None,
+        *,
+        can_register: bool = True,
     ) -> None:
         super().__init__(parent)
         self._state = state
         self._edits: dict[str, HotkeyEdit] = {}
-        self._original: dict[str, str] = {
-            name: preset.hotkey or ""
-            for name, preset in state.config.snaps.items()
-        }
+        config = state.config
+        rows: list[tuple[str, str, str]] = [
+            (name, QCoreApplication.translate("perch.ui.tray", label),
+             config.builtin_hotkeys.get(name, ""))
+            for name, label in BUILTIN_SNAP_MENU_ITEMS
+            if name not in config.snaps
+        ]
+        rows += [(name, name, preset.hotkey or "") for name, preset in config.snaps.items()]
+        self._original: dict[str, str] = {name: key for name, _label, key in rows}
 
         root = QVBoxLayout(self)
-
-        form = QFormLayout()
-        form.setFieldGrowthPolicy(
-            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+        self.unsupported_label: QLabel | None = None
+        unsupported_note = self.tr(
+            "This desktop does not let Perch register global hotkeys. "
+            "Bind keys to Perch in the compositor's own settings instead."
         )
-
-        presets = list(state.config.snaps.values())
-        if not presets:
-            empty = QLabel(
-                self.tr(
-                    "Define snap presets under [snaps] in config.toml to "
-                    "assign hotkeys here."
-                )
-            )
-            empty.setWordWrap(True)
-            root.addWidget(empty)
+        if not can_register:
+            self.unsupported_label = QLabel(unsupported_note)
+            self.unsupported_label.setWordWrap(True)
+            root.addWidget(self.unsupported_label)
         else:
-            hint = QLabel(
-                self.tr(
-                    "Bindings are saved to config.toml and picked up at "
-                    "the next backend start."
-                )
-            )
+            hint = QLabel(self.tr("New bindings take effect when you press OK or Apply."))
             hint.setWordWrap(True)
             root.addWidget(hint)
-            for preset in presets:
-                edit = HotkeyEdit(self)
-                if preset.hotkey:
-                    edit.set_accel(preset.hotkey)
-                self._edits[preset.name] = edit
-                form.addRow(preset.name, edit)
-            root.addLayout(form)
+
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        for name, label, key in rows:
+            edit = HotkeyEdit(self)
+            if key:
+                edit.set_accel(key)
+            edit.setEnabled(can_register)
+            if not can_register:
+                edit.setToolTip(unsupported_note)
+            self._edits[name] = edit
+            form.addRow(label, edit)
+        root.addLayout(form)
+
+        self.suggest_button = QPushButton(self.tr("Load suggested bindings"))
+        self.suggest_button.setToolTip(
+            self.tr("Fill empty rows with a common set of keys. Nothing is saved until OK.")
+        )
+        self.suggest_button.setEnabled(can_register)
+        self.suggest_button.clicked.connect(self._load_suggested)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.suggest_button)
+        buttons.addStretch(1)
+        root.addLayout(buttons)
         root.addStretch(1)
+
+    def _load_suggested(self) -> None:
+        """Fill empty rows from :data:`SUGGESTED_HOTKEYS`, skipping a key
+        another row already uses."""
+        used = {edit.accel() for edit in self._edits.values() if edit.accel()}
+        for name, key in SUGGESTED_HOTKEYS.items():
+            edit = self._edits.get(name)
+            if edit is None or edit.accel() or key in used:
+                continue
+            edit.set_accel(key)
+            used.add(key)
 
     def _current_accels(self) -> dict[str, str]:
         return {name: edit.accel() for name, edit in self._edits.items()}
@@ -2650,7 +2696,11 @@ class ConfigDialog(QDialog):
         if section == SECTION_EXCLUSIONS:
             return ExclusionsPage(self._state)
         if section == SECTION_HOTKEYS:
-            return HotkeysPage(self._state)
+            return HotkeysPage(
+                self._state,
+                can_register=self._backend is None
+                or self._backend.capabilities.can_register_hotkeys,
+            )
         if section == SECTION_IMPORT_EXPORT:
             return ImportExportPage(self._state, self._config_path)
         raise ValueError(f"unknown section: {section!r}")

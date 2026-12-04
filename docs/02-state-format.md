@@ -74,6 +74,11 @@ patterns = [
 geometry = { x = "20%", y = "20%", w = "60%", h = "60%", monitor = "current" }
 hotkey   = "Meta+C"
 
+# A built-in preset's name with only a hotkey binds that key to the built-in,
+# which keeps its own shape. Clearing the hotkey in Settings removes the entry.
+[snaps."left-half"]
+hotkey = "Meta+Ctrl+Alt+Left"
+
 # ─── Rules ───────────────────────────────────────────────────────────────────
 # Evaluated top-to-bottom. First match wins. See [07-rules-engine.md].
 [[rules]]

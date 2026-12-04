@@ -200,17 +200,24 @@ class WindowBackend(QObject):
     # ── Hotkeys (optional) ─────────────────────────────────────────────────
     async def register_hotkey(self, accel: str, callback_id: str) -> None: ...
     async def unregister_hotkey(self, callback_id: str) -> None: ...
-        # If capabilities.can_register_hotkeys is False, the core uses
-        # KGlobalAccel / a local grabber instead.
+    async def set_hotkeys(self, bindings: Mapping[str, tuple[str, str]]) -> dict[str, str]: ...
+        # set_hotkeys makes {callback_id: (accel, description)} the whole set
+        # and returns {callback_id: reason} for each binding it could not
+        # make. The base class does it with register/unregister; the KWin
+        # backend hands the whole set to its provider at once.
+        # If capabilities.can_register_hotkeys is False the core registers
+        # nothing; the Hotkeys page greys its rows (08-ui.md §Hotkeys).
 
     hotkey_fired = Signal(str)   # emits callback_id
 ```
 
 ### Hotkey accelerators
 
-The `accel` argument to `register_hotkey` is a **QKeySequence Portable Text string** — e.g. `"Meta+Left"`, `"Ctrl+Alt+T"`, `"Ctrl+Shift+F11"`. Portable Text is what `QKeySequence.toString(QKeySequence.PortableText)` emits and what `QKeySequence.fromString` accepts; it is also the form KGlobalAccel D-Bus and the X11 `XGrabKey` path consume directly.
+The `accel` argument to `register_hotkey` is a **QKeySequence Portable Text string** — e.g. `"Meta+Left"`, `"Ctrl+Alt+T"`, `"Ctrl+Shift+F11"`. Portable Text is what `QKeySequence.toString(QKeySequence.PortableText)` emits and what `QKeySequence.fromString` accepts.
 
-The `org.freedesktop.portal.GlobalShortcuts` path wants the XDG Shortcuts spec form instead — uppercase modifier names (`LOGO` instead of `Meta`, `CTRL`, `ALT`, `SHIFT`) and xkbcommon keysyms. The KWin backend is the one that implements the portal path, and it translates at the boundary in `src/perch/backend/kwin/hotkeys.py::_portable_to_xdg_accel`. The `+` key, which Portable Text writes as a trailing `+` (`Ctrl++`), becomes the keysym `plus` (`CTRL+plus`); the accelerator stored in `config.toml` stays Portable Text so swapping the transport does not rewrite the config. The XDG form is never exposed to the core or the UI.
+Every backend reads it through one reader, `src/perch/backend/accel.py::parse_accel`, which uses `QKeySequence.fromString` itself, so a chord means the same on every transport. It accepts one chord of Ctrl, Alt, Shift and Meta plus one key, in any case and order; `Super` and `Win` mean Meta. It refuses an empty string, a bare modifier, a multi-key sequence and a keypad key. Each transport then renders the parsed chord in its own form: KGlobalAccel takes Qt's packed integer, and X11 takes an X keysym name (`Del` → `Delete`, `,` → `comma`).
+
+The `org.freedesktop.portal.GlobalShortcuts` path wants the XDG Shortcuts spec form instead — uppercase modifier names (`LOGO` instead of `Meta`, `CTRL`, `ALT`, `SHIFT`) and xkbcommon keysym names (`CTRL+ALT+t`, `LOGO+Prior`). `Accel.xdg_trigger` in the same module renders it. The `+` key, which Portable Text writes as a trailing `+` (`Ctrl++`), becomes the keysym `plus` (`CTRL+plus`). The accelerator stored in `config.toml` stays Portable Text, so swapping the transport does not rewrite the config, and the XDG form is never exposed to the core or the UI.
 
 ## Errors
 

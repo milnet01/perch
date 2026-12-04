@@ -2,20 +2,16 @@
 
 Two providers, picked by :func:`choose_provider` at start:
 
-* :class:`PortalGlobalShortcutsProvider` — preferred when the XDG
-  Desktop Portal's GlobalShortcuts interface is reachable (Flatpak
-  installs, modern Plasma with xdg-desktop-portal-kde ≥ 6, GNOME with
-  xdg-desktop-portal-gnome). Routes through the portal so a sandboxed
-  app has the same rebinding UX as a native one.
-* :class:`KGlobalAccelProvider` — the fallback for non-Flatpak Plasma
-  installs where the portal isn't wired or kdeneon-lean sessions where
-  only KGlobalAccel is present. Hotkeys show up in KDE System Settings
-  → Shortcuts under the "Perch" component.
+* :class:`PortalGlobalShortcutsProvider` — used inside a Flatpak sandbox (or
+  when the caller injects a portal factory) through the XDG Desktop Portal's
+  GlobalShortcuts interface, so a sandboxed app gets the desktop's own
+  rebinding UI.
+* :class:`KGlobalAccelProvider` — talks to KDE's KGlobalAccel directly; the
+  fallback when the portal is not used or fails. Hotkeys show up in KDE
+  System Settings → Shortcuts under the "Perch" component.
 
-Both paths share the :class:`HotkeyProvider` protocol and the
-:class:`ParsedAccel` parser. Unit tests use :class:`MockHotkeyProvider`;
-the live path is exercised in the ``@pytest.mark.kwin`` integration
-suite.
+:class:`MockHotkeyProvider` is the in-memory third implementation, used by
+tests. All three read accelerator text through :mod:`perch.backend.accel`.
 """
 
 from __future__ import annotations
@@ -23,9 +19,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from sdbus import (
@@ -35,6 +33,7 @@ from sdbus import (
 )
 
 from perch import portal
+from perch.backend.accel import Accel, HotkeyParseError, parse_accel
 
 log = logging.getLogger("perch.backend.kwin.hotkeys")
 
@@ -43,114 +42,83 @@ log = logging.getLogger("perch.backend.kwin.hotkeys")
 #: string appears in KDE System Settings; keep it human-readable.
 KGLOBAL_ACCEL_COMPONENT = "perch"
 KGLOBAL_ACCEL_COMPONENT_FRIENDLY = "Perch"
+#: Where kglobalacceld exports the component's object: "/component/" plus the
+#: component name (measured on Plasma 6.8 via getComponent, 2026-12-04).
+KGLOBAL_ACCEL_COMPONENT_PATH = f"/component/{KGLOBAL_ACCEL_COMPONENT}"
 
+#: setShortcutKeys flags (KGlobalAccelD::SetShortcutFlag): make the shortcut
+#: active now, and use the keys given rather than ones saved in KDE's config
+#: — Perch's config.toml is where the binding lives.
+_SET_PRESENT = 0x2
+_NO_AUTOLOADING = 0x4
 
-class HotkeyParseError(ValueError):
-    """Raised when a portable accelerator string cannot be parsed."""
+#: ``callback_id → (accelerator text, description)`` — a provider's whole binding set.
+Bindings = Mapping[str, tuple[str, str]]
 
 
 class HotkeyBusyError(RuntimeError):
-    """Raised when the compositor refuses to bind a hotkey.
+    """The compositor or portal refused to bind a hotkey.
 
-    Surfaces as a user-facing "hotkey unavailable" message. The backend
-    translates this into a ``backend_error`` signal per docs/03 rather
-    than letting it propagate out of ``register_hotkey``.
+    The backend turns it into a ``backend_error`` signal and a raised
+    ``BackendUnsupported`` (docs/03 §Errors).
     """
 
 
 class HotkeyProvider(Protocol):
-    """Pluggable hotkey backend.
+    """Pluggable hotkey transport.
 
-    Providers own their own lifecycle; :meth:`start` wires the signal
-    subscription needed before :meth:`register` / :meth:`unregister` can
-    be called. Concrete implementations: :class:`KGlobalAccelProvider`
-    and :class:`MockHotkeyProvider` (for tests).
+    :meth:`start` wires the signal subscription; calling it again only
+    re-points ``on_fired``. :meth:`bind_all` is the entry point for a set of
+    keys. On the portal provider each :meth:`register` or :meth:`unregister`
+    rebinds the whole set on a new session, so never loop over them there.
+    Implementations: :class:`KGlobalAccelProvider`,
+    :class:`PortalGlobalShortcutsProvider` and :class:`MockHotkeyProvider`.
     """
 
     async def start(self, on_fired: Callable[[str], None]) -> None: ...
     async def stop(self) -> None: ...
     async def register(self, callback_id: str, accel: str, *, description: str = "") -> None: ...
     async def unregister(self, callback_id: str) -> None: ...
+    async def bind_all(self, bindings: Bindings) -> dict[str, str]:
+        """Make ``bindings`` the whole set; return ``{callback_id: reason}`` for failures."""
+        ...
 
 
-# ── Portable accelerator parsing ───────────────────────────────────────────
+async def _bind_each(
+    provider: HotkeyProvider, current: Mapping[str, Accel], bindings: Bindings
+) -> dict[str, str]:
+    """:meth:`HotkeyProvider.bind_all` for a provider that binds keys one at a time."""
+    failures: dict[str, str] = {}
+    wanted: dict[str, tuple[Accel, str, str]] = {}
+    for cb, (accel, description) in bindings.items():
+        try:
+            wanted[cb] = (parse_accel(accel), accel, description)
+        except HotkeyParseError as exc:
+            failures[cb] = str(exc)
+    # Unbind first, so a key moving from one action to another is free.
+    for cb, parsed in list(current.items()):
+        if cb not in wanted or wanted[cb][0] != parsed:
+            await provider.unregister(cb)
+    for cb, (parsed, accel, description) in wanted.items():
+        if current.get(cb) == parsed:
+            continue
+        try:
+            await provider.register(cb, accel, description=description)
+        except (HotkeyParseError, HotkeyBusyError) as exc:
+            failures[cb] = str(exc)
+    return failures
 
 
-@dataclass(frozen=True, slots=True)
-class ParsedAccel:
-    """Normalised form of a portable accelerator string.
-
-    Split into modifiers and a single key. Providers re-render to their
-    native form via :meth:`kglobalaccel_trigger` (and, in a future
-    milestone, :meth:`portal_trigger`).
-    """
-
-    modifiers: tuple[str, ...]
-    key: str
-
-    def kglobalaccel_trigger(self) -> str:
-        """KGlobalAccel-style, e.g. ``'Ctrl+Shift+Q'``."""
-        return "+".join([*self.modifiers, self.key])
-
-
-_MODIFIER_ALIASES: dict[str, str] = {
-    "CTRL": "Ctrl",
-    "CONTROL": "Ctrl",
-    "SHIFT": "Shift",
-    "ALT": "Alt",
-    "META": "Meta",
-    "SUPER": "Meta",
-    "WIN": "Meta",
-}
-
-
-def parse_accel(accel: str) -> ParsedAccel:
-    """Parse ``"Ctrl+Alt+Q"`` → :class:`ParsedAccel`.
-
-    Accepts any case for modifier tokens; the key token's case is
-    preserved (KGlobalAccel is case-sensitive for keysym names like
-    ``F12`` vs ``f12``).
-    """
-    if not accel or not accel.strip():
-        raise HotkeyParseError("empty accelerator")
-    trimmed = accel.strip()
-    if trimmed.startswith("+") or trimmed.endswith("+"):
-        raise HotkeyParseError(f"leading or trailing '+' in {accel!r}")
-    raw_parts = [p.strip() for p in trimmed.split("+")]
-    if any(not p for p in raw_parts):
-        raise HotkeyParseError(f"empty token in {accel!r}")
-    key_token = raw_parts[-1]
-    mod_tokens = raw_parts[:-1]
-    # Reject "Ctrl" (a bare modifier) — the user forgot the key.
-    if key_token.upper() in _MODIFIER_ALIASES:
-        raise HotkeyParseError(f"missing key in {accel!r} (key must not be a modifier)")
-    modifiers: list[str] = []
-    for tok in mod_tokens:
-        canonical = _MODIFIER_ALIASES.get(tok.upper())
-        if canonical is None:
-            raise HotkeyParseError(f"unknown modifier {tok!r} in {accel!r}")
-        if canonical in modifiers:
-            raise HotkeyParseError(f"duplicate modifier {tok!r} in {accel!r}")
-        modifiers.append(canonical)
-    if not key_token:
-        raise HotkeyParseError(f"missing key in {accel!r}")
-    # Deterministic modifier order: Ctrl, Alt, Shift, Meta — matches
-    # what KGlobalAccel and most docs render.
-    order = {"Ctrl": 0, "Alt": 1, "Shift": 2, "Meta": 3}
-    modifiers.sort(key=lambda m: order.get(m, 99))
-    return ParsedAccel(modifiers=tuple(modifiers), key=key_token)
-
-
-# ── Mock provider (for tests + the "never start" case) ─────────────────────
+# ── Mock provider (tests) ──────────────────────────────────────────────────
 
 
 @dataclass
 class MockHotkeyProvider:
-    """In-memory hotkey provider. Used by unit tests and when there's no
-    session bus (e.g. running ``pytest`` outside a desktop session).
+    """In-memory hotkey provider for tests, also chosen by
+    ``PERCH_HOTKEY_PROVIDER=mock``. Nothing selects it automatically.
     """
 
-    bindings: dict[str, ParsedAccel] = field(default_factory=dict)
+    bindings: dict[str, Accel] = field(default_factory=dict)
     started: bool = False
     on_fired: Callable[[str], None] | None = None
     busy: set[str] = field(default_factory=set)  # accels that should fail to bind
@@ -168,12 +136,15 @@ class MockHotkeyProvider:
         self, callback_id: str, accel: str, *, description: str = ""
     ) -> None:
         parsed = parse_accel(accel)
-        if parsed.kglobalaccel_trigger() in self.busy:
+        if parsed in {parse_accel(b) for b in self.busy}:
             raise HotkeyBusyError(f"{accel} is already grabbed")
         self.bindings[callback_id] = parsed
 
     async def unregister(self, callback_id: str) -> None:
         self.bindings.pop(callback_id, None)
+
+    async def bind_all(self, bindings: Bindings) -> dict[str, str]:
+        return await _bind_each(self, dict(self.bindings), bindings)
 
     def fire(self, callback_id: str) -> None:
         """Test helper: simulate the compositor firing a hotkey."""
@@ -188,115 +159,95 @@ class KGlobalAccelProxy(
     DbusInterfaceCommonAsync,
     interface_name="org.kde.KGlobalAccel",
 ):
-    """Proxy for ``/kglobalaccel`` on ``org.kde.kglobalaccel``.
+    """``/kglobalaccel`` on ``org.kde.kglobalaccel``. Shapes: kf6_org.kde.KGlobalAccel.xml.
 
-    KF 5.90+ API: :meth:`set_shortcut_keys` replaces the deprecated
-    :meth:`setShortcut`. ``loading`` is a bool-shaped int: ``False``
-    (``Explicit``) for user registration, ``True`` (``Autoloading``) to
-    read stored user overrides.
+    An action must be announced with ``doRegister`` before ``setShortcutKeys``
+    binds it; without that the reply is empty. Keys travel as ``a(ai)``: a
+    list of key sequences, each a list of Qt-packed key combinations.
     """
 
+    @dbus_method_async(input_signature="as", result_signature="", method_name="doRegister")
+    async def do_register(self, action_id: list[str]) -> None: ...
+
     @dbus_method_async(
-        input_signature="asaib", result_signature="ai", method_name="setShortcutKeys"
+        input_signature="asa(ai)u", result_signature="a(ai)", method_name="setShortcutKeys"
     )
     async def set_shortcut_keys(  # type: ignore[empty-body]
         self,
         action_id: list[str],
-        keys: list[int],
-        loading: bool,
-    ) -> list[int]: ...
+        keys: list[tuple[list[int]]],
+        flags: int,
+    ) -> list[tuple[list[int]]]: ...
 
     @dbus_method_async(
-        input_signature="as", result_signature="", method_name="unregister"
+        input_signature="(ai)s", result_signature="b", method_name="globalShortcutAvailable"
     )
-    async def unregister(self, action_id: list[str]) -> None: ...
+    async def global_shortcut_available(  # type: ignore[empty-body]
+        self, key: tuple[list[int]], component: str
+    ) -> bool: ...
 
-    @dbus_signal_async(signal_name="globalShortcutPressed")
+    @dbus_method_async(input_signature="ss", result_signature="b", method_name="unregister")
+    async def unregister(  # type: ignore[empty-body]
+        self, component: str, action: str
+    ) -> bool: ...
+
+
+class KGlobalAccelComponentProxy(
+    DbusInterfaceCommonAsync,
+    interface_name="org.kde.kglobalaccel.Component",
+):
+    """Perch's component object, :data:`KGLOBAL_ACCEL_COMPONENT_PATH`.
+
+    The press signal lives here, not on ``org.kde.KGlobalAccel``.
+    """
+
+    @dbus_signal_async(signal_signature="ssx", signal_name="globalShortcutPressed")
     def global_shortcut_pressed(  # type: ignore[empty-body]
         self,
     ) -> tuple[str, str, int]: ...
 
 
-def _accel_to_qt_key(parsed: ParsedAccel) -> int:
-    """Convert a :class:`ParsedAccel` into Qt's compact ``int`` key encoding.
+def _default_kga_proxy() -> KGlobalAccelProxy:
+    return KGlobalAccelProxy.new_proxy("org.kde.kglobalaccel", "/kglobalaccel")
 
-    Qt encodes "modifiers | key" as a single int; KGlobalAccel takes that
-    encoding for the second argument to ``setShortcutKeys``. Supported
-    keys: single printable characters (letters / digits) and ``F1``..``F35``.
-    Named special keys (``Return``, ``Escape``, …) raise
-    :class:`HotkeyParseError`. This encoding is the KGlobalAccel path only;
-    the portal path (:class:`PortalGlobalShortcutsProvider`) sends the
-    accelerator as XDG Shortcuts text and does not go through here.
-    KGlobalAccel-only installs can rebind via System Settings if the user
-    needs a named key.
-    """
-    # Qt modifier flags (Qt::KeyboardModifier in qnamespace.h):
-    #   ShiftModifier    = 0x02000000
-    #   ControlModifier  = 0x04000000
-    #   AltModifier      = 0x08000000
-    #   MetaModifier     = 0x10000000
-    mod_flags = 0
-    for m in parsed.modifiers:
-        if m == "Shift":
-            mod_flags |= 0x02000000
-        elif m == "Ctrl":
-            mod_flags |= 0x04000000
-        elif m == "Alt":
-            mod_flags |= 0x08000000
-        elif m == "Meta":
-            mod_flags |= 0x10000000
-    key_upper = parsed.key.upper()
-    # F-keys: Qt::Key_F1 = 0x01000030, Key_F35 = 0x01000052.
-    if key_upper.startswith("F") and key_upper[1:].isdigit():
-        n = int(key_upper[1:])
-        if 1 <= n <= 35:
-            return mod_flags | (0x01000030 + (n - 1))
-    # Single printable character: Qt uses the Unicode codepoint directly
-    # for letters/digits (A=0x41, 0=0x30, …).
-    if len(key_upper) == 1:
-        return mod_flags | ord(key_upper)
-    raise HotkeyParseError(
-        f"KGlobalAccel doesn't know how to encode key {parsed.key!r}; "
-        "use a letter, digit, or Fn key until portal support lands"
+
+def _default_component_proxy() -> KGlobalAccelComponentProxy:
+    return KGlobalAccelComponentProxy.new_proxy(
+        "org.kde.kglobalaccel", KGLOBAL_ACCEL_COMPONENT_PATH
     )
 
 
 @dataclass
 class KGlobalAccelProvider:
-    """KGlobalAccel-backed hotkey provider. The v1 path."""
+    """KGlobalAccel-backed hotkey provider. The factories are test seams."""
 
+    proxy_factory: Callable[[], KGlobalAccelProxy] = field(default=_default_kga_proxy)
+    component_factory: Callable[[], KGlobalAccelComponentProxy] = field(
+        default=_default_component_proxy
+    )
     _proxy: KGlobalAccelProxy | None = None
-    _actions: dict[str, list[str]] = field(default_factory=dict)
+    _component: KGlobalAccelComponentProxy | None = None
+    _actions: dict[str, Accel] = field(default_factory=dict)
     _signal_task: asyncio.Task[None] | None = None
     _on_fired: Callable[[str], None] | None = None
 
     async def start(self, on_fired: Callable[[str], None]) -> None:
         self._on_fired = on_fired
-        self._proxy = KGlobalAccelProxy.new_proxy(
-            "org.kde.kglobalaccel", "/kglobalaccel"
-        )
+        if self._signal_task is not None:
+            return
+        self._proxy = self.proxy_factory()
+        self._component = self.component_factory()
         self._signal_task = asyncio.create_task(
             _supervise_pump("KGlobalAccel", self._pump_signals)
         )
 
     async def stop(self) -> None:
-        if self._signal_task is not None:
-            self._signal_task.cancel()
-            try:
-                await self._signal_task
-            except asyncio.CancelledError:
-                pass
-            except Exception as exc:
-                log.debug("signal pump stop raised: %s", exc)
-            self._signal_task = None
-        if self._proxy is not None:
-            for action_id in list(self._actions.values()):
-                try:
-                    await self._proxy.unregister(action_id)
-                except Exception as exc:
-                    log.debug("KGlobalAccel unregister during stop: %s", exc)
-            self._proxy = None
-        self._actions.clear()
+        await _cancel(self._signal_task, "KGlobalAccel")
+        self._signal_task = None
+        for callback_id in list(self._actions):
+            await self.unregister(callback_id)
+        self._proxy = None
+        self._component = None
         self._on_fired = None
 
     async def register(
@@ -305,7 +256,19 @@ class KGlobalAccelProvider:
         if self._proxy is None:
             raise RuntimeError("provider not started")
         parsed = parse_accel(accel)
-        key_int = _accel_to_qt_key(parsed)
+        if self._actions.get(callback_id) == parsed:
+            return
+        key = parsed.qt_combined()
+        try:
+            available = await self._proxy.global_shortcut_available(
+                ([key],), KGLOBAL_ACCEL_COMPONENT
+            )
+        except Exception as exc:
+            raise HotkeyBusyError(f"KGlobalAccel could not check {accel!r}: {exc}") from exc
+        # setShortcutKeys grants a key another application already uses, so
+        # a conflict is only visible here.
+        if not available:
+            raise HotkeyBusyError(f"{accel!r} is already used by another shortcut")
         action_id = [
             KGLOBAL_ACCEL_COMPONENT,
             callback_id,
@@ -313,37 +276,56 @@ class KGlobalAccelProvider:
             description or callback_id,
         ]
         try:
-            granted = await self._proxy.set_shortcut_keys(action_id, [key_int], False)
+            await self._proxy.do_register(action_id)
+            granted = await self._proxy.set_shortcut_keys(
+                action_id, [([key],)], _SET_PRESENT | _NO_AUTOLOADING
+            )
         except Exception as exc:
-            raise HotkeyBusyError(
-                f"KGlobalAccel refused to bind {accel!r}: {exc}"
-            ) from exc
-        if not granted or key_int not in granted:
-            # KGlobalAccel returned a different keysym — a conflicting
-            # binding was already in place.
-            raise HotkeyBusyError(f"{accel!r} is already grabbed")
-        self._actions[callback_id] = action_id
+            raise HotkeyBusyError(f"KGlobalAccel refused to bind {accel!r}: {exc}") from exc
+        if not any(seq and seq[0] == key for (seq,) in granted):
+            await self._unregister_action(callback_id)
+            raise HotkeyBusyError(f"KGlobalAccel did not bind {accel!r}")
+        self._actions[callback_id] = parsed
 
     async def unregister(self, callback_id: str) -> None:
+        if self._actions.pop(callback_id, None) is not None:
+            await self._unregister_action(callback_id)
+
+    async def bind_all(self, bindings: Bindings) -> dict[str, str]:
+        return await _bind_each(self, dict(self._actions), bindings)
+
+    async def _unregister_action(self, callback_id: str) -> None:
         if self._proxy is None:
             return
-        action_id = self._actions.pop(callback_id, None)
-        if action_id is None:
-            return
         try:
-            await self._proxy.unregister(action_id)
+            removed = await self._proxy.unregister(KGLOBAL_ACCEL_COMPONENT, callback_id)
         except Exception as exc:
-            log.debug("KGlobalAccel unregister: %s", exc)
+            log.warning("KGlobalAccel unregister of %s failed: %s", callback_id, exc)
+            return
+        if not removed:
+            log.warning("KGlobalAccel had no shortcut %s to unregister", callback_id)
 
     async def _pump_signals(self) -> None:
-        """Long-lived task: deliver every ``globalShortcutPressed`` signal."""
-        assert self._proxy is not None
-        async for signal in self._proxy.global_shortcut_pressed.catch():
+        """Long-lived task: deliver every ``globalShortcutPressed`` for Perch."""
+        assert self._component is not None
+        async for signal in self._component.global_shortcut_pressed.catch():
             component, action_id, _timestamp = signal
-            if component != KGLOBAL_ACCEL_COMPONENT:
+            if component != KGLOBAL_ACCEL_COMPONENT or action_id not in self._actions:
                 continue
             if self._on_fired is not None:
                 self._on_fired(action_id)
+
+
+async def _cancel(task: asyncio.Task[None] | None, name: str) -> None:
+    if task is None:
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        log.debug("%s signal pump stop raised: %s", name, exc)
 
 
 async def _supervise_pump(
@@ -352,15 +334,20 @@ async def _supervise_pump(
     *,
     first_delay_s: float = 1.0,
     max_delay_s: float = 30.0,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> None:
     """Run a signal pump for the provider's lifetime, restarting it.
 
     A bare pump ends on the first bus error, and every hotkey then stops
-    firing with nothing in the log. Cancellation — the provider's stop()
-    — is the only way out.
+    firing with nothing in the log. The delay between restarts doubles up to
+    ``max_delay_s``, and drops back to ``first_delay_s`` after a run that lasted at
+    least ``max_delay_s``, so one hiccup after hours of health restarts fast.
+    Cancellation — the provider's stop() — is the only way out.
     """
     delay = first_delay_s
     while True:
+        started = clock()
         try:
             await pump()
             log.warning("%s signal stream ended; restarting", name)
@@ -368,7 +355,9 @@ async def _supervise_pump(
             raise
         except Exception as exc:
             log.error("%s signal pump failed (%s); restarting", name, exc)
-        await asyncio.sleep(delay)
+        if clock() - started >= max_delay_s:
+            delay = first_delay_s
+        await sleep(delay)
         delay = min(max(delay * 2, first_delay_s), max_delay_s)
 
 
@@ -378,59 +367,14 @@ async def _supervise_pump(
 # Reference: https://flatpak.github.io/xdg-desktop-portal/docs/#gdbus-org.freedesktop.portal.GlobalShortcuts
 #
 # Protocol flow:
-#   1. CreateSession(options) → Request path (o). Caller pre-subscribes
-#      to Request.Response on that path; the response carries the
-#      session_handle we use for every subsequent call.
+#   1. CreateSession(options) → Request path (o). The Response carries the
+#      session_handle.
 #   2. BindShortcuts(session, shortcuts, parent_window, options) → Request
-#      path. Response confirms the final accelerator assigned (the user
-#      can override it in the portal's UI — so the bound trigger may
-#      differ from preferred_trigger).
+#      path. A session's shortcuts can be bound only once, so every change
+#      closes the session and binds the whole set on a new one. The Response
+#      lists the shortcuts actually bound (the user can decline some).
 #   3. GlobalShortcuts.Activated(session, shortcut_id, timestamp, options)
-#      fires when the user presses a bound shortcut. We dispatch to the
-#      registered on_fired callback via the shortcut_id.
-#
-# All accel values are XDG-format (``LOGO+q``, ``CTRL+SHIFT+f12``). The
-# translator from portable form lives inline so this module doesn't
-# import UI code.
-
-
-#: Small map used by :func:`_portable_to_xdg_accel`, the one Portable Text
-#: → XDG Shortcuts translator. It lives in the backend because the portal
-#: boundary is a backend concern.
-_PORTABLE_TO_XDG_MODS: dict[str, str] = {
-    "meta": "LOGO",
-    "ctrl": "CTRL",
-    "alt": "ALT",
-    "shift": "SHIFT",
-}
-
-
-def _portable_to_xdg_accel(accel: str) -> str:
-    """Translate a portable-text accel ("Ctrl+Shift+Q") to XDG form
-    ("CTRL+SHIFT+q"). Modifiers map; the final key name is preserved.
-    """
-    if not accel:
-        return ""
-    # "+" is both the separator and a key name. Qt writes that key as a
-    # trailing "+", which splits to two empty trailing fields ("Ctrl++" →
-    # ["Ctrl", "", ""]); the X11 parser's parse_portable_accel reads it the
-    # same way. xkbcommon names the key "plus".
-    raw_parts = accel.split("+")
-    literal_plus = raw_parts[-2:] == ["", ""]
-    if literal_plus:
-        raw_parts = raw_parts[:-2]
-    out: list[str] = []
-    for part in raw_parts:
-        if part == "":
-            continue
-        lowered = part.lower()
-        if lowered in _PORTABLE_TO_XDG_MODS:
-            out.append(_PORTABLE_TO_XDG_MODS[lowered])
-        else:
-            out.append(part)
-    if literal_plus:
-        out.append("plus")
-    return "+".join(out)
+#      fires on a press; it is dispatched to on_fired by shortcut_id.
 
 
 #: Portal service name / object path. The GlobalShortcuts interface lives
@@ -480,10 +424,20 @@ class PortalGlobalShortcutsProxy(
         self, session_handle: str, options: dict[str, tuple[str, Any]]
     ) -> str: ...
 
-    @dbus_signal_async(signal_name="Activated")
+    @dbus_signal_async(signal_signature="osta{sv}", signal_name="Activated")
     def activated(  # type: ignore[empty-body]
         self,
     ) -> tuple[str, str, int, dict[str, tuple[str, Any]]]: ...
+
+
+class PortalSessionProxy(
+    DbusInterfaceCommonAsync,
+    interface_name="org.freedesktop.portal.Session",
+):
+    """One portal session object; closing it drops its shortcuts."""
+
+    @dbus_method_async(input_signature="", result_signature="", method_name="Close")
+    async def close(self) -> None: ...
 
 
 def _unwrap_variant(value: Any) -> Any:
@@ -498,7 +452,7 @@ def _unwrap_variant(value: Any) -> Any:
     return value
 
 
-#: Factory type for a portal proxy — tests inject fakes here.
+#: Factory type for a portal proxy — tests inject an in-memory fake.
 PortalProxyFactory = Callable[[], "PortalGlobalShortcutsProxy"]
 
 
@@ -506,13 +460,16 @@ def _default_portal_factory() -> PortalGlobalShortcutsProxy:
     return PortalGlobalShortcutsProxy.new_proxy(PORTAL_SERVICE, PORTAL_OBJECT)
 
 
+async def _default_close_session(session_handle: str) -> None:
+    await PortalSessionProxy.new_proxy(PORTAL_SERVICE, session_handle).close()
+
+
 @dataclass
 class PortalGlobalShortcutsProvider:
     """GlobalShortcuts-portal hotkey provider.
 
     Parameters are all injection seams for tests; production callers let
-    them default. The factories let tests drop in an in-memory fake
-    portal without reaching for sdbus internals.
+    them default.
     """
 
     parent_window: str = ""
@@ -520,37 +477,35 @@ class PortalGlobalShortcutsProvider:
     response_subscriber: portal.Subscriber | None = None
     sender_name: portal.SenderName | None = None
     response_timeout_s: float = 10.0
+    session_closer: Callable[[str], Awaitable[None]] = field(default=_default_close_session)
 
     _portal: PortalGlobalShortcutsProxy | None = None
     _session_handle: str | None = None
+    _session_bound: bool = False
     _activated_task: asyncio.Task[None] | None = None
-    _bindings: dict[str, ParsedAccel] = field(default_factory=dict)
+    #: callback_id → (accelerator text, description) of what the portal bound.
+    _bindings: dict[str, tuple[str, str]] = field(default_factory=dict)
     _on_fired: Callable[[str], None] | None = None
 
     async def start(self, on_fired: Callable[[str], None]) -> None:
         self._on_fired = on_fired
-        self._portal = self.portal_factory()
-        self._session_handle = await self._create_session()
+        if self._portal is not None:
+            return
+        proxy = self.portal_factory()
+        self._portal = proxy
+        try:
+            self._session_handle = await self._create_session()
+        except BaseException:
+            self._portal = None
+            raise
         self._activated_task = asyncio.create_task(
             _supervise_pump("portal Activated", self._pump_activated)
         )
 
     async def stop(self) -> None:
-        if self._activated_task is not None:
-            self._activated_task.cancel()
-            try:
-                await self._activated_task
-            except asyncio.CancelledError:
-                pass
-            except Exception as exc:
-                log.debug("portal activated pump stop: %s", exc)
-            self._activated_task = None
-        # Portal sessions have a Close method too, but sdbus-python's
-        # stateless proxies aren't ideal for per-session cleanup — the
-        # session auto-closes when the client disconnects from the bus.
-        # For our purposes letting the session die with the bus is the
-        # safer default than a per-session proxy at this layer.
-        self._session_handle = None
+        await _cancel(self._activated_task, "portal Activated")
+        self._activated_task = None
+        await self._close_session()
         self._portal = None
         self._bindings.clear()
         self._on_fired = None
@@ -558,50 +513,89 @@ class PortalGlobalShortcutsProvider:
     async def register(
         self, callback_id: str, accel: str, *, description: str = ""
     ) -> None:
-        if self._portal is None or self._session_handle is None:
+        if self._portal is None:
             raise RuntimeError("provider not started")
-        parsed = parse_accel(accel)
-        trigger = _portable_to_xdg_accel(parsed.kglobalaccel_trigger())
-        shortcut = (
-            callback_id,
-            {
-                "description": ("s", description or callback_id),
-                "preferred_trigger": ("s", trigger),
-            },
-        )
+        parse_accel(accel).xdg_trigger()  # a bad accelerator raises here
+        wanted = dict(self._bindings)
+        wanted[callback_id] = (accel, description or callback_id)
+        failures = await self.bind_all(wanted)
+        if callback_id in failures:
+            raise HotkeyBusyError(failures[callback_id])
+
+    async def unregister(self, callback_id: str) -> None:
+        # The portal has no per-shortcut unbind: rebind the rest.
+        if callback_id not in self._bindings:
+            return
+        wanted = {k: v for k, v in self._bindings.items() if k != callback_id}
+        for cb, reason in (await self.bind_all(wanted)).items():
+            log.warning("portal dropped hotkey %s while unbinding another: %s", cb, reason)
+
+    async def bind_all(self, bindings: Bindings) -> dict[str, str]:
+        if self._portal is None:
+            raise RuntimeError("provider not started")
+        if self._session_bound and dict(bindings) == self._bindings:
+            return {}
+        failures: dict[str, str] = {}
+        shortcuts: list[tuple[str, dict[str, tuple[str, Any]]]] = []
+        sent: dict[str, tuple[str, str]] = {}
+        for cb, (accel, description) in bindings.items():
+            try:
+                trigger = parse_accel(accel).xdg_trigger()
+            except HotkeyParseError as exc:
+                failures[cb] = str(exc)
+                continue
+            desc = description or cb
+            sent[cb] = (accel, desc)
+            shortcuts.append(
+                (cb, {"description": ("s", desc), "preferred_trigger": ("s", trigger)})
+            )
+        self._bindings = {}
+        if self._session_bound or self._session_handle is None:
+            await self._close_session()
+            if not shortcuts:
+                return failures
+            try:
+                self._session_handle = await self._create_session()
+            except Exception as exc:
+                return failures | {cb: f"portal session failed: {exc}" for cb in sent}
+        if not shortcuts:
+            return failures
         portal_proxy, session_handle = self._portal, self._session_handle
         response = await self._call(
             lambda token: portal_proxy.bind_shortcuts(
-                session_handle,
-                [shortcut],
-                self.parent_window,
-                {"handle_token": ("s", token)},
+                session_handle, shortcuts, self.parent_window, {"handle_token": ("s", token)}
             )
         )
+        self._session_bound = True
         if response is None:
-            raise HotkeyBusyError(
-                f"portal refused to bind {accel!r}: no response"
-            )
-        status, _results = response
+            return failures | {cb: "the portal did not answer" for cb in sent}
+        status, results = response
         if status == PORTAL_RESPONSE_CANCELLED:
-            raise HotkeyBusyError(
-                f"user cancelled portal binding for {accel!r}"
-            )
+            return failures | {cb: "the shortcut request was cancelled" for cb in sent}
         if status != PORTAL_RESPONSE_SUCCESS:
-            raise HotkeyBusyError(
-                f"portal refused to bind {accel!r} (status={status})"
-            )
-        self._bindings[callback_id] = parsed
+            return failures | {
+                cb: f"the portal refused the shortcuts (status={status})" for cb in sent
+            }
+        listed = results.get("shortcuts")
+        # The Response names the shortcuts actually bound; a portal that
+        # omits the list is taken to have bound them all.
+        bound = set(sent) if listed is None else {str(entry[0]) for entry in listed}
+        for cb, value in sent.items():
+            if cb in bound:
+                self._bindings[cb] = value
+            else:
+                failures[cb] = "the portal did not bind it"
+        return failures
 
-    async def unregister(self, callback_id: str) -> None:
-        # The GlobalShortcuts portal doesn't expose UnbindShortcuts in
-        # the current spec — the only way to drop a binding is to rebind
-        # the session with the remaining set or close the session. We
-        # evict from our local map so the Activated signal ignores
-        # future presses of this id; the portal continues to show the
-        # shortcut in its list until session close, which is the expected
-        # lifecycle under the spec today.
-        self._bindings.pop(callback_id, None)
+    async def _close_session(self) -> None:
+        handle, self._session_handle = self._session_handle, None
+        self._session_bound = False
+        if handle is None:
+            return
+        try:
+            await self.session_closer(handle)
+        except Exception as exc:
+            log.warning("portal session close failed: %s", exc)
 
     async def _create_session(self) -> str:
         assert self._portal is not None
@@ -665,48 +659,14 @@ class BackendDisconnectedProvider(RuntimeError):
     """Raised when the portal path can't establish a session.
 
     Separate from :class:`BackendDisconnected` in ``perch.backend.base``
-    because this layer doesn't import backend types. :func:`choose_provider`
-    catches it on the probed path and falls back to KGlobalAccel.
+    because this layer doesn't import backend types.
     """
-
-
-def _is_portal_available(factory: PortalProxyFactory) -> Awaitable[bool]:
-    """Return True when the portal exposes GlobalShortcuts.
-
-    Probes by creating a session and closing it immediately. This is
-    heavier than a pure interface-introspection probe but uniquely
-    tells us the backing portal impl actually supports GlobalShortcuts
-    (xdg-desktop-portal-kde before 6 advertises the interface but fails
-    every call).
-    """
-
-    async def _probe() -> bool:
-        try:
-            proxy = factory()
-            handle_token = portal.new_token()
-            session_token = portal.new_token()
-            options: dict[str, tuple[str, Any]] = {
-                "handle_token": ("s", handle_token),
-                "session_handle_token": ("s", session_token),
-            }
-            # CreateSession returns a Request path; if the portal method
-            # is missing we see an sdbus DbusUnknownMethodError here.
-            # We don't actually wait for the response — its existence
-            # proves GlobalShortcuts is wired.
-            await proxy.create_session(options)
-            return True
-        except Exception as exc:
-            log.debug("portal GlobalShortcuts probe failed: %s", exc)
-            return False
-
-    return _probe()
 
 
 # ── Provider selection ─────────────────────────────────────────────────────
 
 
 _ProviderFactory = Callable[[], "HotkeyProvider"]
-_PortalAvailabilityProbe = Callable[[], Awaitable[bool]]
 
 
 async def choose_provider(
@@ -714,22 +674,18 @@ async def choose_provider(
     *,
     kglobal_factory: _ProviderFactory | None = None,
     portal_factory: _ProviderFactory | None = None,
-    portal_available: _PortalAvailabilityProbe | None = None,
 ) -> HotkeyProvider:
-    """Build and start the appropriate hotkey provider.
+    """Build and start the hotkey provider.
 
-    Selection priority:
+    Selection:
 
-    1. ``PERCH_HOTKEY_PROVIDER=mock`` → :class:`MockHotkeyProvider`.
-    2. Environment signals a Flatpak sandbox **or** the caller passes an
-       explicit ``portal_factory`` → probe GlobalShortcuts portal and
-       use it if available.
-    3. Fallback: :class:`KGlobalAccelProvider`.
+    1. ``PERCH_HOTKEY_PROVIDER`` = ``mock``, ``kglobalaccel`` or ``portal`` forces that
+       provider.
+    2. Inside a Flatpak sandbox, or when the caller passes ``portal_factory``,
+       the portal provider — unless starting it fails in any way.
+    3. Otherwise :class:`KGlobalAccelProvider`.
 
-    ``kglobal_factory`` / ``portal_factory`` are DI seams for tests.
-    ``portal_available`` overrides the default "CreateSession-probe"
-    availability check — tests wire a bool-returning callable so they
-    don't need a real portal on the bus.
+    ``kglobal_factory`` / ``portal_factory`` are test seams.
     """
     env_value = os.environ.get("PERCH_HOTKEY_PROVIDER", "").strip().lower()
     if env_value == "mock":
@@ -741,30 +697,16 @@ async def choose_provider(
     if env_value == "portal":
         return await _start_portal(on_fired, portal_factory)
 
-    # Default policy: probe portal whenever the environment either says
-    # we're sandboxed or the caller gave us an explicit factory.
-    from pathlib import Path as _Path
-
-    in_sandbox = _Path("/.flatpak-info").is_file()
-    should_probe_portal = in_sandbox or portal_factory is not None
-    if should_probe_portal:
-        probe = portal_available or (
-            lambda: _is_portal_available(_default_portal_factory)
-        )
-        if await probe():
-            try:
-                return await _start_portal(on_fired, portal_factory)
-            except BackendDisconnectedProvider as exc:
-                # The probe only proves the method exists; the session can
-                # still fail. Degrade rather than abort the backend start.
-                log.warning(
-                    "portal GlobalShortcuts session failed (%s); "
-                    "falling back to KGlobalAccel",
-                    exc,
-                )
-        else:
-            log.info(
-                "portal GlobalShortcuts unavailable; falling back to KGlobalAccel"
+    if Path("/.flatpak-info").is_file() or portal_factory is not None:
+        try:
+            return await _start_portal(on_fired, portal_factory)
+        except Exception as exc:
+            # Starting creates a real session, so this one check covers a
+            # missing interface, an old portal that fails every call, and a
+            # session refused for any other reason.
+            log.warning(
+                "portal GlobalShortcuts unavailable (%s); falling back to KGlobalAccel",
+                exc,
             )
     return await _start_kglobalaccel(on_fired, kglobal_factory)
 
@@ -799,20 +741,20 @@ def generate_callback_id() -> str:
 __all__ = [
     "KGLOBAL_ACCEL_COMPONENT",
     "KGLOBAL_ACCEL_COMPONENT_FRIENDLY",
+    "KGLOBAL_ACCEL_COMPONENT_PATH",
     "PORTAL_OBJECT",
     "PORTAL_RESPONSE_CANCELLED",
     "PORTAL_RESPONSE_OTHER_ERROR",
     "PORTAL_RESPONSE_SUCCESS",
     "PORTAL_SERVICE",
     "BackendDisconnectedProvider",
+    "Bindings",
     "HotkeyBusyError",
     "HotkeyParseError",
     "HotkeyProvider",
     "KGlobalAccelProvider",
     "MockHotkeyProvider",
-    "ParsedAccel",
     "PortalGlobalShortcutsProvider",
     "choose_provider",
     "generate_callback_id",
-    "parse_accel",
 ]

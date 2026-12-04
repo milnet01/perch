@@ -116,8 +116,11 @@ for extra in lock_masks:
 
 Perch:
 
+- Reads the accelerator with the shared reader ([03-backend-interface.md](03-backend-interface.md) §Hotkey accelerators) and grabs the X keysym it names (`Del` → `Delete`, `,` → `comma`).
 - Registers via `grab_key` with `GrabModeAsync`, `owner_events=True`.
+- Replacing a binding checks the new key first, so a key that cannot be read, or that the keyboard layout lacks, raises `BackendUnsupported` and leaves the old binding in place. A replacement refused because another client holds the key also puts the old binding back.
 - Handles `KeyPress` on root → fires `hotkey_fired(callback_id)`.
+- `stop()` forgets every binding; the grabs end with the connection.
 - Advertises `can_register_hotkeys = True`.
 
 Caveats:

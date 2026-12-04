@@ -7,7 +7,7 @@ This doc was substantially revised during Phase 2 research (see `11-roadmap.md`)
 - **JS scripts cannot register D-Bus services.** The Python side now owns the service; the JS script calls *out* to it.
 - Plasma 5 → 6 renamed `client*` to `window*` across the scripting API; all references here use the Plasma 6 names.
 - `metadata.desktop` in KWin script packages is deprecated in favour of `metadata.json`.
-- Hotkeys should prefer the **`org.freedesktop.portal.GlobalShortcuts`** portal (especially under Flatpak) with KGlobalAccel as a non-Flatpak fallback.
+- Hotkeys use the **`org.freedesktop.portal.GlobalShortcuts`** portal inside a Flatpak and KGlobalAccel otherwise, or when the portal fails (§Hotkeys).
 - Pre-paint placement is **best-effort**, not guaranteed — the docs no longer promise "no visible flash."
 
 ## Why KWin first
@@ -215,11 +215,12 @@ The script reports desktops, not a KWin D-Bus call. KWin numbers them from 1 (`x
 
 Two providers share the :class:`HotkeyProvider` protocol in
 `src/perch/backend/kwin/hotkeys.py`; `choose_provider()` picks one at
-startup.
+startup. `start()` may be called again on a running provider: it only
+re-points the press callback, so a press never fires twice. The backend's
+`set_hotkeys` hands the whole binding set to the provider's `bind_all`.
 
-**Preferred path: `org.freedesktop.portal.GlobalShortcuts`.** Used when
-the portal is reachable and either we're inside a Flatpak sandbox
-(`/.flatpak-info` is present) or the caller explicitly injects a portal
+**Inside a Flatpak: `org.freedesktop.portal.GlobalShortcuts`.** Used
+when `/.flatpak-info` is present, or when the caller injects a portal
 factory. Flow:
 
 1. `CreateSession(options)` answers with `org.freedesktop.portal.Request.Response`
@@ -231,50 +232,58 @@ factory. Flow:
    call; a portal that ignores `handle_token` answers on another path,
    and the subscription moves there.
 2. `BindShortcuts(session_handle, shortcuts, parent_window, options)`
-   registers each `(id, {preferred_trigger, description})` tuple, through
-   the same subscribe-first handshake.
-   Triggers are translated into XDG form (`CTRL+SHIFT+Q`) by
-   `_portable_to_xdg_accel` at the boundary.
+   sends every `(id, {preferred_trigger, description})` in one call,
+   through the same handshake. The portal allows one bind per session, so
+   any change — a new, changed or removed hotkey — closes the session
+   (`org.freedesktop.portal.Session.Close`) and binds the whole new set on
+   a fresh one. Re-sending an unchanged set does nothing. The Response
+   lists the shortcuts actually bound; any other id is reported as a
+   failure.
 3. `GlobalShortcuts.Activated(session_handle, id, timestamp, opts)`
    fires on every press; Perch dispatches by id to the registered
    callback.
 
-The portal path covers the full xkbcommon keysym range (no Fn / letter
-/ digit restriction) and works sandboxed. Unbind is modelled as a
-local-map eviction because the portal doesn't expose `UnbindShortcuts`
-— the portal's session-close is the authoritative cleanup. `stop()`
-drops Perch's local state and does not call the session's `Close`; the
-session, and every binding with it, ends when Perch's bus connection
-closes.
+Triggers are XDG form (`CTRL+SHIFT+q`), rendered by
+`perch.backend.accel` ([03-backend-interface.md](03-backend-interface.md)
+§Hotkey accelerators). `stop()` closes the session. There is no probe:
+starting the provider creates a real session, and if that fails in any way
+Perch logs a warning and falls back to KGlobalAccel.
 
-**Fallback: direct KGlobalAccel** (`org.kde.kglobalaccel` on the
-session bus). Used when the portal probe fails, or when the probe passes
-but the session cannot be created (logged as a warning) — non-Flatpak
-installs on Plasma without xdg-desktop-portal-kde ≥ 6, or lean sessions
-where only KGlobalAccel is available. Hotkeys show up in *System
-Settings → Shortcuts* under the "Perch" component.
+**Otherwise: KGlobalAccel** (`org.kde.kglobalaccel` on the session bus).
+Hotkeys show up in *System Settings → Shortcuts* under the "Perch"
+component. Interface shapes are those of KDE's
+`kf6_org.kde.KGlobalAccel.xml` and `kf6_org.kde.kglobalaccel.Component.xml`;
+`tests/backend/kwin/test_hotkeys.py` checks Perch's proxies against copies
+of both.
 
-- Register via `KGlobalAccel.setShortcutKeys(action_id, keys, loading)`
-  (`setShortcut` is deprecated since KF 5.90). `action_id` is a 4-tuple
-  `[component_unique, action_unique, component_friendly,
-  action_friendly]`; Perch uses
-  `[perch, <callback_id>, Perch, <description>]`.
-- `keys` is a list of ints in Qt's packed "modifiers | key" encoding.
-  KGlobalAccel's encoder supports letters, digits, and F1..F35; named
-  special keys (Return, Escape, …) are portal-only — users who hit that
-  on a KGlobalAccel-only install rebind via System Settings.
-- Signal: `globalShortcutPressed(component, action_id, timestamp)` —
-  filters on `component == "perch"` and routes `action_id` to the
-  callback.
-- Conflicts: if the key is already grabbed, `setShortcutKeys` returns a
-  different keysym. Perch detects the mismatch and raises
-  `HotkeyBusyError`, which the backend translates into a `backend_error`
+- An action id is `[perch, <callback_id>, Perch, <description>]`.
+- Registering checks `globalShortcutAvailable(key, "perch")` first.
+  `setShortcutKeys` grants a key another application already uses, so
+  this check is the only way to see the conflict; a taken key raises
+  `HotkeyBusyError`, which the backend turns into a `backend_error`
   signal and a raised `BackendUnsupported` — the type the X11 backend
   raises for the same conflict.
+- Then `doRegister(action_id)`, then
+  `setShortcutKeys(action_id, [(key,)], SetPresent | NoAutoloading)`. A key
+  set without `doRegister` first is refused (an empty reply). The key is
+  Qt's packed "modifiers | key" integer, so named keys (`Left`, `Esc`,
+  `Del`) work. `NoAutoloading` makes Perch's `config.toml` the source of
+  the binding rather than KDE's saved copy.
+- Presses arrive as `globalShortcutPressed(component, action, timestamp)`
+  on `org.kde.kglobalaccel.Component` at `/component/perch`, not on
+  `org.kde.KGlobalAccel`.
+- Unbinding calls `unregister("perch", <callback_id>)`; a failure is
+  logged as a warning. `stop()` unregisters every action.
+
+Measured against Plasma 6.8 / KF6 on 2026-12-04: the order rule, the
+conflict behaviour and the component path above.
+
+Both providers' signal listeners restart after a bus error, waiting from
+1 s doubling to 30 s; a listener that ran healthily for 30 s or more
+restarts after 1 s again.
 
 **Env override for tests and unusual installs**:
-`PERCH_HOTKEY_PROVIDER=mock|portal|kglobalaccel` short-circuits the
-probe.
+`PERCH_HOTKEY_PROVIDER=mock|portal|kglobalaccel` forces that provider.
 
 `can_register_hotkeys = True` on this backend.
 

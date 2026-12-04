@@ -7,7 +7,9 @@ signals, and implements the async command methods. Authoritative reference:
 
 from __future__ import annotations
 
+import logging
 from abc import abstractmethod
+from collections.abc import Mapping
 
 from PySide6.QtCore import QObject, Signal
 
@@ -22,6 +24,8 @@ from .types import (
     WindowState,
 )
 
+log = logging.getLogger(__name__)
+
 
 class BackendError(Exception):
     """Base class for every backend-surface error."""
@@ -32,7 +36,7 @@ class BackendUnavailable(BackendError):
 
 
 class BackendDisconnected(BackendError):
-    """The connection was lost after :meth:`WindowBackend.connect` succeeded."""
+    """The connection was lost after :meth:`WindowBackend.start` succeeded."""
 
 
 class BackendUnsupported(BackendError):
@@ -55,6 +59,9 @@ class WindowBackend(QObject):
     ``geometry_changed``; ``window_closed`` terminal; outputs before windows
     referencing them) are the backend's responsibility — see
     ``docs/03-backend-interface.md`` §Event ordering guarantees.
+
+    A subclass's ``__init__`` must call ``super().__init__()``: that is where
+    the missing-abstract-method check and :meth:`set_hotkeys`'s state live.
     """
 
     # ── Window lifecycle ────────────────────────────────────────────────────
@@ -76,6 +83,24 @@ class WindowBackend(QObject):
 
     # ── Hotkeys ─────────────────────────────────────────────────────────────
     hotkey_fired = Signal(str)                     # callback_id
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        # QObject's metaclass is not ABCMeta, so @abstractmethod alone does not
+        # stop an incomplete backend from being created; check here instead.
+        cls = type(self)
+        missing = sorted(
+            name
+            for name in dir(cls)
+            if getattr(getattr(cls, name, None), "__isabstractmethod__", False)
+        )
+        if missing:
+            raise TypeError(
+                f"Can't instantiate abstract class {cls.__name__} "
+                f"with abstract methods {', '.join(missing)}"
+            )
+        super().__init__(parent)
+        #: What the last :meth:`set_hotkeys` bound, for its default to unbind.
+        self._set_hotkey_ids: set[str] = set()
 
     # ── Lifecycle ───────────────────────────────────────────────────────────
     # Named ``start`` / ``stop`` (not ``connect`` / ``disconnect``) because
@@ -129,11 +154,8 @@ class WindowBackend(QObject):
 
         ``None`` means "no user-manageable window is focused" — e.g.
         focus on the desktop background, a menu, a tooltip, or no
-        window at all. Backends that can't report focus at all should
-        override to raise :class:`BackendUnsupported` (Sway, Hyprland
-        without a running IPC, etc.); the default implementation
-        raises :class:`BackendUnsupported` so compliance tests must
-        opt in explicitly.
+        window at all. The default raises :class:`BackendUnsupported`;
+        override it only in a backend that can report focus.
         """
         raise BackendUnsupported(
             "get_active_window: this backend does not report focus"
@@ -178,9 +200,40 @@ class WindowBackend(QObject):
     async def close_window(self, wid: WindowId) -> None:
         """Politely ask the window to close (``WM_DELETE_WINDOW`` / xdg close)."""
 
-    # ── Hotkeys (optional) ──────────────────────────────────────────────────
+    # ── Hotkeys (required; may raise BackendUnsupported) ────────────────────
+    # Note the order: accelerator first. The KWin hotkey providers take
+    # (callback_id, accel); both are plain text, so a swap raises nothing.
     @abstractmethod
     async def register_hotkey(self, accel: str, callback_id: str) -> None: ...
 
     @abstractmethod
     async def unregister_hotkey(self, callback_id: str) -> None: ...
+
+    async def set_hotkeys(self, bindings: Mapping[str, tuple[str, str]]) -> dict[str, str]:
+        """Make ``bindings`` the backend's whole set of hotkeys.
+
+        ``bindings`` maps ``callback_id → (accelerator, description)``; the
+        description is what a desktop's shortcut settings show. Returns
+        ``{callback_id: reason}`` for each binding that could not be made;
+        those failures are not raised. The default unbinds what the last call
+        bound and registers each binding through :meth:`register_hotkey`; a
+        backend whose transport binds a whole set at once overrides it. It
+        owns the whole set: a key bound by a direct :meth:`register_hotkey`
+        call is not unbound here, so do not mix the two.
+        """
+        failures: dict[str, str] = {}
+        for cb in self._set_hotkey_ids:
+            try:
+                await self.unregister_hotkey(cb)
+            except BackendError as exc:
+                log.warning("could not unregister hotkey %s: %s", cb, exc)
+        bound: set[str] = set()
+        for cb, (accel, _description) in bindings.items():
+            try:
+                await self.register_hotkey(accel, cb)
+            except BackendUnsupported as exc:
+                failures[cb] = str(exc)
+            else:
+                bound.add(cb)
+        self._set_hotkey_ids = bound
+        return failures

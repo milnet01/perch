@@ -342,3 +342,29 @@ def test_release_of_one_key_does_not_suppress_another() -> None:
     backend._on_key_press(_StubKeyPressEvent(96, _X.ControlMask, time=2000))
 
     backend.hotkey_fired.emit.assert_called_once_with("cb-other")
+
+
+
+# ── PERC-0210 / PERC-0233: the shared accelerator reader on X11 ────────────
+
+
+@pytest.mark.parametrize(
+    ("accel", "keysym"),
+    [
+        ("Ctrl+Del", "Delete"),
+        ("Ctrl+Ins", "Insert"),
+        ("Meta+CapsLock", "Caps_Lock"),
+        ("Ctrl+,", "comma"),
+        ("Ctrl+.", "period"),
+        ("Ctrl+Esc", "Escape"),
+        ("Meta+PgUp", "Prior"),
+    ],
+)
+def test_parse_maps_qt_key_names_to_keysyms(accel: str, keysym: str) -> None:
+    assert parse_portable_accel(accel).keysym_name == keysym
+
+
+def test_parse_reads_super_as_meta_like_kwin() -> None:
+    got = parse_portable_accel("Super+X")
+    assert got.modifiers == _X.Mod4Mask
+    assert got.keysym_name == "x"

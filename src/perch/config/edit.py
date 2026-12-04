@@ -33,6 +33,7 @@ from tomlkit import TOMLDocument
 from tomlkit.items import AoT, Array, InlineTable, Table
 
 from perch.core.actions import (
+    BUILTIN_PRESETS,
     AbsoluteGeometry,
     PercentGeometry,
     PresetGeometry,
@@ -611,11 +612,24 @@ def apply_snap_hotkey(
 
     Passing ``accel=None`` or an empty string removes the ``hotkey`` key
     entirely so the saved TOML doesn't carry an empty placeholder.
-    Raises :class:`ConfigEditError` when the snap preset is not
-    declared — snap definitions are user-authored, the dialog only
-    binds / unbinds keys to them.
+
+    A built-in preset name with no entry of its own gets a hotkey-only
+    entry (docs/02-state-format.md §[snaps]); clearing that hotkey removes
+    the whole entry. Any other name must already be declared, or
+    :class:`ConfigEditError` is raised — the dialog binds keys to snaps,
+    it does not define them.
     """
     snaps = document.get("snaps")
+    if snap_name in BUILTIN_PRESETS and (snaps is None or snap_name not in snaps):
+        if not accel:
+            return
+        if snaps is None:
+            snaps = tomlkit.table(is_super_table=True)
+            document["snaps"] = snaps
+        entry = tomlkit.table()
+        entry["hotkey"] = accel
+        snaps[snap_name] = entry
+        return
     if snaps is None:
         raise ConfigEditError(
             f"apply_snap_hotkey: no [snaps] table (preset {snap_name!r} missing)"
@@ -631,6 +645,7 @@ def apply_snap_hotkey(
         )
     if accel:
         preset["hotkey"] = accel
-    else:
-        if "hotkey" in preset:
-            del preset["hotkey"]
+    elif snap_name in BUILTIN_PRESETS and "geometry" not in preset:
+        del snaps[snap_name]  # a hotkey-only entry has nothing left
+    elif "hotkey" in preset:
+        del preset["hotkey"]

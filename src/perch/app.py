@@ -35,6 +35,7 @@ from . import __version__, autostart, hostenv, paths
 from .backend import BackendError, BackendUnavailable, WindowBackend, select
 from .backend.mock import MockBackend
 from .config import Config, load_or_create
+from .core.hotkeys import SnapHotkeys
 from .core.reducer import Reducer
 from .core.state import AppState
 from .core.state_store import StateStore
@@ -116,9 +117,12 @@ def _apply_saved_config(
     controller: TrayController,
     reducer: Reducer,
     app: QApplication,
+    hotkeys: SnapHotkeys | None = None,
 ) -> None:
     """Make a just-saved config live (docs/08 §When a save takes effect)."""
     reducer.set_config(config)
+    if hotkeys is not None:
+        _spawn(_sync_hotkeys(hotkeys, config))
     controller.set_state(_with_config(controller.state, config))
     # Toggle autostart in sync with the just-saved config so the
     # "Start at login" checkbox has immediate effect — no restart needed.
@@ -309,6 +313,22 @@ def _show_about_dialog() -> None:
     )
     box.setStandardButtons(QMessageBox.StandardButton.Ok)
     box.exec()
+
+
+async def _sync_hotkeys(hotkeys: SnapHotkeys, config: Config) -> None:
+    """Register the config's snap hotkeys; failures are logged by ``sync``."""
+    await hotkeys.sync(config.snaps, config.builtin_hotkeys)
+
+
+def _snap_hotkeys(backend: WindowBackend, reducer: Reducer) -> SnapHotkeys:
+    """Route a snap hotkey's press to the same path as the tray's Snap menu."""
+    return SnapHotkeys(
+        backend,
+        on_snap=lambda name: _spawn(_snap_active_window(reducer, name)),
+        describe=lambda name: QCoreApplication.translate(
+            "perch.app", "Snap window: {name}"
+        ).format(name=name),
+    )
 
 
 async def _snap_active_window(reducer: Reducer, preset: str) -> None:
@@ -553,6 +573,8 @@ async def main(
         )
         reducer.bind_signals()
         await reducer.start()
+        hotkeys = _snap_hotkeys(backend, reducer)
+        await _sync_hotkeys(hotkeys, config)
 
         # Dialog lifetime is tied to ``main()`` so the C++ object stays alive
         # across multiple opens. It is ``None`` until first-opened and then
@@ -578,7 +600,11 @@ async def main(
                 dialog.select_section(section)
             def _on_saved() -> None:
                 _apply_saved_config(
-                    load_or_create(), controller=controller, reducer=reducer, app=app
+                    load_or_create(),
+                    controller=controller,
+                    reducer=reducer,
+                    app=app,
+                    hotkeys=hotkeys,
                 )
 
             dialog.saved.connect(_on_saved)

@@ -8,10 +8,9 @@ Responsibilities:
 2. Compute the NumLock mask dynamically — some keyboard layouts bind
    NumLock to a Mod bit other than Mod2 (notably Mac layouts), so we
    walk the modifier map at startup.
-3. Grab the key four times, with every combination of
-   ``(0, LockMask, numlock_mask, LockMask | numlock_mask)`` — the
-   standard EWMH-tool pattern that lets the hotkey fire regardless of
-   whether the user had CapsLock / NumLock on when they pressed it.
+3. Grab the key once per combination of Caps, Num and Scroll Lock (up to
+   eight grabs) — the standard EWMH-tool pattern that lets the hotkey fire
+   whatever lock keys were on when the user pressed it.
 4. Normalise ``KeyPress.state`` back down to the base mask before
    comparing against our registration table.
 
@@ -33,50 +32,21 @@ from Xlib import XK
 from Xlib import X as _X
 from Xlib import error as _xerror
 
+from perch.backend.accel import ALT, CTRL, META, SHIFT, parse_accel
+from perch.backend.accel import HotkeyParseError as HotkeyParseError  # re-exported
+
 if TYPE_CHECKING:
     from Xlib.display import Display
 
 
 # ── PortableText → X11 modifiers + keysym ──────────────────────────────────
 
-_MOD_PORTABLE_TO_X = {
-    "meta": _X.Mod4Mask,   # Super / Windows / Command
-    "ctrl": _X.ControlMask,
-    "control": _X.ControlMask,
-    "alt": _X.Mod1Mask,
-    "shift": _X.ShiftMask,
+_MOD_TO_X = {
+    META: _X.Mod4Mask,  # Super / Windows / Command
+    CTRL: _X.ControlMask,
+    ALT: _X.Mod1Mask,
+    SHIFT: _X.ShiftMask,
 }
-
-# Qt's Portable-Text names a few keys differently from X11 keysyms; normalise
-# at the boundary so ``"Left"`` → XK_Left, ``"Return"`` → XK_Return, etc.
-# Single characters (letters, digits) pass through unchanged (lowercased for
-# letters since Qt emits them capitalised but X11 wants ``a`` not ``A``
-# unless Shift is set).
-_KEY_ALIASES: dict[str, str] = {
-    "PgUp": "Prior",
-    "PgDown": "Next",
-    "Up": "Up",
-    "Down": "Down",
-    "Left": "Left",
-    "Right": "Right",
-    "Home": "Home",
-    "End": "End",
-    "Insert": "Insert",
-    "Delete": "Delete",
-    "Backspace": "BackSpace",
-    "Tab": "Tab",
-    "Esc": "Escape",
-    "Return": "Return",
-    "Enter": "Return",
-    "Space": "space",
-    # QKeySequence spells the plus key as a bare "+", so "Ctrl++" is the
-    # legal PortableText form for Ctrl and that key.
-    "+": "plus",
-}
-
-
-class HotkeyParseError(ValueError):
-    """Raised when a PortableText accelerator can't be mapped to X11."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,57 +64,21 @@ class ParsedHotkey:
 def parse_portable_accel(accel: str) -> ParsedHotkey:
     """Parse a QKeySequence PortableText accelerator into X11 pieces.
 
-    Examples:
+    Reads the text with the shared :func:`perch.backend.accel.parse_accel`, so
+    a chord means the same here as on KWin. Examples:
       ``"Meta+Left"`` → ``ParsedHotkey(Mod4Mask, "Left")``
       ``"Ctrl+Alt+T"`` → ``ParsedHotkey(ControlMask|Mod1Mask, "t")``
-      ``"F11"`` → ``ParsedHotkey(0, "F11")``
+      ``"Ctrl+,"`` → ``ParsedHotkey(ControlMask, "comma")``
 
-    Raises :class:`HotkeyParseError` for empty strings, unknown modifiers,
-    or accelerators that encode more than one non-modifier key.
+    Raises :class:`HotkeyParseError` for anything that is not one chord with
+    a key X11 has a keysym for.
     """
-    if not accel:
-        raise HotkeyParseError("empty accelerator")
-    # "+" is both the separator and a key name. Qt writes that key as a
-    # trailing "+", which splits to two empty trailing fields ("Ctrl++" →
-    # ["Ctrl", "", ""]). A single empty field is a dangling separator and
-    # stays an error.
-    raw_parts = accel.split("+")
-    literal_plus = raw_parts[-2:] == ["", ""]
-    if literal_plus:
-        raw_parts = raw_parts[:-2]
-    parts = [p.strip() for p in raw_parts if p.strip()]
-    if not (parts or literal_plus):
-        raise HotkeyParseError(f"empty accelerator: {accel!r}")
-
+    parsed = parse_accel(accel)
     mods = 0
-    key_parts: list[str] = ["+"] if literal_plus else []
-    for token in parts:
-        lowered = token.lower()
-        if lowered in _MOD_PORTABLE_TO_X:
-            mods |= _MOD_PORTABLE_TO_X[lowered]
-        else:
-            key_parts.append(token)
-    if len(key_parts) != 1:
-        raise HotkeyParseError(
-            f"expected exactly one non-modifier key in {accel!r}, got {key_parts!r}"
-        )
-    return ParsedHotkey(
-        modifiers=mods, keysym_name=_resolve_keysym_name(key_parts[0], mods)
-    )
-
-
-def _resolve_keysym_name(raw_key: str, mods: int) -> str:
-    """Map one PortableText key name onto its X11 keysym name."""
-    name = _KEY_ALIASES.get(raw_key)
-    if name is not None:
-        return name
-    if len(raw_key) == 1 and raw_key.isalpha():
-        # X11 keysyms are case-sensitive; a lone letter key in Qt is
-        # capitalised ("A") even when Shift is absent. Map to lowercase
-        # keysym — Shift is already in the modifier mask when the user
-        # intends the shifted variant.
-        return raw_key.lower() if (mods & _X.ShiftMask) == 0 else raw_key
-    return raw_key
+    for name in parsed.modifiers:
+        mods |= _MOD_TO_X[name]
+    # A letter stays lower case under Shift: the mask carries the Shift.
+    return ParsedHotkey(modifiers=mods, keysym_name=parsed.keysym_name())
 
 
 # ── NumLock mask discovery ─────────────────────────────────────────────────
@@ -212,14 +146,11 @@ class HotkeyBusyError(Exception):
     """
 
 
-def grab_hotkey(
-    display: Display, parsed: ParsedHotkey, numlock: int, scrolllock: int = 0
-) -> int:
-    """Install an ``XGrabKey`` and return the keycode for later ungrab.
+def keycode_for(display: Display, parsed: ParsedHotkey) -> int:
+    """The keycode carrying the hotkey's keysym on the current layout.
 
-    Raises :class:`HotkeyParseError` if the keysym has no keycode on the
-    current layout, and :class:`HotkeyBusyError` if another client already
-    owns the grab.
+    Raises :class:`HotkeyParseError` when X knows no such keysym or the
+    layout has no key for it.
     """
     keysym = XK.string_to_keysym(parsed.keysym_name)
     if keysym == 0:
@@ -229,7 +160,19 @@ def grab_hotkey(
         raise HotkeyParseError(
             f"keysym {parsed.keysym_name!r} has no keycode on the current layout"
         )
+    return keycode
 
+
+def grab_hotkey(
+    display: Display, parsed: ParsedHotkey, numlock: int, scrolllock: int = 0
+) -> int:
+    """Install an ``XGrabKey`` and return the keycode for later ungrab.
+
+    Raises :class:`HotkeyParseError` if the keysym has no keycode on the
+    current layout, and :class:`HotkeyBusyError` if another client already
+    owns the grab.
+    """
+    keycode = keycode_for(display, parsed)
     root = display.screen().root
     catch = _xerror.CatchError(_xerror.BadAccess)
     for extra in _lock_masks(numlock, scrolllock):
