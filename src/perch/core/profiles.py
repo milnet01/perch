@@ -18,6 +18,7 @@ from typing import Any
 from perch.backend.types import OutputInfo
 
 from .layouts import LayoutEntry, LayoutValidationError, parse_layout_window
+from .matching import EmptyNameError, opt_str, skip_entry
 
 TOPOLOGY_SEPARATOR = ";"
 
@@ -56,9 +57,10 @@ class Profile:
 def compute_topology_key(outputs: list[OutputInfo]) -> str:
     """Canonical topology key for a connected output set.
 
-    Drops disconnected outputs, sorts surviving segments by output name, and
-    joins with ``;``. Returns ``""`` for an empty topology (no outputs at
-    all — a rare but legitimate state during KWin reconfigure races).
+    Drops disconnected outputs, sorts the surviving segments as whole
+    strings (so ``DP-1-1:…`` sorts before ``DP-1:…``), and joins with
+    ``;``. Returns ``""`` for an empty topology (no outputs at all — a rare
+    but legitimate state during KWin reconfigure races).
     """
     segments = sorted(
         f"{o.name}:{o.geometry.w}x{o.geometry.h}@{o.geometry.x},{o.geometry.y}"
@@ -71,7 +73,7 @@ def compute_topology_key(outputs: list[OutputInfo]) -> str:
 def profile_output_names(topology_key: str) -> list[str]:
     """Return the output names in ``topology_key`` order.
 
-    Matches the alphabetical sort used by :func:`compute_topology_key`, so
+    Matches the segment sort used by :func:`compute_topology_key`, so
     integer monitor indices in rules (``monitor = 0``, ``monitor = 1``) map
     to the same output in the same topology on every evaluation.
     """
@@ -96,70 +98,78 @@ def select_profile(
     return None
 
 
-def parse_profiles(raw: list[dict[str, Any]]) -> list[Profile]:
-    """Validate and convert ``[[profiles]]`` tables into :class:`Profile`."""
+def parse_profiles(
+    raw: list[dict[str, Any]], warnings: list[str] | None = None
+) -> list[Profile]:
+    """Validate and convert ``[[profiles]]`` tables into :class:`Profile`.
+
+    A profile with an empty ``default_layout`` is skipped, and a message
+    naming it is appended to ``warnings``.
+    """
     out: list[Profile] = []
     seen_names: set[str] = set()
     seen_topologies: dict[str, str] = {}
 
     for i, entry in enumerate(raw):
         prefix = f"[[profiles]][{i}]"
-
-        name = _require_str(entry, "name", prefix)
-        if name in seen_names:
+        try:
+            profile = _parse_profile(entry, prefix)
+        except EmptyNameError as exc:
+            name = entry.get("name") if isinstance(entry, dict) else None
+            skip_entry(warnings, f"{exc}; profile {name!r} is skipped")
+            continue
+        if profile.name in seen_names:
             raise ProfileValidationError(
-                f"{prefix}: duplicate profile name {name!r}"
+                f"{prefix}: duplicate profile name {profile.name!r}"
             )
-        seen_names.add(name)
-
-        topology = _require_str(entry, "topology", prefix)
-        validate_topology_key(f"{prefix}.topology", topology)
-        if topology in seen_topologies:
+        seen_names.add(profile.name)
+        if profile.topology in seen_topologies:
             raise ProfileValidationError(
-                f"{prefix}.topology {topology!r} already used by "
-                f"profile {seen_topologies[topology]!r}"
+                f"{prefix}.topology {profile.topology!r} already used by "
+                f"profile {seen_topologies[profile.topology]!r}"
             )
-        seen_topologies[topology] = name
-
-        default_layout = entry.get("default_layout")
-        if default_layout is not None and not isinstance(default_layout, str):
-            raise ProfileValidationError(
-                f"{prefix}.default_layout must be a string "
-                f"(got {type(default_layout).__name__})"
-            )
-
-        overrides_raw = entry.get("override", [])
-        if not isinstance(overrides_raw, list):
-            raise ProfileValidationError(
-                f"{prefix}.override must be an array of tables"
-            )
-        overrides = tuple(
-            _parse_override(f"{prefix}.override[{j}]", o)
-            for j, o in enumerate(overrides_raw)
-        )
-
-        known = {"name", "topology", "default_layout", "override"}
-        unknown = set(entry.keys()) - known
-        if unknown:
-            raise ProfileValidationError(
-                f"{prefix}: unknown keys {sorted(unknown)!r}"
-            )
-
-        out.append(
-            Profile(
-                name=name,
-                topology=topology,
-                default_layout=default_layout,
-                overrides=overrides,
-            )
-        )
+        seen_topologies[profile.topology] = profile.name
+        out.append(profile)
 
     return out
+
+
+def _parse_profile(entry: dict[str, Any], prefix: str) -> Profile:
+    _reject_unknown_keys(
+        entry, {"name", "topology", "default_layout", "override"}, prefix
+    )
+    name = _require_str(entry, "name", prefix)
+    topology = _require_str(entry, "topology", prefix)
+    validate_topology_key(f"{prefix}.topology", topology)
+    default_layout = opt_str(
+        entry,
+        "default_layout",
+        prefix,
+        error=ProfileValidationError,
+        empty_error=EmptyNameError,
+    )
+
+    overrides_raw = entry.get("override", [])
+    if not isinstance(overrides_raw, list):
+        raise ProfileValidationError(
+            f"{prefix}.override must be an array of tables"
+        )
+    overrides = tuple(
+        _parse_override(f"{prefix}.override[{j}]", o)
+        for j, o in enumerate(overrides_raw)
+    )
+    return Profile(
+        name=name,
+        topology=topology,
+        default_layout=default_layout,
+        overrides=overrides,
+    )
 
 
 def _parse_override(prefix: str, raw: Any) -> ProfileOverride:
     if not isinstance(raw, dict):
         raise ProfileValidationError(f"{prefix} must be a table")
+    _reject_unknown_keys(raw, {"layout", "windows"}, prefix)
     layout = _require_str(raw, "layout", prefix)
     windows_raw = raw.get("windows", [])
     if not isinstance(windows_raw, list):
@@ -173,6 +183,16 @@ def _parse_override(prefix: str, raw: Any) -> ProfileOverride:
         except LayoutValidationError as exc:
             raise ProfileValidationError(str(exc)) from exc
     return ProfileOverride(layout=layout, windows=tuple(entries))
+
+
+def _reject_unknown_keys(
+    entry: dict[str, Any], known: set[str], prefix: str
+) -> None:
+    unknown = set(entry.keys()) - known
+    if unknown:
+        raise ProfileValidationError(
+            f"{prefix}: unknown keys {sorted(unknown)!r}"
+        )
 
 
 def _require_str(entry: dict[str, Any], key: str, prefix: str) -> str:

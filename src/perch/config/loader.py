@@ -110,6 +110,9 @@ def validate_text(text: str, source: str) -> Config:
     two reads is written without ever having been checked, against
     ``docs/security-standards.md``'s claim that every loaded document is
     validated. ``source`` only names the document in error messages.
+
+    Raises :class:`tomllib.TOMLDecodeError`, :class:`SchemaError` or
+    :class:`ConfigError` (a failed migration) when the text does not load.
     """
     return _migrate_and_validate(tomllib.loads(text), source)
 

@@ -6,7 +6,7 @@ and ``maximized``; the reducer executes them in the fixed order
 documented in ``docs/07-rules-engine.md`` §Apply order.
 
 This module only parses and validates. Geometry resolution to pixels needs
-live :class:`OutputInfo` data and therefore lives in the reducer.
+live :class:`OutputInfo` data and therefore lives in :mod:`perch.core.resolver`.
 """
 
 from __future__ import annotations
@@ -100,13 +100,15 @@ BUILTIN_PRESETS: dict[str, GeometryExpr] = {
 #   * an integer profile-relative index (0, 1, …)
 MonitorSpec = str | int
 
-# Surfaced for UI / docs consumers. The parser otherwise accepts any non-empty
-# string as a potential output name; resolving a keyword against live output
-# info is the resolver's job.
-MONITOR_KEYWORDS: frozenset[str] = frozenset({"primary", "current"})
-
 
 # ── ApplyAction ────────────────────────────────────────────────────────────
+#: The keys an apply block may hold. A layout entry writes them beside its
+#: ``match``, so the layout parser reads this list too.
+ACTION_KEYS: frozenset[str] = frozenset(
+    {"geometry", "snap", "monitor", "desktop", "maximized"}
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ApplyAction:
     geometry: GeometryExpr | None = None
@@ -135,8 +137,7 @@ def parse_action(raw: Any, prefix: str) -> ApplyAction:
     if not isinstance(raw, dict):
         raise ActionValidationError(f"{prefix} must be a table")
 
-    known = {"geometry", "snap", "monitor", "desktop", "maximized"}
-    unknown = set(raw.keys()) - known
+    unknown = set(raw.keys()) - ACTION_KEYS
     if unknown:
         raise ActionValidationError(
             f"{prefix}: unknown keys {sorted(unknown)!r}"
@@ -144,7 +145,7 @@ def parse_action(raw: Any, prefix: str) -> ApplyAction:
 
     apply_monitor = parse_monitor(raw.get("monitor"), f"{prefix}.monitor")
     geometry, geom_monitor = _parse_geometry(raw.get("geometry"), f"{prefix}.geometry")
-    monitor = _resolve_monitor(apply_monitor, geom_monitor, prefix)
+    monitor = _merge_monitor(apply_monitor, geom_monitor, prefix)
 
     snap = opt_str(raw, "snap", prefix, error=ActionValidationError)
     desktop = _parse_desktop(raw.get("desktop"), f"{prefix}.desktop")
@@ -305,7 +306,7 @@ def parse_monitor(raw: Any, prefix: str) -> MonitorSpec | None:
     )
 
 
-def _resolve_monitor(
+def _merge_monitor(
     apply_monitor: MonitorSpec | None,
     geom_monitor: MonitorSpec | None,
     prefix: str,
@@ -358,8 +359,8 @@ def _opt_bool(raw: dict[str, Any], key: str, prefix: str) -> bool | None:
 
 
 __all__ = [
+    "ACTION_KEYS",
     "BUILTIN_PRESETS",
-    "MONITOR_KEYWORDS",
     "AbsoluteGeometry",
     "ActionValidationError",
     "ApplyAction",

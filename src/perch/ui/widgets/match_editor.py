@@ -13,8 +13,6 @@ offending field. The widget exposes :meth:`value` to return a fresh
 
 from __future__ import annotations
 
-import re
-
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -25,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from perch.backend.types import WindowType
-from perch.core.matching import MatchPattern
+from perch.core.matching import MatchPattern, MatchValidationError, compile_title
 
 
 class MatchEditor(QWidget):
@@ -146,7 +144,7 @@ class MatchEditor(QWidget):
             raise ValueError(f"pid: {err}")
 
         title_text = self.title_edit.text()
-        title = re.compile(title_text) if title_text else None
+        title = compile_title(title_text) if title_text else None
 
         pid_text = self.pid_edit.text().strip()
         pid = int(pid_text) if pid_text else None
@@ -179,8 +177,8 @@ class MatchEditor(QWidget):
         if not text:
             return None
         try:
-            re.compile(text)
-        except re.error as exc:
+            compile_title(text)
+        except MatchValidationError as exc:
             return str(exc)
         return None
 

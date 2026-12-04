@@ -43,7 +43,7 @@ A rule's `match` is an AND over its specified fields. The field semantics are de
 
 - Unspecified fields are wildcards. `match = { app_id = "firefox" }` matches every Firefox window.
 - `title` supports regex; all others are glob (`*`, `?`, `[abc]`). Regexes are validated with Python `re` syntax and searched (`re.search` semantics) — anchor them if you want a full match.
-- A title search is bounded in time. Titles come from any application the user runs, and a pattern with catastrophic backtracking — `(a+)+$` is eight characters — would otherwise freeze the one thread that drives both the tray and the event loop. `src/perch/core/matching.py::match_window` runs the search through the `regex` package with a 50 ms timeout; a search that runs out counts as **no match**, and the pattern is logged once at WARNING so the user can fix it. The timeout is per title per pattern.
+- A title search is bounded in time. Titles come from any application the user runs, and a pattern with catastrophic backtracking — `(a+)+$` is eight characters — would otherwise freeze the one thread that drives both the tray and the event loop. `src/perch/core/matching.py::match_window` runs the search through the `regex` package with a 50 ms timeout; a search that runs out counts as **no match**, and the pattern is logged once at WARNING so the user can fix it. The timeout is per title per pattern, and a pattern that ran out on a title answers no match for that title again without a second search. The pattern is compiled once, when the config loads, and searched as written: inline flags such as `(?i)` apply.
 - Missing attributes on the window (`pid` is `None`, `role` is `""`) fail to match only if the corresponding `match` field was specified.
 
 ### Matching on multiple monitors
@@ -77,7 +77,7 @@ When two rules would match:
 
 When an action's `geometry` or `snap` is applied, Perch resolves it to pixel coordinates:
 
-1. Named preset → its stored geometry. The built-ins (`"left-half"`, `"top-right-quarter"`, `"maximize"`, `"center"`, …) are fixed `x%/y%/w%/h%` of the target monitor's work area, except `"center-in-place"`, which centres the window there at its current size. A user-defined preset under `[snaps]` is its own absolute or percent geometry, resolved by the rules below.
+1. Named preset → its stored geometry. A user preset under `[snaps]` with a built-in's name replaces that built-in, for `geometry` and `snap` alike. The built-ins (`"left-half"`, `"top-right-quarter"`, `"maximize"`, `"center"`, …) are fixed `x%/y%/w%/h%` of the target monitor's work area, except `"center-in-place"`, which centres the window there at its current size. A user-defined preset under `[snaps]` is its own absolute or percent geometry, resolved by the rules below.
 2. Percent values → multiplied by the target monitor's work area, rounded to ints, then clamped to it. Percentages are not range-checked when the config is parsed, so `"-50%"` is caught here.
 3. Absolute pixel values → offsets from the top-left of the target monitor's work area, then clamped to it. So `x = 120` on `HDMI-1` lands 120 px in from HDMI-1's usable left edge, wherever HDMI-1 sits on the desktop. Neither form can push a window off-screen.
 4. `monitor = "primary"` → the connected output flagged primary; `"current"` → the output the window is on; an integer index → that position (0-based) in the active profile's output list.
@@ -158,6 +158,8 @@ The config loader rejects a rule with:
 - `geometry` and `snap` together (mutually exclusive — two ways of writing the same "where" intent).
 - A `monitor` referring to an output index higher than the current profile declares (checked by the resolver when the rule fires; the parser accepts any non-negative index).
 - A `snap` name not in the built-in set or the user's `[snaps]` table. This check runs at apply time inside the resolver ([`src/perch/core/resolver.py`](../src/perch/core/resolver.py)), not at parse time, so a rule that refers to a snap via a variable will only fail when it fires — the failure surfaces as a logged warning and the decision is dropped, as for a disconnected output (§Geometry resolution).
+
+An empty name is the one exception: a rule whose `name`, `context.profile` or `context.layout` is `""`, or a profile whose `default_layout` is `""`, does not stop the file loading. That entry alone is skipped, the rest loads, and a warning naming the entry is logged.
 
 Validation errors are shown in the config dialog's problem inspector; Perch does not silently drop bad rules.
 

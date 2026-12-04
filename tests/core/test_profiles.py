@@ -281,3 +281,25 @@ def test_select_profile_roundtrip_with_compute() -> None:
         ]
     )
     assert select_profile(profiles, compute_topology_key(outputs)) == profiles[0]
+
+
+
+# ── PERC-0138: misspelled keys ──────────────────────────────────────────────
+def test_an_override_with_a_misspelled_key_is_rejected() -> None:
+    with pytest.raises(ProfileValidationError, match=r"override\[0\]: unknown keys"):
+        parse_profiles(
+            [
+                {
+                    "name": "X",
+                    "topology": "eDP-1:1920x1200@0,0",
+                    "override": [{"layout": "coding", "window": []}],
+                }
+            ]
+        )
+
+
+def test_an_unknown_profile_key_is_reported_before_other_fields() -> None:
+    """The sibling parsers check unknown keys first, so a typo is named
+    rather than hidden behind an error about another field."""
+    with pytest.raises(ProfileValidationError, match="unknown keys"):
+        parse_profiles([{"name": "X", "topology": "bad", "typo_here": True}])

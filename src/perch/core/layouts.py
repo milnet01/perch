@@ -5,9 +5,9 @@ list of (match, apply) pairs; when activated, the engine walks the list
 top-to-bottom per window and the **last** matching entry wins — the
 opposite of ``[[rules]]``, where the first does.
 
-Preferring the most-recently-focused window when several match one entry
-is specified there and not implemented: no backend reports a focus order.
-Tracked as PERC-0066 in ``ROADMAP.md``.
+When several windows match one entry in an apply pass, the reducer gives
+it to the focused one if it is among them, else to the first
+(``docs/09-layouts-profiles.md`` §Apply semantics step 2).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .actions import ActionValidationError, ApplyAction, parse_action
+from .actions import ACTION_KEYS, ActionValidationError, ApplyAction, parse_action
 from .matching import (
     MatchPattern,
     MatchValidationError,
@@ -104,7 +104,7 @@ def parse_layouts(raw: dict[str, Any]) -> dict[str, Layout]:
                 f"{prefix}.windows must be an array of tables"
             )
         windows = tuple(
-            _parse_window(f"{prefix}.windows[{i}]", w)
+            parse_layout_window(f"{prefix}.windows[{i}]", w)
             for i, w in enumerate(windows_raw)
         )
 
@@ -115,24 +115,15 @@ def parse_layouts(raw: dict[str, Any]) -> dict[str, Layout]:
 def parse_layout_window(prefix: str, raw: Any) -> LayoutEntry:
     """Parse one ``{match, geometry/snap/monitor/desktop/maximized}`` table.
 
-    Exposed publicly so that profile-override ``windows`` entries can be
-    parsed at config load time (see :class:`perch.core.profiles.ProfileOverride`).
+    Public because profile-override ``windows`` entries have the same shape
+    (see :class:`perch.core.profiles.ProfileOverride`).
     """
-    return _parse_window(prefix, raw)
-
-
-def _parse_window(prefix: str, raw: Any) -> LayoutEntry:
     if not isinstance(raw, dict):
         raise LayoutValidationError(f"{prefix} must be a table")
 
-    # Layout windows can write geometry/snap/monitor/desktop/maximized
-    # directly at the entry level (no separate ``apply`` wrapper in the
-    # layout TOML — that's a doc-sample convention). The entry still has
-    # to include a match block.
-    known = {
-        "match", "geometry", "snap", "monitor", "desktop", "maximized",
-    }
-    unknown = set(raw.keys()) - known
+    # A layout entry writes its action keys beside ``match``, with no
+    # ``apply`` wrapper: that is the layout format in docs/09.
+    unknown = set(raw.keys()) - {"match", *ACTION_KEYS}
     if unknown:
         raise LayoutValidationError(
             f"{prefix}: unknown keys {sorted(unknown)!r}"
@@ -144,17 +135,13 @@ def _parse_window(prefix: str, raw: Any) -> LayoutEntry:
         pattern = parse_match(raw["match"], f"{prefix}.match")
     except MatchValidationError as exc:
         raise LayoutValidationError(str(exc)) from exc
-    if pattern.is_empty() and not pattern.catch_all:
+    if pattern.is_unscoped():
         raise LayoutValidationError(
             f"{prefix}.match: empty match blocks are rejected — set "
             "catch_all = true if you really want to match every unmatched window"
         )
 
-    action_raw = {
-        k: v
-        for k, v in raw.items()
-        if k in ("geometry", "snap", "monitor", "desktop", "maximized")
-    }
+    action_raw = {k: v for k, v in raw.items() if k in ACTION_KEYS}
     try:
         action = parse_action(action_raw, prefix)
     except ActionValidationError as exc:

@@ -37,7 +37,7 @@ class MatchValidationError(ValueError):
 class MatchPattern:
     app_id: str | None = None
     wm_class: str | None = None
-    title: re.Pattern[str] | None = None
+    title: regex.Pattern[str] | None = None
     pid: int | None = None
     types: tuple[WindowType, ...] = ()
     catch_all: bool = False
@@ -57,6 +57,14 @@ class MatchPattern:
             and self.pid is None
             and not self.types
         )
+
+    def is_unscoped(self) -> bool:
+        """True when no field narrows the match and ``catch_all`` is not set.
+
+        Every parser of a match block, and the dialog's entry editor, refuse
+        such a pattern: it would match every window by omission.
+        """
+        return self.is_empty() and not self.catch_all
 
 
 def parse_match(raw: Any, prefix: str) -> MatchPattern:
@@ -108,8 +116,8 @@ def match_signature(pattern: MatchPattern) -> tuple[object, ...]:
     Used when comparing patterns across independent ``parse_match`` calls —
     most notably for layout override replacement, where the user expresses
     equality by writing the same match block twice and expects the
-    override to replace the base entry. The compiled :class:`re.Pattern`
-    objects themselves compare by identity, so this signature reduces
+    override to replace the base entry. The compiled title patterns
+    themselves compare by identity, so this signature reduces
     ``title`` to its original regex string for that comparison.
     """
     return (
@@ -143,12 +151,29 @@ def match_window(pattern: MatchPattern, window: WindowInfo) -> bool:
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
-@functools.lru_cache(maxsize=256)
-def _bounded(pattern: str, flags: int) -> regex.Pattern[str]:
-    # Patterns are validated with ``re`` (the documented syntax), which the
-    # ``regex`` module's default VERSION0 accepts unchanged, and flag values
-    # are shared between the two for the flags ``re`` defines.
-    return regex.compile(pattern, flags & ~re.UNICODE)
+def compile_title(raw: str) -> regex.Pattern[str]:
+    """Compile a title pattern into the object :func:`match_window` searches.
+
+    The syntax is Python ``re``'s (docs/07-rules-engine.md §Matching), so
+    ``re`` checks it; the search runs in the ``regex`` package, which
+    has the timeout, so that module compiles it too. Inline flags such as
+    ``(?i)`` travel in the string and both read them; no flag value is
+    passed across, because the two modules number their flags differently.
+    Shared with the UI's match editor, so a pattern the dialog accepts is
+    one the loader accepts.
+    """
+    try:
+        re.compile(raw)
+        return regex.compile(raw, regex.VERSION0)
+    except (re.error, regex.error) as exc:
+        raise MatchValidationError(str(exc)) from exc
+
+
+#: (pattern, title) pairs whose search ran out of time. A repeat answers no
+#: match at once rather than spending the timeout again on every event
+#: (PERC-0154). Bounded; the oldest pair is dropped first.
+_TIMED_OUT: dict[tuple[str, str], None] = {}
+_TIMED_OUT_MAX = 1024
 
 
 @functools.lru_cache(maxsize=256)
@@ -162,27 +187,54 @@ def _warn_timed_out(pattern: str) -> None:
     )
 
 
-def _title_matches(title_re: re.Pattern[str], title: str) -> bool:
+def _title_matches(title_re: regex.Pattern[str], title: str) -> bool:
     """``title_re.search(title)``, abandoned after the timeout as a no-match."""
-    bounded = _bounded(title_re.pattern, title_re.flags)
+    key = (title_re.pattern, title)
+    if key in _TIMED_OUT:
+        return False
     try:
-        return bounded.search(title, timeout=TITLE_SEARCH_TIMEOUT_S) is not None
+        return title_re.search(title, timeout=TITLE_SEARCH_TIMEOUT_S) is not None
     except TimeoutError:
         _warn_timed_out(title_re.pattern)
+        if len(_TIMED_OUT) >= _TIMED_OUT_MAX:
+            del _TIMED_OUT[next(iter(_TIMED_OUT))]
+        _TIMED_OUT[key] = None
         return False
 
 
+class EmptyNameError(ValueError):
+    """A name field written as ``""``.
+
+    Not a load failure (user decision, 2026-11-30): the parser skips the
+    entry holding it, keeps the rest of the file, and records a warning
+    naming the entry (docs/07-rules-engine.md §Validation).
+    """
+
+
+def skip_entry(warnings: list[str] | None, message: str) -> None:
+    """Log an entry skipped for an :class:`EmptyNameError` and add the
+    message to the caller's ``warnings``."""
+    log.warning("config: %s", message)
+    if warnings is not None:
+        warnings.append(message)
+
 
 def opt_str(
-    raw: dict[str, Any], key: str, prefix: str, *, error: type[ValueError]
+    raw: dict[str, Any],
+    key: str,
+    prefix: str,
+    *,
+    error: type[ValueError],
+    empty_error: type[ValueError] | None = None,
 ) -> str | None:
     """Read an optional, non-empty string field out of a raw TOML table.
 
-    Shared with :mod:`perch.core.actions`, whose parser raises its own
-    ``ActionValidationError``: the caller passes the class so one
-    implementation serves both and the two cannot drift on what counts as
-    valid. An empty string is rejected everywhere — as a glob or as a
-    preset name it matches nothing the user could have meant.
+    Every parser's optional strings go through here: the caller passes its
+    own error class, so one implementation serves them all and they cannot
+    drift on what counts as valid. An empty string is never accepted — as a
+    glob or a preset name it matches nothing the user could have meant, and
+    as a name it can never fire. A name field passes ``empty_error=
+    EmptyNameError`` so its parser can skip the entry instead of failing.
     """
     if key not in raw:
         return None
@@ -193,7 +245,7 @@ def opt_str(
             f"(got {type(value).__name__})"
         )
     if not value:
-        raise error(f"{prefix}.{key} must not be empty")
+        raise (empty_error or error)(f"{prefix}.{key} must not be empty")
     return value
 
 
@@ -209,7 +261,7 @@ def _opt_int(raw: dict[str, Any], key: str, prefix: str) -> int | None:
     return int(value)
 
 
-def _parse_title(raw: Any, prefix: str) -> re.Pattern[str] | None:
+def _parse_title(raw: Any, prefix: str) -> regex.Pattern[str] | None:
     if raw is None:
         return None
     if not isinstance(raw, str):
@@ -217,9 +269,11 @@ def _parse_title(raw: Any, prefix: str) -> re.Pattern[str] | None:
             f"{prefix}.title must be a regex string "
             f"(got {type(raw).__name__})"
         )
+    if not raw:
+        raise MatchValidationError(f"{prefix}.title must not be empty")
     try:
-        return re.compile(raw)
-    except re.error as exc:
+        return compile_title(raw)
+    except MatchValidationError as exc:
         raise MatchValidationError(
             f"{prefix}.title is not a valid regex: {exc}"
         ) from exc

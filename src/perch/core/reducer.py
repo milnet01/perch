@@ -2,8 +2,9 @@
 and ``state.json`` persistence together.
 
 Architecturally this is the *only* module with an opinion on execution
-order: everything below it (engine, resolver, state store) is pure; the
-reducer turns events into backend calls and mutates the persistent state.
+order: the engine and resolver below it are pure, and the state store only
+loads and writes ``state.json``; the reducer turns events into backend
+calls and decides when the persistent state changes.
 
 Flow on a ``window_opened`` event::
 
@@ -42,7 +43,6 @@ from perch.backend.types import (
 )
 from perch.config.schema import Config
 
-from .actions import ApplyAction
 from .engine import (
     ApplyActionDecision,
     Decision,
@@ -187,7 +187,11 @@ class Reducer:
         self._note_applied(info.id, decision)
 
     def _note_applied(self, wid: WindowId, decision: Decision) -> None:
-        """Remember the rule or layout that placed ``wid`` (not while paused)."""
+        """Remember the rule or layout that placed ``wid``.
+
+        Not while paused: nothing was placed then, and remembering the
+        source would stop the next change after resuming from placing it.
+        """
         if isinstance(decision, ApplyActionDecision) and not self.paused:
             self._applied_source[wid] = decision.source
 
@@ -292,7 +296,8 @@ class Reducer:
         self._schedule_topology_recompute()
 
     def _schedule_topology_recompute(self) -> None:
-        """Debounce 300 ms: coalesce rapid reconfigure events into one eval."""
+        """Coalesce rapid reconfigure events into one evaluation, run
+        ``topology_debounce_seconds`` after the last of them."""
         if self._topology_task is not None and not self._topology_task.done():
             self._topology_task.cancel()
         try:
@@ -426,8 +431,7 @@ class Reducer:
         for window in windows:
             decision = decisions[window.id]
             if not (
-                isinstance(decision, ApplyActionDecision)
-                and decision.source.startswith("layout:")
+                isinstance(decision, ApplyActionDecision) and decision.from_layout
             ):
                 continue
             index = layout_entry_index(layout, window)
@@ -549,9 +553,7 @@ class Reducer:
             await self._restore_last_seen(window, identity)
             return
         if isinstance(decision, ApplyActionDecision):
-            await self._apply_action(
-                window, identity, decision.action, decision.source, skipped
-            )
+            await self._apply_action(window, identity, decision, skipped)
 
     async def _restore_last_seen(
         self, window: WindowInfo, identity: str
@@ -567,12 +569,12 @@ class Reducer:
         self,
         window: WindowInfo,
         identity: str,
-        action: ApplyAction,
-        source: str,
+        decision: ApplyActionDecision,
         skipped: list[str] | None = None,
     ) -> None:
         """``skipped`` collects layout entries skipped for an absent output
         (the apply pass's list); a lone window event passes none."""
+        action, source = decision.action, decision.source
         try:
             placement = resolve_action(
                 action,
@@ -587,7 +589,7 @@ class Reducer:
             )
         except ResolveError as exc:
             log.warning("resolve failed for %s: %s", identity, exc)
-            if skipped is not None and source.startswith("layout:"):
+            if skipped is not None and decision.from_layout:
                 skipped.append(f"{identity}: {exc}")
             return
 
@@ -757,7 +759,9 @@ class Reducer:
             qasync.asyncSlot(object)(self._on_output_changed)
         )
 
-    # ── asyncSlot trampolines (keep bind_signals tidy) ─────────────────────
+    # ── asyncSlot trampolines ──────────────────────────────────────────────
+    # bind_signals wraps these, not the handle_* methods, so each looks up
+    # its handler when the signal fires rather than when it was bound.
     async def _on_window_opened(self, info: WindowInfo) -> None:
         await self.handle_window_opened(info)
 

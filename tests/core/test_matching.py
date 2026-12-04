@@ -202,6 +202,7 @@ def test_a_catastrophic_title_regex_cannot_freeze_matching(
     from perch.core import matching
 
     matching._warn_timed_out.cache_clear()  # it logs once per pattern
+    matching._TIMED_OUT.clear()  # and searches once per pattern and title
     # The first shape regex's engine handles itself; the second defeats it
     # too and is only stopped by the timeout, which it must log.
     for raw, hostile_title in (("(a+)+$", "a" * 26 + "!"), ("(a|aa)+$", "a" * 40 + "x")):
@@ -217,3 +218,40 @@ def test_an_ordinary_title_regex_still_matches() -> None:
     pattern = parse_match({"title": "^Mozilla"}, "x")
     assert match_window(pattern, _w(title="Mozilla Firefox")) is True
     assert match_window(pattern, _w(title="Konsole")) is False
+
+
+# ── PERC-0136 / PERC-0137 / PERC-0154 ──────────────────────────────────────
+@pytest.mark.filterwarnings("ignore:Possible nested set:FutureWarning")
+def test_a_title_pattern_is_searched_with_the_rules_it_was_checked_with() -> None:
+    """PERC-0136: re.ASCII and regex.VERSION1 share the value 256, so an
+    inline (?a) used to switch the search to VERSION1, where "[[]" is a
+    nested set and fails to compile on every window event."""
+    pattern = parse_match({"title": "(?a)x[[]"}, "x")
+    assert match_window(pattern, _w(title="x[")) is True
+    assert match_window(pattern, _w(title="x")) is False
+
+
+def test_an_inline_ignorecase_flag_still_applies() -> None:
+    pattern = parse_match({"title": "(?i)^mozilla"}, "x")
+    assert match_window(pattern, _w(title="Mozilla Firefox")) is True
+
+
+def test_an_empty_title_pattern_is_rejected() -> None:
+    """PERC-0137: "" would match every window and slip past the empty-match
+    guard, since a pattern with a title is not empty."""
+    with pytest.raises(MatchValidationError, match="title must not be empty"):
+        parse_match({"title": ""}, "x")
+
+
+def test_a_timed_out_title_search_is_not_paid_for_again() -> None:
+    """PERC-0154: the same pattern on the same title gave up once already;
+    a repeat answers no match at once instead of spending the timeout."""
+    import time
+
+    pattern = parse_match({"title": "(a|aa)+$"}, "x")
+    window = _w(title="a" * 40 + "y")
+    assert match_window(pattern, window) is False  # pays the timeout once
+    started = time.monotonic()
+    for _ in range(5):
+        assert match_window(pattern, window) is False
+    assert time.monotonic() - started < 0.05

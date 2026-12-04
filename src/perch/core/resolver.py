@@ -183,12 +183,9 @@ def _resolve_preset_reference(
     if not isinstance(expr, PresetGeometry):
         return expr
     name = expr.name
-    builtin = BUILTIN_PRESETS.get(name)
-    if builtin is not None:
-        return builtin
-    user = snaps.get(name)
-    if user is not None:
-        return user.geometry
+    preset = _lookup_preset(name, snaps)
+    if preset is not None:
+        return preset.geometry
     raise ResolveError(
         f"unknown geometry preset {name!r}; not a built-in "
         f"and not in [snaps]"
@@ -299,18 +296,25 @@ def _resolve_snap(
 ) -> SnapPreset | None:
     if snap_name is None:
         return None
-    # Built-in snap names are geometry-only; if the user says snap =
-    # "left-half" it expands inline via BUILTIN_PRESETS. Check the user
-    # table first so they can shadow a built-in.
-    user = snaps.get(snap_name)
-    if user is not None:
-        return user
-    if snap_name in BUILTIN_PRESETS:
-        # Construct an ad-hoc SnapPreset wrapping the built-in so callers
-        # don't need to branch on "built-in vs user".
-        return SnapPreset(
-            name=snap_name, geometry=BUILTIN_PRESETS[snap_name], monitor=None
-        )
+    preset = _lookup_preset(snap_name, snaps)
+    if preset is not None:
+        return preset
     raise ResolveError(
         f"unknown snap {snap_name!r}; not a built-in and not in [snaps]"
     )
+
+
+def _lookup_preset(name: str, snaps: dict[str, SnapPreset]) -> SnapPreset | None:
+    """The preset ``name`` means, for ``geometry = "<name>"`` and ``snap`` alike.
+
+    The user's [snaps] table is checked first, so a user preset with a
+    built-in's name replaces the built-in everywhere. A built-in comes back
+    wrapped in an ad-hoc SnapPreset so callers need not tell the two apart.
+    """
+    user = snaps.get(name)
+    if user is not None:
+        return user
+    builtin = BUILTIN_PRESETS.get(name)
+    if builtin is not None:
+        return SnapPreset(name=name, geometry=builtin, monitor=None)
+    return None

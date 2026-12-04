@@ -17,11 +17,10 @@ and anything it still reports is new. Every entry below was checked on
 * Parameters a D-Bus signature requires and the body does not read.
 * Lazy module `__getattr__` hooks.
 
-Deliberately NOT here: config/edit.py's update_layout_entry,
-reorder_layout_entries and rename_profile, which docs describe and the code
-does not call — PERC-0051 decides which side is wrong — and
-x11/geometry.py's frame-extent helpers, which may be the frame compensation
-X11 placement is missing.
+Deliberately NOT here: config/edit.py's update_layout_entry and
+reorder_layout_entries, which docs describe and the code does not call —
+PERC-0051 decides which side is wrong — and x11/geometry.py's frame-extent
+helpers, which may be the frame compensation X11 placement is missing.
 """
 # ruff: noqa: F821, B018
 _._add_output  # unused method (src/perch/backend/mock.py:233)

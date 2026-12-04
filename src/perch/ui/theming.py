@@ -28,10 +28,9 @@ from typing import Literal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
+from perch.config.schema import Theme
+
 log = logging.getLogger(__name__)
-
-
-Theme = Literal["auto", "light", "dark"]
 
 
 def _dark_palette() -> QPalette:

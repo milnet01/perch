@@ -1,19 +1,19 @@
 """Config schema (authoritative for ``config.toml``).
 
-Shape mirrors ``docs/02-state-format.md`` §``config.toml``. Validation is
-layered — this module handles the top-level skeleton and delegates
-per-domain parsing to the owning core module. As of M2.c every section
-(``[exclusions]``, ``[snaps]``, ``[[rules]]``, ``[layouts]``, and
-``[[profiles]]``) is typed; nothing is carried as an opaque
-``dict[str, Any]`` out of this module.
+Shape mirrors ``docs/02-state-format.md`` §``config.toml``. This module
+checks the top-level skeleton and ``[general]``, and hands each other
+section to the core module that owns it; every section comes out typed.
 
-Invariants enforced here:
+Checked here:
 
-* refuse a higher-than-known ``schema_version`` (forward-compat guard);
-* reject an unknown ``general.theme`` value;
-* reject non-boolean general toggles;
-* tolerate (and log) unknown ``[general]`` keys, so a key a newer Perch
-  added does not make this one treat the file as corrupt.
+* a ``schema_version`` that is not an integer, is below 1, or is higher
+  than this build knows (refused, not corrupt: :class:`SchemaTooNewError`);
+* an unknown top-level key;
+* an unknown ``general.theme`` value, or a non-boolean general toggle;
+* a profile's ``default_layout`` naming no declared layout.
+
+Unknown ``[general]`` keys are tolerated and logged, so a key a newer Perch
+added does not make this one treat the file as corrupt.
 
 Domain errors from the core parsers are re-raised as :class:`SchemaError`
 so callers have a single exception class to catch at the config boundary.
@@ -22,8 +22,8 @@ so callers have a single exception class to catch at the config boundary.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from typing import Any, Literal, cast
+from dataclasses import dataclass, field, fields
+from typing import Any, Literal, cast, get_args
 
 from perch.core.exclusions import (
     ExclusionValidationError,
@@ -38,9 +38,9 @@ from perch.core.snaps import SnapPreset, SnapValidationError, parse_snaps
 log = logging.getLogger(__name__)
 
 CURRENT_SCHEMA_VERSION = 1
-VALID_THEMES: tuple[str, ...] = ("auto", "light", "dark")
 
 Theme = Literal["auto", "light", "dark"]
+VALID_THEMES: tuple[str, ...] = get_args(Theme)
 
 
 class SchemaError(ValueError):
@@ -81,6 +81,17 @@ class Config:
     rules: list[Rule] = field(default_factory=list)
     layouts: dict[str, Layout] = field(default_factory=dict)
     profiles: list[Profile] = field(default_factory=list)
+    #: Entries skipped while loading, each named (an empty name; see
+    #: docs/07-rules-engine.md §Validation). The rest of the file loaded.
+    warnings: list[str] = field(default_factory=list)
+
+
+# Both derived from GeneralSettings, so a new setting is one field there.
+# The annotations are strings (``from __future__ import annotations``).
+_GENERAL_KEYS: frozenset[str] = frozenset(f.name for f in fields(GeneralSettings))
+_GENERAL_BOOL_KEYS: tuple[str, ...] = tuple(
+    f.name for f in fields(GeneralSettings) if f.type == "bool"
+)
 
 
 def _require_bool(section: str, key: str, value: Any) -> bool:
@@ -95,34 +106,19 @@ def _parse_general(raw: Any) -> GeneralSettings:
     if not isinstance(raw, dict):
         raise SchemaError("[general] must be a table")
 
-    defaults = GeneralSettings()
     out = GeneralSettings()
-
-    for key in (
-        "start_at_login",
-        "restore_on_open",
-        "notify_on_restore",
-        "onboarding_completed",
-    ):
+    for key in _GENERAL_BOOL_KEYS:
         if key in raw:
             setattr(out, key, _require_bool("general", key, raw[key]))
-        else:
-            setattr(out, key, getattr(defaults, key))
 
-    theme = raw.get("theme", defaults.theme)
+    theme = raw.get("theme", out.theme)
     if theme not in VALID_THEMES:
         raise SchemaError(
             f"[general].theme must be one of {VALID_THEMES!r} (got {theme!r})"
         )
     out.theme = cast(Theme, theme)
 
-    unknown = set(raw.keys()) - {
-        "start_at_login",
-        "restore_on_open",
-        "notify_on_restore",
-        "onboarding_completed",
-        "theme",
-    }
+    unknown = set(raw.keys()) - _GENERAL_KEYS
     if unknown:
         # Kept on save: apply_general writes only the keys it knows.
         log.info("[general] has keys this Perch does not use: %s", sorted(unknown))
@@ -202,7 +198,8 @@ def validate(document: dict[str, Any]) -> Config:
             f"(known: {sorted(KNOWN_TOP_LEVEL_KEYS)})"
         )
 
-    version = document.get("schema_version", CURRENT_SCHEMA_VERSION)
+    # Absent means v1, as in loader.migrate_document.
+    version = document.get("schema_version", 1)
     # ``bool`` is an ``int`` in Python, so the isinstance check alone accepts
     # ``schema_version = true`` and then compares it as 1.
     if isinstance(version, bool) or not isinstance(version, int):
@@ -232,8 +229,9 @@ def validate(document: dict[str, Any]) -> Config:
         snaps = parse_snaps(raw_snaps)
     except SnapValidationError as exc:
         raise SchemaError(str(exc)) from exc
+    warnings: list[str] = []
     try:
-        rules = parse_rules(raw_rules)
+        rules = parse_rules(raw_rules, warnings)
     except RuleValidationError as exc:
         raise SchemaError(str(exc)) from exc
     try:
@@ -241,7 +239,7 @@ def validate(document: dict[str, Any]) -> Config:
     except LayoutValidationError as exc:
         raise SchemaError(str(exc)) from exc
     try:
-        profiles = parse_profiles(raw_profiles)
+        profiles = parse_profiles(raw_profiles, warnings)
     except ProfileValidationError as exc:
         raise SchemaError(str(exc)) from exc
 
@@ -265,4 +263,5 @@ def validate(document: dict[str, Any]) -> Config:
         rules=rules,
         layouts=layouts,
         profiles=profiles,
+        warnings=warnings,
     )

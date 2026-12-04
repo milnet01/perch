@@ -218,7 +218,7 @@ class EntryEditorDialog(QDialog):
         * ``maximized=True`` is combined with geometry/snap.
         """
         pattern = self.match_editor.value()
-        if pattern.is_empty() and not pattern.catch_all:
+        if pattern.is_unscoped():
             raise ValueError(
                 self.tr(
                     "match is empty — set at least one field or enable "

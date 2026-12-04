@@ -16,7 +16,14 @@ from .actions import (
     ApplyAction,
     parse_action,
 )
-from .matching import MatchPattern, MatchValidationError, parse_match
+from .matching import (
+    EmptyNameError,
+    MatchPattern,
+    MatchValidationError,
+    opt_str,
+    parse_match,
+    skip_entry,
+)
 
 
 class RuleValidationError(ValueError):
@@ -65,54 +72,59 @@ class Rule:
     context: Context = Context()
 
 
-def parse_rules(raw: list[dict[str, Any]]) -> list[Rule]:
-    """Validate and convert ``[[rules]]`` tables into :class:`Rule` objects."""
+def parse_rules(
+    raw: list[dict[str, Any]], warnings: list[str] | None = None
+) -> list[Rule]:
+    """Validate and convert ``[[rules]]`` tables into :class:`Rule` objects.
+
+    A rule with an empty name, ``context.profile`` or ``context.layout``
+    is skipped, and a message naming it is appended to ``warnings``.
+    """
     out: list[Rule] = []
     for i, entry in enumerate(raw):
         prefix = f"[[rules]][{i}]"
-        if not isinstance(entry, dict):
-            raise RuleValidationError(f"{prefix} must be a table")
-
-        known = {"name", "match", "apply", "context"}
-        unknown = set(entry.keys()) - known
-        if unknown:
-            raise RuleValidationError(
-                f"{prefix}: unknown keys {sorted(unknown)!r}"
-            )
-
-        name = entry.get("name")
-        if name is not None and not isinstance(name, str):
-            raise RuleValidationError(
-                f"{prefix}.name must be a string "
-                f"(got {type(name).__name__})"
-            )
-
-        if "match" not in entry:
-            raise RuleValidationError(f"{prefix}: missing 'match'")
         try:
-            pattern = parse_match(entry["match"], f"{prefix}.match")
-        except MatchValidationError as exc:
-            raise RuleValidationError(str(exc)) from exc
-        if pattern.is_empty() and not pattern.catch_all:
-            raise RuleValidationError(
-                f"{prefix}.match: empty match blocks are rejected — set "
-                "catch_all = true if you really want to match every window "
-                "(see docs/07-rules-engine.md §Validation)"
-            )
-
-        if "apply" not in entry:
-            raise RuleValidationError(f"{prefix}: missing 'apply'")
-        try:
-            action = parse_action(entry["apply"], f"{prefix}.apply")
-        except ActionValidationError as exc:
-            raise RuleValidationError(str(exc)) from exc
-
-        context = _parse_context(entry.get("context"), f"{prefix}.context")
-
-        out.append(
-            Rule(name=name, match=pattern, apply=action, context=context)
-        )
+            out.append(_parse_rule(entry, prefix))
+        except EmptyNameError as exc:
+            skip_entry(warnings, f"{exc}; this rule is skipped")
     return out
+
+
+def _parse_rule(entry: Any, prefix: str) -> Rule:
+    if not isinstance(entry, dict):
+        raise RuleValidationError(f"{prefix} must be a table")
+
+    known = {"name", "match", "apply", "context"}
+    unknown = set(entry.keys()) - known
+    if unknown:
+        raise RuleValidationError(f"{prefix}: unknown keys {sorted(unknown)!r}")
+
+    name = opt_str(
+        entry, "name", prefix, error=RuleValidationError, empty_error=EmptyNameError
+    )
+
+    if "match" not in entry:
+        raise RuleValidationError(f"{prefix}: missing 'match'")
+    try:
+        pattern = parse_match(entry["match"], f"{prefix}.match")
+    except MatchValidationError as exc:
+        raise RuleValidationError(str(exc)) from exc
+    if pattern.is_unscoped():
+        raise RuleValidationError(
+            f"{prefix}.match: empty match blocks are rejected — set "
+            "catch_all = true if you really want to match every window "
+            "(see docs/07-rules-engine.md §Validation)"
+        )
+
+    if "apply" not in entry:
+        raise RuleValidationError(f"{prefix}: missing 'apply'")
+    try:
+        action = parse_action(entry["apply"], f"{prefix}.apply")
+    except ActionValidationError as exc:
+        raise RuleValidationError(str(exc)) from exc
+
+    context = _parse_context(entry.get("context"), f"{prefix}.context")
+    return Rule(name=name, match=pattern, apply=action, context=context)
 
 
 def _parse_context(raw: Any, prefix: str) -> Context:
@@ -128,18 +140,12 @@ def _parse_context(raw: Any, prefix: str) -> Context:
             f"{prefix}: unknown keys {sorted(unknown)!r}"
         )
 
-    profile = raw.get("profile")
-    if profile is not None and not isinstance(profile, str):
-        raise RuleValidationError(
-            f"{prefix}.profile must be a string "
-            f"(got {type(profile).__name__})"
-        )
-    layout = raw.get("layout")
-    if layout is not None and not isinstance(layout, str):
-        raise RuleValidationError(
-            f"{prefix}.layout must be a string "
-            f"(got {type(layout).__name__})"
-        )
+    profile = opt_str(
+        raw, "profile", prefix, error=RuleValidationError, empty_error=EmptyNameError
+    )
+    layout = opt_str(
+        raw, "layout", prefix, error=RuleValidationError, empty_error=EmptyNameError
+    )
     desktop = raw.get("desktop")
     if desktop is not None:
         if isinstance(desktop, bool) or not isinstance(desktop, int):

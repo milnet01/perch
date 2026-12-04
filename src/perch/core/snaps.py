@@ -17,6 +17,7 @@ from .actions import (
     parse_geometry_dict,
     parse_monitor,
 )
+from .matching import opt_str
 
 
 class SnapValidationError(ValueError):
@@ -67,14 +68,7 @@ def parse_snaps(raw: dict[str, dict[str, Any]]) -> dict[str, SnapPreset]:
         except ActionValidationError as exc:
             raise SnapValidationError(str(exc)) from exc
 
-        hotkey = entry.get("hotkey")
-        if hotkey is not None and not isinstance(hotkey, str):
-            raise SnapValidationError(
-                f"{prefix}.hotkey must be a string "
-                f"(got {type(hotkey).__name__})"
-            )
-        if hotkey == "":
-            raise SnapValidationError(f"{prefix}.hotkey must not be empty")
+        hotkey = opt_str(entry, "hotkey", prefix, error=SnapValidationError)
 
         out[name] = SnapPreset(
             name=name,

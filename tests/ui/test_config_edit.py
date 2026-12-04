@@ -421,11 +421,11 @@ def test_add_profile_rejects_duplicate_topology() -> None:
         )
 
 
-def test_rename_profile_changes_name_in_place() -> None:
+def test_renaming_a_profile_changes_its_name_in_place() -> None:
     doc = _profile_doc()
-    from perch.config.edit import rename_profile
+    from perch.config.edit import set_profile_field
 
-    rename_profile(doc, 0, "Mobile")
+    set_profile_field(doc, 0, "name", "Mobile")
     out = tomlkit.dumps(doc)
     assert "Mobile" in out
     assert "Laptop only" not in out

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING
 
 import pytest
 
 from perch.backend.types import WindowType
-from perch.core.matching import MatchPattern
+from perch.core.matching import MatchPattern, compile_title
 from perch.ui.widgets.match_editor import MatchEditor
 
 if TYPE_CHECKING:
@@ -28,7 +27,7 @@ def test_set_pattern_populates_every_field(qtbot: QtBot) -> None:
     pattern = MatchPattern(
         app_id="firefox",
         wm_class="Firefox*",
-        title=re.compile(r"Mozilla.*"),
+        title=compile_title(r"Mozilla.*"),
         pid=1234,
         types=(WindowType.NORMAL, WindowType.DIALOG),
         catch_all=False,

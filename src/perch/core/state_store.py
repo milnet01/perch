@@ -231,8 +231,9 @@ class StateStore:
         self._write_lock = asyncio.Lock()
         # Set by close(); a change after it schedules nothing.
         self._closed: bool = False
-        # Latched by load() when the on-disk file is from a newer Perch.
-        # While set, flush() is a no-op so the newer file is preserved.
+        # Latched by load() when the on-disk file is from a newer Perch or
+        # cannot be migrated to this one. While set, flush() is a no-op so
+        # that file is preserved.
         self._read_only: bool = False
         # False while state.json is a file that did not load: rotating it
         # would put it over the good .bak the store was loaded from.
@@ -248,10 +249,10 @@ class StateStore:
         A missing file is normal on first run — the store stays empty and
         the next flush creates ``state.json``.
 
-        A file whose ``schema_version`` is newer than this build latches the
-        store read-only instead: the state is empty, but nothing is written
-        back, so a user who rolls Perch back and forward again still has
-        their remembered geometry.
+        A file whose ``schema_version`` is newer than this build, or that no
+        registered migration brings up to it, latches the store read-only:
+        the state is empty, but nothing is written back, so a user who rolls
+        Perch back and forward again still has their remembered geometry.
         """
         for candidate, label in (
             (self.path, "state.json"),
@@ -275,7 +276,7 @@ class StateStore:
                 self._read_only = True
                 log.error(
                     "%s: %s — running with empty state and writing nothing, "
-                    "so the newer file is left intact",
+                    "so the file this build cannot read is left intact",
                     label,
                     exc,
                 )

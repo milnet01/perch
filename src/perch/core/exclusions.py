@@ -70,7 +70,7 @@ def parse_user_exclusions(raw: list[dict[str, Any]]) -> list[MatchPattern]:
             pattern = parse_match(entry, prefix)
         except MatchValidationError as exc:
             raise ExclusionValidationError(str(exc)) from exc
-        if pattern.is_empty() and not pattern.catch_all:
+        if pattern.is_unscoped():
             raise ExclusionValidationError(
                 f"{prefix}: exclusion pattern must specify at least one "
                 "match field (an empty exclusion would ignore every window)"

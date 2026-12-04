@@ -455,3 +455,23 @@ def test_a_monitor_only_rule_for_the_current_output_sends_no_geometry(
     )
     assert placement.monitor == "DP-1"
     assert placement.geometry is None
+
+
+def test_a_user_snap_shadows_a_builtin_used_as_a_geometry_preset(
+    outputs: list[OutputInfo],
+) -> None:
+    """PERC-0135: geometry = "left-half" and snap = "left-half" must agree.
+    A user preset under [snaps] with a built-in's name replaces the built-in
+    for both, as snaps.py promises."""
+    snaps = {
+        "left-half": SnapPreset(
+            name="left-half",
+            geometry=PercentGeometry(0.0, 0.0, 0.25, 1.0),
+        )
+    }
+    by_geometry = resolve_action(
+        ApplyAction(geometry=PresetGeometry(name="left-half")), _w(), outputs, snaps
+    )
+    by_snap = resolve_action(ApplyAction(snap="left-half"), _w(), outputs, snaps)
+    assert by_geometry.geometry == Geometry(0, 0, 640, 1400)
+    assert by_geometry.geometry == by_snap.geometry

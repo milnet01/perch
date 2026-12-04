@@ -174,3 +174,45 @@ def test_unknown_top_level_table_is_rejected() -> None:
     """
     with pytest.raises(SchemaError, match="unknown top-level"):
         validate({"rule": [{"match": {"app_id": "firefox"}}]})
+
+
+# ── PERC-0161: an empty name skips its entry with a warning ────────────────
+_RULE = {"match": {"app_id": "firefox"}, "apply": {"geometry": "maximize"}}
+
+
+@pytest.mark.parametrize(
+    ("bad", "field"),
+    [
+        ({"name": ""}, "name"),
+        ({"context": {"profile": ""}}, "context.profile"),
+        ({"context": {"layout": ""}}, "context.layout"),
+    ],
+)
+def test_a_rule_with_an_empty_name_is_skipped_with_a_warning(
+    bad: dict[str, object], field: str
+) -> None:
+    """User decision 2026-11-30: an empty name is a warning, not a load
+    failure. Only that rule is skipped; the rest of the file loads."""
+    config = validate({"rules": [{**_RULE, **bad}, {**_RULE, "name": "kept"}]})
+    assert [r.name for r in config.rules] == ["kept"]
+    assert len(config.warnings) == 1
+    assert f"[[rules]][0].{field} must not be empty" in config.warnings[0]
+
+
+def test_a_profile_with_an_empty_default_layout_is_skipped_with_a_warning() -> None:
+    config = validate(
+        {
+            "profiles": [
+                {"name": "Laptop", "topology": "eDP-1:1920x1200@0,0", "default_layout": ""},
+                {"name": "Desk", "topology": "DP-1:2560x1440@0,0"},
+            ]
+        }
+    )
+    assert [p.name for p in config.profiles] == ["Desk"]
+    assert len(config.warnings) == 1
+    assert "default_layout must not be empty" in config.warnings[0]
+    assert "Laptop" in config.warnings[0]
+
+
+def test_a_clean_config_has_no_warnings() -> None:
+    assert validate({"rules": [_RULE]}).warnings == []

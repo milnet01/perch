@@ -47,7 +47,8 @@ class ApplyActionDecision:
     """Apply the named rule's / layout's action to this window."""
 
     action: ApplyAction
-    source: str  # "rule:<name>" | "rule:<index>" | "layout:<name>"
+    source: str  # "rule:<name>" | "rule:[<index>]" | "layout:<name>"; for logs
+    from_layout: bool  # the active layout's entry, not a [[rules]] entry
 
 
 Decision = Ignore | RestoreLastSeen | ApplyActionDecision
@@ -94,7 +95,7 @@ def evaluate(
             continue
         if match_window(rule.match, window):
             return ApplyActionDecision(
-                action=rule.apply, source=_rule_source(rule, i)
+                action=rule.apply, source=_rule_source(rule, i), from_layout=False
             )
 
     if active_layout is not None:
@@ -106,6 +107,7 @@ def evaluate(
             return ApplyActionDecision(
                 action=active_layout.windows[index].apply,
                 source=f"layout:{active_layout.name}",
+                from_layout=True,
             )
 
     if (
