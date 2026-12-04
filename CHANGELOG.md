@@ -67,6 +67,37 @@ Sections under each release are populated on a best-effort basis — empty secti
   A rule with an empty name, profile or layout, or a profile with an
   empty default layout, is skipped with a warning in the log. Everything
   else in the file still loads.
+- **A KWin hiccup no longer stops a layout part-way in silence** (PERC-0190)
+  If KWin hangs or restarts while Perch is moving windows, each failed
+  move is reported in the log as a lost connection.
+- **A new monitor is reported once, before the windows on it** (PERC-0191)
+  Plugging in a monitor could be reported twice, or missed, so the
+  wrong monitor profile could be chosen.
+- **Perch reconnects when its helper inside KWin stops answering** (PERC-0192)
+  Before, Perch kept saying it was connected while nothing moved.
+- **Short-lived windows leave no ghost entries on Plasma** (PERC-0193)
+  A splash screen that closed at once could still be reported as open.
+  Apps that name themselves late are restored as soon as they do,
+  rather than a second later.
+- **Perch refuses to start its KWin support on Plasma 5** (PERC-0051)
+  It needs Plasma 6, as the manual says, and now says so instead of
+  failing in odd ways.
+- **A failed step in a multi-step window move is reported**
+  Moving a window to another desktop and position at once reported
+  success even when one step failed.
+
+### Security
+
+- **Perch and its KWin helper accept only each other** (PERC-0186)
+  Another program on your desktop could pretend to be Perch's helper
+  inside KWin, or take Perch's place after it quit and receive window
+  titles. Window titles are also kept out of error messages.
+
+### Performance
+
+- **Less work while you drag windows or switch desktops on Plasma** (PERC-0230)
+  A drag no longer makes a new timer for every frame, a burst of title
+  changes sends one report, and switching desktops sends nothing.
 
 ### Changed
 

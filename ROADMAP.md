@@ -92,7 +92,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-debt-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0186] **Make Perch and its KWin script accept only each other, and keep window titles out of the log.**
+- ✅ [PERC-0186] **Make Perch and its KWin script accept only each other, and keep window titles out of the log.**
   MEDIUM (calibrated). service.py:264 ScriptReady pins whoever calls
   first; export() runs before the script loads and reset_script_sender()
   reopens the gap after each KWin restart. Remedy: accept only the
@@ -103,6 +103,11 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   CommandDone payload and backend.py:414/:437 put result!r (titles) into
   BackendError text; no handler-level redaction exists - use
   redact_payload. Records: review-code lanes 05, 07.
+  Shipped 2026-12-04 (b051a37): the service accepts only org.kde.KWin's
+  current owner (live probe: the script's calls come from KWin's own
+  connection) and follows it across restarts; the script sends to Perch's
+  unique name, looked up at start. Error text and the CommandDone log carry
+  no replies.
   **Layman:** Another program on your desktop could pretend to be Perch's KWin helper, or listen to the window titles it sends.
   Kind: security.
   Source: review-codebase-2026-11-30.
@@ -762,7 +767,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0190] **Keep KWin backend errors inside the backend error family.**
+- ✅ [PERC-0190] **Keep KWin backend errors inside the backend error family.**
   HIGH. backend.py:374 unwrap_ok raises CommandError (RuntimeError) from
   list_windows/get_active_window/list_outputs; service.py:165 raises
   builtin TimeoutError; decode_window_info KeyError/ValueError/TypeError
@@ -771,12 +776,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   CancelledError: use set_exception(BackendDisconnected). backend.py:714
   _reconcile_outputs misses TimeoutError. Remedy: one _call() helper
   mapping all three. Records: review-code lane 05, readability §3.
+  Shipped 2026-12-04 (b051a37): one _call() path; timeouts, refusals,
+  malformed windows/outputs and a lost script all raise BackendError types
+  (BackendDisconnected on KWin loss).
   **Layman:** If KWin hangs or restarts, a layout or snap in progress could silently stop part-way.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0191] **KWin: diff outputs in one place and send output events before window events that name them.**
+- ✅ [PERC-0191] **KWin: diff outputs in one place and send output events before window events that name them.**
   MEDIUM. backend.py:711 each _reconcile_outputs snapshots self._outputs,
   which every list_outputs call (also set_geometry :513) rewrites: two
   quick OutputsChanged emit output_added twice, or a refresh in between
@@ -785,12 +793,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   against docs/03 §Event ordering. Remedy: one coalescing reconcile
   diffing against a last-emitted map; hold window events naming an
   unknown output. Records: review-code lane 05.
+  Shipped 2026-12-04 (b051a37): one coalescing reconcile diffing against
+  the last-announced outputs; window events naming an unannounced output
+  are held until it is announced.
   **Layman:** Plugging in a monitor could be missed or reported twice, so the wrong profile might be chosen.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0192] **Notice when the KWin script stops polling while KWin stays up, and reload it.**
+- ✅ [PERC-0192] **Notice when the KWin script stops polling while KWin stays up, and reload it.**
   MEDIUM. Only an org.kde.KWin owner change is watched (backend.py:263).
   main.js:423 re-arms the long poll only inside the success callback;
   if KWin's callDBus skips the callback on an error reply (unverified),
@@ -798,12 +809,16 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   queue then grows unbounded. Remedy: Python treats no PollCommand
   within POLL_CEILING_SECONDS + margin as lost and reloads; script-side
   watchdog timer re-polls. Records: review-code lanes 05, 07.
+  Shipped 2026-12-04 (b051a37). Probed: KWin runs no callback on an error
+  reply, so the risk was real. The script re-polls after POLL_WATCHDOG_MS;
+  Python reloads a script with no PollCommand for POLL_WATCHDOG_S; queued
+  commands are dropped with the lost script.
   **Layman:** If Perch's helper inside KWin stops, Perch keeps saying it is connected while nothing works.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0193] **KWin script: no events for a window after it closes, and report late app ids as soon as they arrive.**
+- ✅ [PERC-0193] **KWin script: no events for a window after it closes, and report late app ids as soon as they arrive.**
   MEDIUM. main.js:131 WM_CLASS retry sends WindowAdded even if the
   window closed; :155 pending geometry timer fires after WindowRemoved
   (emitWindowRemoved :138 does not stop it). :130 fixed 1000 ms wait,
@@ -812,12 +827,17 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   early GC; owner unverified). :430 empty batch [] reported malformed.
   Python on_window_geometry_changed emits for unseen ids. Records:
   review-code lanes 07, p4; readability §3.
+  Shipped 2026-12-04 (b051a37): per-window records in main.js (nothing
+  before WindowAdded or after WindowRemoved, late app ids within
+  WM_CLASS_POLL_MS, timers kept referenced), empty batch ok; Python drops
+  reports for closed ids. Proved in the new Node harness
+  (tests/backend/kwin/js/harness.mjs).
   **Layman:** Short-lived windows like splash screens can leave ghost entries, and some apps are restored a second late.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0194] **KWin backend loose ends: stop() keeps the bus name, a stale window cache, and a command lost to an invalidated poll.**
+- ✅ [PERC-0194] **KWin backend loose ends: stop() keeps the bus name, a stale window cache, and a command lost to an invalidated poll.**
   LOW. backend.py:315 stop() never releases the bus name (docs/05
   §Lifecycle 2c). :766 same-process restart counts as success but the
   name stays on the old connection; the PID compare never matches in
@@ -826,6 +846,9 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   backend.py:680 _windows not cleared on KWin loss/reload, and
   list_windows (:376) never prunes. Records: review-code lanes 05, p3;
   readability §3.
+  Shipped 2026-12-04 (b051a37): stop() releases the bus name and the PID
+  compare is gone; a command meeting an invalidation is requeued; the
+  window cache is replaced by list_windows and cleared on KWin loss.
   **Layman:** Small internal leftovers that could make a restarted connection misbehave.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1528,7 +1551,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: hyprland, sway, mutter.
 
-- 📋 [PERC-0230] **Measure, then cut the KWin path's per-event and idle work.**
+- ✅ [PERC-0230] **Measure, then cut the KWin path's per-event and idle work.**
   Unmeasured; measure first (py-spy, heaptrack on kwin_wayland).
   main.js:155 new QTimer per drag frame; :174 findWindow scans the
   whole list per op; :164 properties undebounced, full snapshot per
@@ -1538,6 +1561,15 @@ the promise.
   deduped; :773 subscribes to all NameOwnerChanged; :513 extra round
   trip; service.py:287 one command per poll cycle; backend/__init__.py
   :99 imports every backend to probe. Records: review-code p3, p4.
+  Shipped 2026-12-04 (b051a37), measured by counts: a 20-frame drag made
+  20 QTimers, now 0 new (one per window); 10 title changes sent 10
+  reports, now 1; a desktop switch sent OutputsChanged and a discarded
+  queryOutputs, now nothing; repeated property reports dropped. Left as
+  is, measured: NameOwnerChanged arrives about once a second on this
+  desktop (36 in 30 s, 2026-12-04); probing backends at start costs about
+  75 ms once (kwin 48 ms, x11 25 ms imports); one command per poll costs a
+  round trip of p50 138 us (SPIKE_RESULTS.md); the set_geometry refresh
+  runs only for an unknown monitor. findWindow's scan was not measured.
   **Layman:** Perch and KWin may do more work than needed while you drag windows or switch desktops.
   Kind: optimize.
   Source: review-codebase-2026-11-30.
@@ -1779,7 +1811,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: app.
 
-- 📋 [PERC-0232] **KWin backend: fix the wrong cache comment and stale docstrings, and fold the copied blocks.**
+- ✅ [PERC-0232] **KWin backend: fix the wrong cache comment and stale docstrings, and fold the copied blocks.**
   Confirmed. HIGH: backend.py:165 '_windows rebuilt every query' false
   (never rebuilt; get_window never reads it). scripting.py:79
   install_and_run_script installs nothing, plugin_id gets the load name;
@@ -1789,6 +1821,10 @@ the promise.
   scripting.py:101; backend.py:3, :796, :148; kwin/__init__.py:24;
   install.py:151/:164; protocol.py:37 preplace; main.js:104 resizeable,
   :252 history, :144, :99. Records: readability lanes 05, 07.
+  Shipped 2026-12-04 (b051a37): every listed stale comment fixed; copies
+  folded (_load_script, _call, _decode_window, _deliver, _read_kplugin);
+  load_and_run_script renamed; the ignored preplace option, unwrap_ok and
+  CommandError removed.
   **Layman:** Tidying so a future change to the KDE support is not misled by wrong notes in the code.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
@@ -3189,6 +3225,12 @@ Goal: fewer first-run support tickets; the config is safe.
     windows and outputs; mock.py MockBackend starts empty.
   - Item (3) of the earlier 2026-11-30 note (docs/06:8 Hyprland) is now
     tracked by PERC-0229.
+  2026-12-04 (b051a37, batch 5): code side done -- KDE_SESSION_VERSION
+  below 6 is refused (test_plasma_5_is_refused). Also settled in docs/05
+  with that change: item (1) Outputs() now says queryOutputs; Lifecycle 1a
+  and 1d match the code; the leftover about currentDesktopChanged is moot
+  (the script no longer sends OutputsChanged on a desktop switch). Still
+  open on the doc side: the rest of this item.
   **Layman:** The manual describes things the code does not do, and vice versa.
   Kind: doc-fix.
   Source: review-code 2026-08-31 (all ten lanes).
