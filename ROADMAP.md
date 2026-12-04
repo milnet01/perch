@@ -44,13 +44,16 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
 
 ### Security
 
-- 📋 [PERC-0153] **Open state.json's temp file without following links, and create its folder private.**
+- ✅ [PERC-0153] **Open state.json's temp file without following links, and create its folder private.**
   MEDIUM/LOW. core/state_store.py _write_atomically: tmp.write_text follows a
   symlink planted at state.json.tmp (docs/security-standards.md §Config and
   state handling says O_NOFOLLOW; config/writer.py:64-71 does it), and
   mkdir uses the umask default, not 0700 via paths.ensure_dir. Fix:
   os.open(O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW, 0o600); paths.ensure_dir.
   Records: review-code 01.
+  Shipped 2026-12-04: StateStore writes through
+  config.writer.atomic_write (O_NOFOLLOW, 0600) into a folder made by
+  paths.ensure_dir (0700).
   **Layman:** Perch's memory file is written less carefully than its settings file, against what its security notes promise.
   Kind: security.
   Source: review-codebase-2026-11-30.
@@ -260,7 +263,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0128] **Remember which rule or layout last placed each window, so a title change does not pull it back.**
+- ✅ [PERC-0128] **Remember which rule or layout last placed each window, so a title change does not pull it back.**
   HIGH. core/reducer.py `_evaluate_all_open_windows` never sets
   `_applied_source` (only handle_window_opened does), so the next title
   change re-applies the layout; a contested-entry loser gets the entry and
@@ -270,23 +273,28 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   losers); pop only on close. Breaks docs/07 §Reactive evaluation, docs/09
   §Apply semantics step 2. Regression tests in tests/core/test_reducer.py.
   Records: review-code 01 (H + M).
+  Shipped 2026-12-04: an apply pass records the source it applied,
+  and a contested entry's loser is recorded under the layout; a
+  change matching nothing keeps the remembered source.
   **Layman:** After you pick a layout or reapply rules, switching a browser tab can yank windows back, even onto each other.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0129] **Choosing a layout, or (none), moves only that layout's windows.**
+- ✅ [PERC-0129] **Choosing a layout, or (none), moves only that layout's windows.**
   MEDIUM. core/reducer.py activate_layout -> reapply() re-evaluates every
   window with USER_TRIGGER (rules + last-seen). docs/09:70-71: "(none) — no
   windows are moved"; "others are not touched". Fix: on activation execute
   only decisions whose source is layout:<name>; on (none) execute nothing.
   Records: review-code 01.
+  Shipped 2026-12-04: activate_layout carries out only decisions
+  from layout:<name>; (none) runs no pass.
   **Layman:** Picking "(none)" or a layout from the tray also re-runs every rule and restore, moving windows the layout does not cover.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0130] **Run one apply pass at a time and finish a pass a monitor change interrupts.**
+- ✅ [PERC-0130] **Run one apply pass at a time and finish a pass a monitor change interrupts.**
   MEDIUM x3, core/reducer.py. (a) recompute_topology stores _topology_key
   before `await self.reapply()`; a later output event cancels the task
   mid-pass and the replacement returns early (same key), so the pass never
@@ -297,35 +305,43 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   secondary, and _windows leaks. Fix: one pass task at a time, local skipped
   list, store key after the pass, skip ids closed during the pass.
   Records: review-code 01 (3 M), perf p1 PQ2.
+  Shipped 2026-12-04: passes serialised by a lock; skipped list per
+  pass; _topology_settled makes a replacement run after a cancelled
+  pass; ids closed mid-pass are skipped and not re-inserted.
   **Layman:** Docking or undocking while windows are being placed can leave them half-arranged, or make Perch forget an app's windows until restart.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0131] **Expire Perch's own geometry echo so a later user move is not dropped.**
+- ✅ [PERC-0131] **Expire Perch's own geometry echo so a later user move is not dropped.**
   MEDIUM. core/reducer.py _set_geometry_safe arms _expected_geometry; it is
   consumed only by an exactly-equal geometry_changed (~:265). A set to the
   current geometry sends no echo, so it stays armed and the user's later
   restore to that rectangle is dropped. Fix: clear the expectation on the
   first geometry_changed for that window, matching or not (or after a
   timeout). docs/07 §Feedback-loop prevention. Records: review-code 01.
+  Shipped 2026-12-04: the expectation is popped on the next
+  geometry_changed for the window, matching or not.
   **Layman:** Sometimes Perch ignores you putting a window back to its old size and reopens it maximised.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0132] **Stop two state.json writes running at once at shutdown.**
+- ✅ [PERC-0132] **Stop two state.json writes running at once at shutdown.**
   MEDIUM. core/state_store.py flush runs _write_atomically in a thread;
   Reducer.stop() calls flush() without awaiting or cancelling the debounced
   _flush_task. Both share state.json.tmp, so an interleaving leaves no
   state.json and a corrupt .bak. Fix: asyncio.Lock around flush; stop()
   awaits/cancels _flush_task first. Records: review-code 01.
+  Shipped 2026-12-04: flush holds a write lock; the debounced write
+  is shielded; StateStore.close() cancels a sleeping write, waits for a
+  running one and writes; Reducer.stop() calls it.
   **Layman:** Quitting at the wrong moment can wipe every remembered window position, backup included.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0133] **Make a damaged state.json fall back to its backup in every case, and keep the backup good.**
+- ✅ [PERC-0133] **Make a damaged state.json fall back to its backup in every case, and keep the backup good.**
   core/state_store.py load(): (M) non-UTF-8 file raises UnicodeDecodeError,
   not caught (~:244), so .bak is skipped and the next flush rotates the bad
   file over it; (L) non-string last_seen raises TypeError in _evict_stale;
@@ -335,12 +351,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   rotates the corrupt primary over the good .bak. Fix: catch ValueError and
   TypeError, type-check records, treat <1 as malformed, skip rotation after
   fallback. docs/02 §Atomic writes. Records: review-code 01, readability 01.
+  Shipped 2026-12-04: ValueError/TypeError caught; record fields and
+  active names type-checked (bool refused as int); schema_version < 1
+  is damage; no rotation after a .bak fallback until a good write.
   **Layman:** A damaged memory file can make Perch forget everything and then overwrite the good backup.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0134] **Save the active profile and layout promptly whenever they change.**
+- ✅ [PERC-0134] **Save the active profile and layout promptly whenever they change.**
   LOW. core/reducer.py copies active names into the store at four sites
   (start, recompute_topology, activate_layout, set_config) and they drifted:
   only two call mark_dirty(), so set_config's change waits for an unrelated
@@ -348,6 +367,8 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   (docs/02 §Retention says it schedules one). Fix: one private sync method
   that calls mark_dirty(); call mark_dirty() on eviction.
   Records: readability 01 (M + lead), review-code 01 (L).
+  Shipped 2026-12-04: one Reducer._save_active(); set_active and
+  eviction at load call mark_dirty().
   **Layman:** After editing settings, the active layout may not be saved until Perch quits.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1410,7 +1431,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0155] **Make an apply pass linear in open windows.**
+- ✅ [PERC-0155] **Make an apply pass linear in open windows.**
   core/reducer.py: _is_first_of_app scans windows per window, twice per
   pass (N^2, ~:232); has_last_seen (incl. that scan) is computed before
   evaluate and discarded on CHANGED or a rule/layout match (~:192);
@@ -1419,6 +1440,11 @@ the promise.
   reversed. Rename has_last_seen (it means record AND first of app) in
   reducer and engine. UNMEASURED. Records: perf p1 (M, L, L), readability 01
   (Q3).
+  Shipped 2026-12-04: first-of-app computed once per pass;
+  layout_entry_index scans from the end; has_last_seen renamed
+  owns_last_seen. A test bounds compute_identity calls per pass
+  (200 windows: 40800 calls before, linear after). Wall time not
+  measured.
   **Layman:** Docking a laptop with many windows open makes Perch pause the desktop longer than it needs to.
   Kind: perf.
   Source: review-codebase-2026-11-30.

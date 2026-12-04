@@ -26,6 +26,29 @@ Sections under each release are populated on a best-effort basis — empty secti
   A save that could not write the whole file fails and leaves the old
   file in place. A save that did land is no longer reported as failed.
 - **Layouts written on one line can be edited in Settings** (PERC-0150)
+- **A browser tab switch no longer pulls a window back** (PERC-0128)
+  After choosing a layout or reapplying rules, a title change could put
+  a window you had moved back in place, or drop it on top of another
+  window. Switching away from a tab and back did the same.
+- **Choosing a layout moves only that layout's windows** (PERC-0129)
+  Choosing a layout, or "(none)", from the tray also re-ran every rule
+  and restore. Now a layout moves only the windows it lists, and
+  "(none)" moves nothing.
+- **Docking or undocking mid-arrangement finishes the job** (PERC-0130)
+  A monitor change while Perch was placing windows could leave them
+  half-arranged, or make Perch forget an app's windows until restart.
+- **Putting a window back where Perch placed it is remembered** (PERC-0131)
+- **Quitting at the wrong moment can no longer wipe remembered positions** (PERC-0132)
+  Two saves of the memory file could run at once at shutdown and leave
+  neither the file nor its backup usable.
+- **A damaged memory file falls back to its backup** (PERC-0133)
+  Some kinds of damage made Perch forget every window, then overwrite
+  the good backup on its next save.
+- **The active layout is saved as soon as it changes** (PERC-0134)
+- **The memory file is written as carefully as the settings file** (PERC-0153)
+  Its folder is private to your account, and a link planted at its
+  temporary name cannot redirect the write.
+- **Placing many windows at once is faster** (PERC-0155)
 
 ### Changed
 
