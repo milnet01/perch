@@ -49,6 +49,24 @@ Sections under each release are populated on a best-effort basis — empty secti
   Its folder is private to your account, and a link planted at its
   temporary name cannot redirect the write.
 - **Placing many windows at once is faster** (PERC-0155)
+- **Your own snap preset with a built-in's name is used everywhere** (PERC-0135)
+  A preset under `[snaps]` named, say, `left-half` was used by
+  `snap = "left-half"` but ignored by `geometry = "left-half"`.
+- **Some title rules no longer break window matching** (PERC-0136)
+  A title pattern starting with `(?a)`, such as `(?a)x[[]`, failed on
+  every window event. Patterns are now checked and searched by the same
+  rules.
+- **A blank title in a rule is refused** (PERC-0137)
+  `title = ""` used to apply the rule to every window.
+- **A misspelled key in a monitor profile's override is refused** (PERC-0138)
+  It used to turn the override off without a word.
+- **A slow title pattern costs its delay only once per title** (PERC-0154)
+  A pattern that ran out of time on a title is not searched again for
+  that title, so the desktop does not stutter on every event.
+- **An empty name skips one entry, not the whole file** (PERC-0161)
+  A rule with an empty name, profile or layout, or a profile with an
+  empty default layout, is skipped with a warning in the log. Everything
+  else in the file still loads.
 
 ### Changed
 

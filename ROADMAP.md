@@ -374,19 +374,20 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0135] **Let a user snap preset that reuses a built-in name win everywhere.**
+- ✅ [PERC-0135] **Let a user snap preset that reuses a built-in name win everywhere.**
   core/resolver.py:186 _resolve_preset_reference checks BUILTIN_PRESETS
   first; _resolve_snap (~:305) checks the user's [snaps] first, as snaps.py
   promises ("can shadow"). So geometry = "left-half" uses the built-in and
   snap = "left-half" the user's. Fix: one lookup, user first, used by both;
   regression test in tests/core/test_resolver.py. Records: readability 01
   (HIGH), confirmed by orchestrator.
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** A snap you define with a built-in name like left-half is used by one setting and ignored by another.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0136] **Search title patterns with the same rules they were checked with.**
+- ✅ [PERC-0136] **Search title patterns with the same rules they were checked with.**
   MEDIUM. core/matching.py _bounded passes re flags to regex.compile; re.ASCII
   (256) is regex.VERSION1. Probed: "(?a)[[]" compiles with re, raises
   regex.error under regex; _title_matches catches only TimeoutError. Fix: map
@@ -394,27 +395,30 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   it on MatchPattern (also ends the 256-entry LRU thrash past 256 patterns,
   perf P3, and the unexplained UNICODE mask comment). Records: review-code 02,
   perf p1, readability 02.
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** Some valid-looking title rules can crash matching on every window event.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0137] **Reject an empty title pattern instead of matching every window.**
+- ✅ [PERC-0137] **Reject an empty title pattern instead of matching every window.**
   MEDIUM. core/matching.py _parse_title accepts ""; is_empty() is then false,
   so match = { title = "" } bypasses the catch_all guard (rules.py:96,
   layouts.py:147) and matches all windows. docs/07 §Validation rejects "".
   Fix: raise "<prefix>.title must not be empty". Records: review-code 02.
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** A blank title in a rule silently applies that rule to every window.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0138] **Reject misspelled keys in profile overrides.**
+- ✅ [PERC-0138] **Reject misspelled keys in profile overrides.**
   core/profiles.py _parse_override has no unknown-key check (e.g. window for
   windows gives an empty override); parse_profiles checks unknown keys only
   after parsing every field. Fix: known = {layout, windows} check, and move
   parse_profiles' check to the top like the sibling parsers.
   Records: review-code 02 (raw M), readability 02 (Q5).
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** A typo in a monitor profile's override silently turns the override off.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1180,6 +1184,8 @@ the promise.
   naming the error (dialog needs a banner slot), keep the bad file.
   Core is __main__/app plus dialog, so area D files it whole; the
   loader is unchanged. Records: verify-delivery.
+  2026-12-04: the banner should also list Config.warnings, the entries
+  skipped at load for an empty name (PERC-0161).
   **Layman:** If your settings file gets damaged, Perch will open and tell you what is wrong instead of silently failing to start.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
@@ -1380,6 +1386,9 @@ the promise.
   Fix: a bus config with no service directories, or reap the activated
   services at teardown; then prove no process with the run's bus
   address survives it. Batch 17.
+  2026-12-04: seen again. A live-KWin test run left
+  xdg-desktop-portal-kde and ksecretd running after pytest exited; they
+  held the runner's stdout pipe open, so a piped command never finished.
   **Layman:** Each run of the KDE tests leaves two background programs running until you log out.
   Kind: test.
   Source: review-test-2026-11-30.
@@ -1419,13 +1428,14 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0154] **Stop a slow title pattern costing 50 ms again on every window event.**
+- ✅ [PERC-0154] **Stop a slow title pattern costing 50 ms again on every window event.**
   core/matching.py ~:169: a timed-out search caches only the warning, so the
   same pattern burns 50 ms per title event and per window in an apply pass;
   no total budget per evaluation. Remedies differed: disabling the pattern
   changes what it matches; memoise (pattern, title) -> timed out, or cap per
   evaluation. UNMEASURED; harness tests/core/test_engine_performance.py.
   Records: review-code 02 (L), perf p1 (M).
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** One badly written title rule can make the desktop stutter each time a window title changes.
   Kind: perf.
   Source: review-codebase-2026-11-30.
@@ -1455,6 +1465,10 @@ the promise.
   trips per window in series. Decision after measuring (dbus-monitor during a
   reapply): asyncio.gather per-window _execute needs _remember order and the
   abort-on-topology rule kept (PERC-0130). Large effort. Records: perf p1.
+  2026-12-04: measurement not taken. A headless run against the private
+  test KWin hung: it left xdg-desktop-portal-kde and ksecretd running on
+  the private bus, holding the output pipe (PERC-0237), and the result
+  was lost. Measure after PERC-0237 is fixed. Stays considered.
   **Layman:** Placing many windows at once happens one window at a time, which may be slow on dock.
   Kind: perf.
   Source: review-codebase-2026-11-30.
@@ -1595,18 +1609,19 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0158] **Give a decision's origin a structured field instead of parsing "layout:" back out of a string.**
+- ✅ [PERC-0158] **Give a decision's origin a structured field instead of parsing "layout:" back out of a string.**
   MEDIUM. engine.py builds ApplyActionDecision.source as free text;
   reducer.py reads it back with startswith("layout:") in
   _layout_entry_losers and _execute. Add a kind field, keep the string for
   logs. Also engine.py:50 comment says rule:<index>; _rule_source makes
   rule:[<index>]. Records: readability 01 (M, L).
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** Tidy how Perch tracks where a placement came from, so a small change cannot quietly break layouts.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0159] **Correct the misleading comments and names in the core engine files.**
+- ✅ [PERC-0159] **Correct the misleading comments and names in the core engine files.**
   LOW/MEDIUM, readability 01, all confirmed: reducer.py:5 calls the state
   store pure; :178 does not say why a paused decision is not recorded; :292
   hard-codes 300 ms (it is topology_debounce_seconds); :731 trampolines give
@@ -1615,12 +1630,13 @@ the promise.
   resolution lives in the reducer (it is resolver.py); actions._resolve_monitor
   clashes with resolver._resolve_monitor; actions.MONITOR_KEYWORDS (:106) has
   no reader (dead).
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** Several notes in Perch's core code describe it wrongly, which would mislead the next person to change it.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0160] **Share the layout and rule parsing pieces that are copied by hand, and fix their stale comments.**
+- ✅ [PERC-0160] **Share the layout and rule parsing pieces that are copied by hand, and fix their stale comments.**
   readability 02 + review-code 02, confirmed: the five action keys are
   hand-listed at layouts.py:133, :156 and actions.py:138 (M); the empty-match
   guard is copied at rules.py:96, layouts.py:147, exclusions.py:73,
@@ -1629,12 +1645,13 @@ the promise.
   preference is unimplemented (reducer does it) (L); layouts.py:130 calls the
   flat entry shape a "doc-sample convention" (L); profiles.py:59/:74 say
   sorted by output name, the code sorts whole segments (keep code; L).
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** Parts of the rule and layout checking are written out several times, so a future change could fix one copy and miss another.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0161] **Decide whether empty names in rules and profiles are errors, then read them through one helper.**
+- ✅ [PERC-0161] **Decide whether empty names in rules and profiles are errors, then read them through one helper.**
   readability 02 (M x2 + lead). The optional-string check is copied six
   times beside matching.opt_str (rules.py:84, :131-142, layouts.py:94-99,
   profiles.py:124-129, snaps.py:70-77) and copies disagree on "": rule name,
@@ -1644,12 +1661,15 @@ the promise.
   User decision 2026-11-30: an empty name is a warning, not a load
   failure. Skip only that entry, keep the rest of the file, and show the
   warning in Settings naming the entry.
+  Shipped in 1eb21f9 (2026-12-04). Core part: entry skipped, warning
+  logged and kept on Config.warnings. Showing it in Settings rides with
+  PERC-0114.
   **Layman:** A rule with an empty profile or layout name loads fine but can never fire, and nothing warns you.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0162] **Tidy the config package: derive the [general] key lists, delete dead code, and fix its docstrings.**
+- ✅ [PERC-0162] **Tidy the config package: derive the [general] key lists, delete dead code, and fix its docstrings.**
   readability 03 + review-code 03, confirmed: [general] keys hand-kept in
   five places (schema.py:96-120, dataclass, apply_general) and
   _GENERAL_BOOL_KEYS (edit.py:51) is dead and drifted (M; update the
@@ -1659,18 +1679,21 @@ the promise.
   wrong at edit.py:10, :20-21, :527, schema.py:5-14, loader.validate_text
   raises (L); schema.py:199 defaults absent version to current, loader.py:53
   to 1 (L, both records).
+  Shipped in 1eb21f9 (2026-12-04).
   **Layman:** Clean up Perch's settings code so adding a new setting needs one change instead of five.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0163] **Share one reorder helper across rules, exclusions and layout entries.**
+- ✅ [PERC-0163] **Share one reorder helper across rules, exclusions and layout entries.**
   MEDIUM. config/edit.py reorder_rules (107-121), reorder_exclusions
   (152-165), reorder_layout_entries (424-438) repeat validate, snapshot,
   delete-all, re-append; a past trivia fix is recorded on one. Extract
   _reorder_in_place. While there, time it at 100/500/1000 rules: del aot[0]
   n times may be quadratic (perf p2, L, UNMEASURED). Records: readability 03,
   perf p2.
+  Shipped in 1eb21f9 (2026-12-04). Measured linear: reorder of
+  100/500/1000 rules took 1.1/5.7/11.2 ms.
   **Layman:** Reordering rules is written three times; one shared piece would keep comments safe in all three.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
