@@ -44,8 +44,8 @@ describes the actual code as it ships; aspirational items are labelled as such.
   `core/state_store.py`). A crash or power loss during a write cannot corrupt the
   live file; the previous good copy always survives as `.bak`. A config the
   loader would reject is never written, and a current `config.toml` that does
-  not load is never rotated over `.bak`. The temp file is
-  opened `O_NOFOLLOW`: its name is predictable and its directory reachable, so
+  not load is never rotated over `.bak`; nor is a `state.json` that does not.
+  Both files' temp file is opened `O_NOFOLLOW`: its name is predictable and its directory reachable, so
   a symlink planted there would otherwise redirect the write. A symlinked
   *target* is resolved deliberately — that one is the supported dotfiles
   workflow.

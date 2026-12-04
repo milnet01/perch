@@ -1299,3 +1299,276 @@ async def test_a_title_change_that_matches_a_different_rule_applies_it(
 
     geom_calls = [args for n, args in backend.commands.entries if n == "set_geometry"]
     assert geom_calls == [("w1", Geometry(1280, 0, 1280, 1400), "DP-1", None)]
+
+
+# ── PERC-0128: the source an apply pass used is remembered ─────────────────
+_FIREFOX_LAYOUT = {
+    "layouts": {
+        "web": {
+            "windows": [
+                {"match": {"app_id": "firefox"}, "geometry": "left-half", "monitor": "DP-1"}
+            ],
+        }
+    }
+}
+
+
+async def test_a_title_change_after_a_layout_pass_does_not_re_apply(
+    tmp_path: Path,
+) -> None:
+    backend, reducer, _ = await _make(_FIREFOX_LAYOUT, tmp_path)
+    window = _window()
+    backend._spawn_window(window)
+    await reducer.start()
+    await reducer.activate_layout("web")
+    reducer.handle_geometry_changed("w1", Geometry(700, 300, 800, 600), "DP-1", 0)
+    backend.commands.clear()
+
+    await reducer.handle_window_changed(replace(window, title="News — Mozilla Firefox"))
+
+    assert _placed(backend) == []
+
+
+async def test_a_layout_entry_loser_does_not_take_it_on_a_title_change(
+    tmp_path: Path,
+) -> None:
+    """The loser of a contested entry got it on its next title change and
+    landed on top of the winner."""
+    backend, reducer, _ = await _make(_TWO_CODE_WINDOWS_LAYOUT, tmp_path)
+    await reducer.start()
+    a = _window("a", app_id="code")
+    backend._spawn_window(a)
+    backend._spawn_window(_window("b", app_id="code"))
+    backend._set_active_window("b")
+    await reducer.activate_layout("coding")
+    backend.commands.clear()
+
+    await reducer.handle_window_changed(replace(a, title="other.py — Code"))
+
+    assert _placed(backend) == []
+
+
+async def test_a_tab_switch_away_and_back_does_not_re_pull(tmp_path: Path) -> None:
+    """A title-regex rule stopped matching, the remembered source was
+    dropped, and switching back re-applied the rule."""
+    backend, reducer, _ = await _make(_FIREFOX_AND_PRIVATE, tmp_path)
+    await reducer.start()
+    private = _window(title="Private Browsing — Mozilla Firefox")
+    backend._spawn_window(private)
+    await reducer.handle_window_opened(private)
+    reducer.handle_geometry_changed("w1", Geometry(700, 300, 800, 600), "DP-1", 0)
+
+    only_private = {"rules": _FIREFOX_AND_PRIVATE["rules"][:1]}
+    reducer.set_config(validate(only_private))
+    await reducer.handle_window_changed(replace(private, title="Start Page — Mozilla Firefox"))
+    backend.commands.clear()
+    await reducer.handle_window_changed(private)
+
+    assert _placed(backend) == []
+
+
+# ── PERC-0129: activating a layout moves only that layout's windows ────────
+_RULE_AND_LAYOUT = {
+    "rules": [
+        {"match": {"app_id": "konsole"}, "apply": {"geometry": "right-half", "monitor": "DP-1"}}
+    ],
+    **_TWO_CODE_WINDOWS_LAYOUT,
+}
+
+
+async def test_activating_a_layout_moves_only_its_windows(tmp_path: Path) -> None:
+    backend, reducer, store = await _make(_RULE_AND_LAYOUT, tmp_path)
+    store.record_window("app:firefox", Geometry(500, 300, 1200, 800), "DP-1", 0)
+    await reducer.start()
+    backend._spawn_window(_window("k", app_id="konsole"))
+    backend._spawn_window(_window("f", app_id="firefox"))
+    backend._spawn_window(_window("c", app_id="code"))
+    backend.commands.clear()
+
+    await reducer.activate_layout("coding")
+
+    assert _placed(backend) == ["c"]
+
+
+async def test_activating_none_moves_nothing(tmp_path: Path) -> None:
+    backend, reducer, store = await _make(_RULE_AND_LAYOUT, tmp_path)
+    store.record_window("app:firefox", Geometry(500, 300, 1200, 800), "DP-1", 0)
+    await reducer.start()
+    backend._spawn_window(_window("k", app_id="konsole"))
+    backend._spawn_window(_window("f", app_id="firefox"))
+    await reducer.activate_layout("coding")
+    backend.commands.clear()
+
+    await reducer.activate_layout(None)
+
+    assert _placed(backend) == []
+    assert store.state.active_layout is None
+
+
+# ── PERC-0130: one apply pass at a time ────────────────────────────────────
+_LAPTOP_KEY = "DP-1:2560x1440@0,0"
+
+
+async def test_a_pass_cancelled_by_a_monitor_change_is_finished(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    backend, reducer, _ = await _make(
+        {
+            "profiles": [{"name": "Laptop", "topology": _LAPTOP_KEY, "default_layout": "coding"}],
+            **_TWO_CODE_WINDOWS_LAYOUT,
+        },
+        tmp_path,
+    )
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    gate = asyncio.Event()
+    real_list = backend.list_windows
+
+    async def _held_list() -> list[WindowInfo]:
+        await gate.wait()
+        return await real_list()
+
+    backend.list_windows = _held_list  # type: ignore[method-assign]
+    await reducer.handle_output_removed("HDMI-1")
+    first = reducer._topology_task
+    assert first is not None
+    await asyncio.sleep(0.01)  # into the pass, waiting on list_windows
+    # Another event for the same topology cancels the pass mid-way.
+    await reducer.handle_output_removed("HDMI-1")
+    gate.set()
+    await asyncio.sleep(0.05)
+    assert first.cancelled()
+
+    assert _placed(backend) == ["c"]
+
+
+async def test_two_passes_do_not_overlap(tmp_path: Path) -> None:
+    import asyncio
+
+    backend, reducer, _ = await _make(_TWO_CODE_WINDOWS_LAYOUT, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    gate = asyncio.Event()
+    calls = 0
+    real_list = backend.list_windows
+
+    async def _held_list() -> list[WindowInfo]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await gate.wait()
+        return await real_list()
+
+    backend.list_windows = _held_list  # type: ignore[method-assign]
+    first = asyncio.create_task(reducer.reapply())
+    await asyncio.sleep(0.01)
+    second = asyncio.create_task(reducer.reapply())
+    await asyncio.sleep(0.01)
+
+    assert calls == 1
+    gate.set()
+    await asyncio.gather(first, second)
+    assert calls == 2
+
+
+async def test_a_window_closed_during_a_pass_is_forgotten(tmp_path: Path) -> None:
+    backend, reducer, _ = await _make(_FIREFOX_LEFT_HALF, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("a"))
+    backend._spawn_window(_window("b", app_id="code"))
+    real_set = backend.set_geometry
+
+    async def _closing_set(wid: str, *args: Any, **kwargs: Any) -> None:
+        await real_set(wid, *args, **kwargs)
+        if wid == "a":
+            backend._fire_close("b")
+            reducer.handle_window_closed("b")
+
+    backend.set_geometry = _closing_set  # type: ignore[method-assign]
+    await reducer.reapply()
+
+    assert "b" not in reducer._windows
+
+
+# ── PERC-0131: Perch's echo expectation expires ────────────────────────────
+async def test_a_set_that_sends_no_echo_does_not_swallow_a_later_move(
+    tmp_path: Path,
+) -> None:
+    """Placing a window where it already is sends no geometry_changed, so
+    the armed expectation dropped the user's later move back to that spot."""
+    backend, reducer, store = await _make(
+        {"rules": [{"match": {"app_id": "firefox"}, "apply": {"geometry": "maximize"}}]},
+        tmp_path,
+    )
+    await reducer.start()
+    window = _window()
+    backend._spawn_window(window)
+    await reducer.handle_window_opened(window)
+    placed = Geometry(0, 0, 2560, 1400)
+    assert store.state.windows["app:firefox"].geometry == placed
+    # No echo arrives (the window was already there); the user moves it
+    # away, then back to the placed rectangle.
+    reducer.handle_geometry_changed("w1", Geometry(300, 300, 800, 600), "DP-1", 0)
+    reducer.handle_geometry_changed("w1", placed, "DP-1", 0)
+
+    assert store.state.windows["app:firefox"].geometry == placed
+
+
+# ── PERC-0132: shutdown waits for the pending state write ─────────────────
+async def test_stop_settles_the_pending_state_write(tmp_path: Path) -> None:
+    _, reducer, store = await _make({}, tmp_path)
+    await reducer.start()
+    store.record_window("app:a", Geometry(0, 0, 100, 100), "DP-1", 0)
+    store.debounce_seconds = 60.0
+    store.mark_dirty()
+    task = store._flush_task
+
+    await reducer.stop()
+
+    assert task is not None and task.done()
+    assert (tmp_path / "state.json").exists()
+
+
+# ── PERC-0134: the active profile and layout are saved promptly ────────────
+async def test_set_config_saves_a_dropped_layout_promptly(tmp_path: Path) -> None:
+    import asyncio
+    import json
+
+    _, reducer, store = await _make(_TWO_CODE_WINDOWS_LAYOUT, tmp_path)
+    store.debounce_seconds = 0.0
+    await reducer.start()
+    await reducer.activate_layout("coding")
+    await asyncio.sleep(0.05)
+
+    reducer.set_config(validate({}))
+    await asyncio.sleep(0.05)
+
+    assert json.loads((tmp_path / "state.json").read_text())["active_layout"] is None
+
+
+# ── PERC-0155: an apply pass is linear in open windows ─────────────────────
+async def test_an_apply_pass_computes_each_identity_a_bounded_number_of_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perch.core.identity import compute_identity
+
+    backend, reducer, store = await _make({}, tmp_path)
+    await reducer.start()
+    count = 200
+    for i in range(count):
+        backend._spawn_window(_window(f"w{i}", app_id=f"app{i}"))
+        store.record_window(f"app:app{i}", Geometry(i, i, 400, 300), "DP-1", 0)
+    calls = 0
+
+    def _counting(info: WindowInfo) -> str:
+        nonlocal calls
+        calls += 1
+        return compute_identity(info)
+
+    monkeypatch.setattr("perch.core.reducer.compute_identity", _counting)
+    await reducer.reapply()
+
+    assert len(_placed(backend)) == count
+    assert calls <= 6 * count

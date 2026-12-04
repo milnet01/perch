@@ -64,7 +64,7 @@ def evaluate(
     active_profile_name: str | None,
     active_layout_name: str | None,
     current_desktop: int,
-    has_last_seen: bool,
+    owns_last_seen: bool,
     restore_on_open: bool,
 ) -> Decision:
     """Return one decision per ``docs/07-rules-engine.md`` §Evaluation order.
@@ -77,7 +77,9 @@ def evaluate(
     4. Last matching entry of the active layout → ``ApplyAction``.
     5. Last-seen geometry (only on ``OPENED`` / ``USER_TRIGGER``, and only when
        ``general.restore_on_open = true``, and only for a main window — see
-       :func:`~perch.core.exclusions.is_main_window`) → ``RestoreLastSeen``.
+       :func:`~perch.core.exclusions.is_main_window`, and only when
+       ``owns_last_seen``: a record exists and this window is its app's first
+       open window) → ``RestoreLastSeen``.
     6. Otherwise → ``Ignore("no-match")``.
     """
     if is_builtin_excluded(window):
@@ -109,7 +111,7 @@ def evaluate(
     if (
         trigger in (TriggerEvent.OPENED, TriggerEvent.USER_TRIGGER)
         and restore_on_open
-        and has_last_seen
+        and owns_last_seen
         and is_main_window(window)
     ):
         return RestoreLastSeen()
@@ -119,11 +121,10 @@ def evaluate(
 
 def layout_entry_index(layout: Layout, window: WindowInfo) -> int | None:
     """Index of the entry of ``layout`` that ``window`` takes — the last match."""
-    chosen: int | None = None
-    for i, entry in enumerate(layout.windows):
-        if match_window(entry.match, window):
-            chosen = i
-    return chosen
+    for i in range(len(layout.windows) - 1, -1, -1):
+        if match_window(layout.windows[i].match, window):
+            return i
+    return None
 
 
 def _rule_source(rule: Rule, index: int) -> str:

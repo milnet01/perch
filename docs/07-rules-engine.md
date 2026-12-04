@@ -100,7 +100,7 @@ If a backend cannot set the native maximized state and the action sets `maximize
 The engine is reactive:
 
 - Evaluated on `window_opened`, always.
-- Evaluated on `window_changed` only for fields that can affect matching: `title`, `type`, `state`. Not on geometry changes (that would create a feedback loop every time Perch moves a window). A decision from a `window_changed` evaluation is applied only when its source (the rule or layout that matched) differs from the one last applied to that window. So a tab switch that keeps the same rule matching leaves a window the user moved where it is, and a title change that makes a different rule match moves it.
+- Evaluated on `window_changed` only for fields that can affect matching: `title`, `type`, `state`. Not on geometry changes (that would create a feedback loop every time Perch moves a window). A decision from a `window_changed` evaluation is applied only when its source (the rule or layout that matched) differs from the one last applied to that window. So a tab switch that keeps the same rule matching leaves a window the user moved where it is, and a title change that makes a different rule match moves it. A change that matches nothing keeps the remembered source, so switching away and back does not re-apply it. An apply pass (reapply, layout activation, a profile change) remembers the source it applied too; a window left alone because another took its layout entry is remembered under that layout, so a title change does not give it the entry.
 - Evaluated on `output_added` / `output_removed` / `output_changed` *indirectly*: these may change the active profile, which re-triggers evaluation of all visible windows under the new profile.
 
 Geometry changes coming *from the user* (drag-resize) are treated as signal and recorded into `state.json` for later `RESTORE_LAST_SEEN`. They do not trigger rule re-evaluation.
@@ -110,7 +110,7 @@ Geometry changes coming *from the user* (drag-resize) are treated as signal and 
 If a rule applies a geometry that doesn't match what the user wanted, Perch must not fight the user. Protections:
 
 - Evaluation is *only* triggered by the events listed above. Perch never re-applies a geometry it just set.
-- After `set_geometry`, Perch records the applied values as "expected current geometry." The next `geometry_changed` matching those values is silently dropped.
+- After `set_geometry`, Perch records the applied values as "expected current geometry." The next `geometry_changed` for that window is dropped if it matches those values, and the expectation is cleared either way: a set that sent no echo (the window was already there) must not swallow a later user move to that spot.
 - A subsequent `geometry_changed` that does *not* match (i.e. the user dragged the window) updates `state.json` but does not re-trigger the rule. Even if the rule is a "pin this window to (100,100)" rule, Perch does not forcibly pull it back. Pinning-style behaviour would require a v2 "enforcement mode" explicitly opt-in per rule.
 
 ## Dry-run mode

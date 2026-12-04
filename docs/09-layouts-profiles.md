@@ -66,7 +66,7 @@ The tray's *Save current window arrangement as new layout* does:
 
 ### Activating / deactivating
 
-- Activating a layout sets `state.active_layout = "<name>"` and applies it.
+- Activating a layout sets `state.active_layout = "<name>"` and applies it to the windows it covers (§Apply semantics). Rules and last-seen restore are not re-run.
 - Selecting "(none)" in the tray sets `active_layout = None` — *no windows are moved* (Perch doesn't try to invert the layout). If the user wants their windows "back to before", they use "Revert layout" which is only available within the same activation (held in RAM, dropped on Perch quit).
 - Activating a different layout simply applies the new one on top; windows under the new layout's matches are moved, others are not touched.
 

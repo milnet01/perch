@@ -79,7 +79,7 @@ def _default_kwargs(rules: list[Rule]) -> dict[str, object]:
         "active_profile_name": None,
         "active_layout_name": None,
         "current_desktop": 0,
-        "has_last_seen": False,
+        "owns_last_seen": False,
         "restore_on_open": False,
     }
 

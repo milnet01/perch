@@ -13,9 +13,9 @@ often than every 5 s, always on clean shutdown.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
-import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 from perch.backend.types import DesktopIndex, Geometry, OutputName
+from perch.config.writer import atomic_write
+from perch.paths import ensure_dir
 
 CURRENT_STATE_SCHEMA_VERSION = 1
 
@@ -106,20 +108,27 @@ class WindowRecord:
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> WindowRecord:
-        # A missing field or a non-dict record is a malformed document, not a
-        # programming error: it has to reach load()'s .bak fallback as a
-        # StateLoadError rather than escaping as KeyError/TypeError.
+        # A missing field, a non-dict record or a field of the wrong type is
+        # a malformed document, not a programming error: it has to reach
+        # load()'s .bak fallback as a StateLoadError. Geometry does not check
+        # its own fields, so a string here would fail later, mid-placement.
         try:
             g = raw["geometry"]
-            return cls(
-                identity=raw["identity"],
-                geometry=Geometry(x=g["x"], y=g["y"], w=g["w"], h=g["h"]),
-                monitor=raw["monitor"],
-                desktop=raw["desktop"],
-                last_seen=raw["last_seen"],
+            record = cls(
+                identity=_typed(raw["identity"], str, "identity"),
+                geometry=Geometry(
+                    x=_typed(g["x"], int, "geometry.x"),
+                    y=_typed(g["y"], int, "geometry.y"),
+                    w=_typed(g["w"], int, "geometry.w"),
+                    h=_typed(g["h"], int, "geometry.h"),
+                ),
+                monitor=_typed(raw["monitor"], str, "monitor"),
+                desktop=_typed(raw["desktop"], int, "desktop"),
+                last_seen=_typed(raw["last_seen"], str, "last_seen"),
             )
         except (KeyError, TypeError, IndexError) as exc:
             raise StateLoadError(f"malformed window record: {exc}") from exc
+        return record
 
 
 @dataclass
@@ -144,9 +153,12 @@ class PersistedState:
         if not isinstance(raw, dict):
             raise StateLoadError("state.json top-level must be an object")
         version = raw.get("schema_version", 1)
-        if not isinstance(version, int):
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            # Below 1 is damage, not an old file: no migration starts there,
+            # and the migration arm would latch the store read-only.
             raise StateLoadError(
-                f"state.json schema_version must be an integer (got {version!r})"
+                f"state.json schema_version must be an integer of at least 1 "
+                f"(got {version!r})"
             )
         if version > CURRENT_STATE_SCHEMA_VERSION:
             raise StateSchemaTooNew(
@@ -162,10 +174,28 @@ class PersistedState:
         windows = {k: WindowRecord.from_json(v) for k, v in windows_raw.items()}
         return cls(
             schema_version=version,
-            active_profile=raw.get("active_profile"),
-            active_layout=raw.get("active_layout"),
+            active_profile=_optional_str(raw, "active_profile"),
+            active_layout=_optional_str(raw, "active_layout"),
             windows=windows,
         )
+
+
+def _typed(value: Any, kind: type, name: str) -> Any:
+    """``value`` if it is a ``kind``, else a :class:`StateLoadError`.
+
+    ``bool`` is refused where an ``int`` is wanted: JSON ``true`` would
+    otherwise pass as 1.
+    """
+    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+        raise StateLoadError(f"malformed window record: {name} is {value!r}")
+    return value
+
+
+def _optional_str(raw: dict[str, Any], key: str) -> str | None:
+    value = raw.get(key)
+    if value is not None and not isinstance(value, str):
+        raise StateLoadError(f"state.json {key!r} must be a string (got {value!r})")
+    return value
 
 
 class StateStore:
@@ -176,7 +206,7 @@ class StateStore:
         store = StateStore(state_path, debounce_seconds=5.0)
         store.load()
         store.record_window(identity, geometry, monitor, desktop)
-        await store.flush()    # explicit flush (shutdown)
+        await store.close()    # write now and stop scheduling (shutdown)
 
     The reducer normally calls :meth:`mark_dirty` after a mutation; the
     store schedules a single debounced flush task that writes at most
@@ -197,9 +227,16 @@ class StateStore:
         self.state: PersistedState = PersistedState()
         self._dirty: bool = False
         self._flush_task: asyncio.Task[None] | None = None
+        # One write at a time: every write goes through state.json.tmp.
+        self._write_lock = asyncio.Lock()
+        # Set by close(); a change after it schedules nothing.
+        self._closed: bool = False
         # Latched by load() when the on-disk file is from a newer Perch.
         # While set, flush() is a no-op so the newer file is preserved.
         self._read_only: bool = False
+        # False while state.json is a file that did not load: rotating it
+        # would put it over the good .bak the store was loaded from.
+        self._rotate: bool = True
 
     # ── Load ───────────────────────────────────────────────────────────────
     def load(self, *, now: datetime | None = None) -> None:
@@ -222,6 +259,8 @@ class StateStore:
         ):
             if not candidate.exists():
                 continue
+            if candidate is self.backup_path:
+                self._rotate = False
             try:
                 raw = json.loads(candidate.read_text(encoding="utf-8"))
                 self.state = PersistedState.from_json(raw)
@@ -241,8 +280,11 @@ class StateStore:
                     exc,
                 )
                 return
-            except (OSError, json.JSONDecodeError, StateLoadError) as exc:
+            except (OSError, ValueError, TypeError) as exc:
+                # ValueError covers bad JSON, bad UTF-8 and StateLoadError.
                 log.warning("%s failed to load: %s", label, exc)
+                if candidate is self.path:
+                    self._rotate = False
         log.info("state.json missing; starting with empty state")
         self.state = PersistedState()
 
@@ -264,7 +306,7 @@ class StateStore:
             log.info(
                 "forgot %d window(s) not seen for %d days", len(stale), RETENTION_DAYS
             )
-            self._dirty = True
+            self.mark_dirty()
 
     # ── Mutations ──────────────────────────────────────────────────────────
     def record_window(
@@ -301,7 +343,7 @@ class StateStore:
             return
         self.state.active_profile = profile
         self.state.active_layout = layout
-        self._dirty = True
+        self.mark_dirty()
 
     # ── Flush ──────────────────────────────────────────────────────────────
     def is_dirty(self) -> bool:
@@ -311,6 +353,8 @@ class StateStore:
     def mark_dirty(self) -> None:
         """Schedule a debounced flush. Safe to call many times; flushes once."""
         self._dirty = True
+        if self._closed:
+            return
         if self._flush_task is not None and not self._flush_task.done():
             return
         try:
@@ -323,6 +367,12 @@ class StateStore:
 
     async def _debounced_flush(self) -> None:
         await asyncio.sleep(self.debounce_seconds)
+        # Shielded: cancelling this task (close() at shutdown) must not
+        # abandon a write already running in its thread. close() then waits
+        # for it on the write lock.
+        await asyncio.shield(self._flush_and_rearm())
+
+    async def _flush_and_rearm(self) -> None:
         try:
             await self.flush()
         except Exception:
@@ -335,44 +385,52 @@ class StateStore:
             if self._dirty:
                 self.mark_dirty()
 
+    async def close(self) -> None:
+        """Write pending changes now and schedule no more (clean shutdown).
+
+        A debounced write still sleeping is cancelled; one already writing
+        is waited for, so two writes never share ``state.json.tmp``.
+        """
+        self._closed = True
+        task = self._flush_task
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        await self.flush()
+
     async def flush(self) -> None:
         """Atomically write ``state.json`` if dirty.
 
         Implements the docs/02 §Atomic writes recipe: tmp → fsync →
-        rename-old-to-.bak → rename-tmp-to-primary → fsync dir.
+        rename-old-to-.bak → rename-tmp-to-primary → fsync dir. Writes are
+        serialised: a second flush waits for the one in progress.
         """
-        if self._read_only:
-            log.debug("state.json flush suppressed: store is read-only")
-            return
-        if not self._dirty:
-            return
-        payload = json.dumps(
-            self.state.to_json(), indent=2, sort_keys=True
-        )
-        # Cleared with the snapshot, not after the await: a record_window()
-        # landing mid-write must leave the store dirty, not have its flag
-        # cleared by the write that did not include it.
-        self._dirty = False
-        try:
-            await asyncio.to_thread(self._write_atomically, payload)
-        except Exception:
-            self._dirty = True
-            raise
+        async with self._write_lock:
+            if self._read_only:
+                log.debug("state.json flush suppressed: store is read-only")
+                return
+            if not self._dirty:
+                return
+            payload = json.dumps(
+                self.state.to_json(), indent=2, sort_keys=True
+            )
+            # Cleared with the snapshot, not after the await: a record_window()
+            # landing mid-write must leave the store dirty, not have its flag
+            # cleared by the write that did not include it.
+            self._dirty = False
+            try:
+                await asyncio.to_thread(self._write_atomically, payload)
+            except Exception:
+                self._dirty = True
+                raise
 
     def _write_atomically(self, payload: str) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(payload, encoding="utf-8")
-        with tmp.open("rb") as fh:
-            os.fsync(fh.fileno())
-        if self.path.exists():
-            os.replace(self.path, self.backup_path)
-        os.replace(tmp, self.path)
-        dir_fd = os.open(self.path.parent, os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+        # Owner-only folder and an O_NOFOLLOW temp file, as for config.toml
+        # (docs/security-standards.md §Config and state handling).
+        ensure_dir(self.path.parent)
+        atomic_write(self.path, payload, rotate=self._rotate)
+        self._rotate = True
 
 
 def _utc_now_iso() -> str:

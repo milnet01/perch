@@ -138,7 +138,7 @@ The whole path is designed to complete well under 100 ms after the window appear
 | Backend crashes / connection dies | Core enters "degraded" state; tray icon shows a warning; UI remains usable. User can restart the backend from the menu. |
 | Config file corrupted at startup | Load the previous good config (`config.toml.bak`); log a warning; surface a notification. Never overwrite a corrupted file until a known-good config is loaded. |
 | Compositor refuses a geometry set | Log and move on. Do not retry in a tight loop — a loop here would spam the compositor and could pin windows the user is trying to drag. |
-| Monitor topology changes mid-action | Abort the in-flight layout apply; re-evaluate profile match; re-apply under the new profile. |
+| Monitor topology changes mid-action | Abort the in-flight apply pass; re-evaluate profile match; re-apply under the new profile, to the end. Passes never overlap: a reapply or layout activation waits for the one in progress. |
 | Window matches multiple rules | Resolved by rule priority (explicit order in config). See [07-rules-engine.md](07-rules-engine.md). |
 
 ## Dependencies, fixed

@@ -101,6 +101,10 @@ class Reducer:
         self.current_desktop: DesktopIndex = 0
         self._outputs: dict[OutputName, OutputInfo] = {}
         self._topology_key: str = ""
+        # False from the moment a topology change starts until its apply pass
+        # finishes. A pass cancelled by the next output event leaves it False,
+        # so the replacement runs even when it computes the same key.
+        self._topology_settled: bool = True
 
         # When True, ``_execute`` drops EVERY placement decision — rule
         # matches, layout-entry placement, and last-seen restore — so no
@@ -115,23 +119,29 @@ class Reducer:
         # can still compute an identity for the state.json write.
         self._windows: dict[WindowId, WindowInfo] = {}
 
-        # Feedback-loop guard: the next ``geometry_changed`` matching this
-        # value is dropped.
+        # Feedback-loop guard: the next ``geometry_changed`` for a window is
+        # dropped if it matches this value, and the value is cleared either way.
         self._expected_geometry: dict[WindowId, Geometry] = {}
         # The source of the decision last applied to each window, so a
         # window_changed does not re-apply the same one (docs/07 §Reactive
-        # evaluation).
+        # evaluation). Kept until the window closes.
         self._applied_source: dict[WindowId, str] = {}
         self._topology_task: asyncio.Task[None] | None = None
 
+        # One apply pass at a time (docs/01 §Failure modes).
+        self._pass_lock = asyncio.Lock()
+        # While a pass runs: the ids closed since it listed the windows, and
+        # whether each listed window is the first of its app (one scan per
+        # pass, not one per window). Both None outside a pass.
+        self._closed_in_pass: set[WindowId] | None = None
+        self._pass_first_of_app: dict[WindowId, bool] | None = None
+
         # ``docs/09-layouts-profiles.md`` §Apply semantics step 4: entries
         # skipped because their target output is absent are reported once
-        # per apply pass, not per window. ``None`` means no pass is running,
-        # so a lone window event logs and does not queue a notification for
-        # the next one. The core builds no user-facing string — wording and
-        # translation belong to the UI.
+        # per apply pass, not per window; a lone window event only logs. The
+        # core builds no user-facing string — wording and translation belong
+        # to the UI.
         self.notify_skipped = notify_skipped
-        self._skipped_entries: list[str] | None = None
 
     # ── Startup ────────────────────────────────────────────────────────────
     async def start(self) -> None:
@@ -144,20 +154,17 @@ class Reducer:
         )
         self._adopt_profile_default_layout()
         self._recompute_effective_layout()
-        self.state_store.set_active(
-            profile=self.active_profile.name if self.active_profile else None,
-            layout=self.active_layout.name if self.active_layout else None,
-        )
+        self._save_active()
         self.current_desktop = await self.backend.current_desktop()
         await self._evaluate_all_open_windows()
 
     async def stop(self) -> None:
-        """Cancel the debounce task (if any) and flush pending state."""
+        """Cancel the debounce task (if any) and write pending state."""
         if self._topology_task is not None and not self._topology_task.done():
             self._topology_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._topology_task
-        await self.state_store.flush()
+        await self.state_store.close()
 
     # ── Window-event handlers ──────────────────────────────────────────────
     async def handle_window_opened(
@@ -165,32 +172,30 @@ class Reducer:
     ) -> None:
         self._windows[info.id] = info
         decision = self._decide(info, trigger)
-        if isinstance(decision, ApplyActionDecision):
-            # docs/07 §Reactive evaluation: a window_changed re-applies only
-            # when a different rule or layout now matches, so a tab switch
-            # does not pull back a window the user moved.
-            if (
-                trigger is TriggerEvent.CHANGED
-                and self._applied_source.get(info.id) == decision.source
-            ):
-                log.debug("same decision on change, not re-applied: %s", info.id)
-                return
-            if not self.paused:
-                self._applied_source[info.id] = decision.source
-        else:
-            self._applied_source.pop(info.id, None)
+        # docs/07 §Reactive evaluation: a window_changed re-applies only when
+        # a different rule or layout now matches, so a tab switch does not
+        # pull back a window the user moved. A change that matches nothing
+        # keeps the remembered source, so switching back does not re-apply.
+        if (
+            trigger is TriggerEvent.CHANGED
+            and isinstance(decision, ApplyActionDecision)
+            and self._applied_source.get(info.id) == decision.source
+        ):
+            log.debug("same decision on change, not re-applied: %s", info.id)
+            return
         await self._execute(info, compute_identity(info), decision)
+        self._note_applied(info.id, decision)
 
-    def _decide(
-        self,
-        info: WindowInfo,
-        trigger: TriggerEvent,
-        open_windows: Iterable[WindowInfo] | None = None,
-    ) -> Decision:
+    def _note_applied(self, wid: WindowId, decision: Decision) -> None:
+        """Remember the rule or layout that placed ``wid`` (not while paused)."""
+        if isinstance(decision, ApplyActionDecision) and not self.paused:
+            self._applied_source[wid] = decision.source
+
+    def _decide(self, info: WindowInfo, trigger: TriggerEvent) -> Decision:
         identity = compute_identity(info)
-        has_last_seen = (
+        owns_last_seen = (
             self.state_store.get_last_seen(identity) is not None
-            and self._is_first_of_app(info, open_windows)
+            and self._is_first_of_app(info)
         )
         decision = evaluate(
             info,
@@ -205,7 +210,7 @@ class Reducer:
                 self.active_layout.name if self.active_layout else None
             ),
             current_desktop=self.current_desktop,
-            has_last_seen=has_last_seen,
+            owns_last_seen=owns_last_seen,
             restore_on_open=self.config.general.restore_on_open,
         )
         log.debug(
@@ -213,25 +218,21 @@ class Reducer:
         )
         return decision
 
-    def _is_first_of_app(
-        self, info: WindowInfo, open_windows: Iterable[WindowInfo] | None = None
-    ) -> bool:
+    def _is_first_of_app(self, info: WindowInfo) -> bool:
         """True unless an earlier-opened main window shares ``info``'s identity.
 
         Last-seen geometry is one record per application. Only the app's
         first open window owns it: a second window restored onto the first
         would hide it, and a compose window moved while the main window is
-        open would overwrite the main window's record. ``open_windows`` is
-        in opening order; it defaults to the windows this reducer tracks.
+        open would overwrite the main window's record. During an apply pass
+        the answer comes from the pass's window list, in the backend's
+        opening order; otherwise from the windows this reducer tracks.
         """
-        identity = compute_identity(info)
-        windows = self._windows.values() if open_windows is None else open_windows
-        for w in windows:
-            if w.id == info.id:
-                return True
-            if is_main_window(w) and compute_identity(w) == identity:
-                return False
-        return True
+        if self._pass_first_of_app is not None:
+            first = self._pass_first_of_app.get(info.id)
+            if first is not None:
+                return first
+        return _first_of_app(self._windows.values()).get(info.id, True)
 
     async def handle_window_changed(self, info: WindowInfo) -> None:
         """Re-evaluate this window under the current rules and layout.
@@ -246,6 +247,8 @@ class Reducer:
         await self.handle_window_opened(info, trigger=TriggerEvent.CHANGED)
 
     def handle_window_closed(self, wid: WindowId) -> None:
+        if self._closed_in_pass is not None:
+            self._closed_in_pass.add(wid)
         self._expected_geometry.pop(wid, None)
         self._windows.pop(wid, None)
         self._applied_source.pop(wid, None)
@@ -260,12 +263,12 @@ class Reducer:
         """Update state.json on a user-initiated geometry change.
 
         Drops the event when it matches what Perch itself just wrote —
-        that's Perch's own round-trip echoing back, not a user action.
+        that's Perch's own round-trip echoing back, not a user action. The
+        expectation lasts for one event: a set that sent no echo (the window
+        was already there) must not swallow a later user move to that spot.
         """
-        expected = self._expected_geometry.get(wid)
+        expected = self._expected_geometry.pop(wid, None)
         if expected is not None and expected == geometry:
-            # Consume the echo; subsequent events on this window are legit.
-            del self._expected_geometry[wid]
             return
         info = self._windows.get(wid)
         if info is None:
@@ -312,28 +315,25 @@ class Reducer:
         """
         outputs = list(self._outputs.values())
         new_key = compute_topology_key(outputs)
-        if new_key == self._topology_key:
+        if new_key == self._topology_key and self._topology_settled:
             return
+        self._topology_settled = False
         self._topology_key = new_key
-        new_profile = select_profile(self.config.profiles, new_key)
-        self.active_profile = new_profile
+        self.active_profile = select_profile(self.config.profiles, new_key)
         self._adopt_profile_default_layout()
         self._recompute_effective_layout()
-        self.state_store.set_active(
-            profile=new_profile.name if new_profile else None,
-            layout=self.active_layout.name if self.active_layout else None,
-        )
-        self.state_store.mark_dirty()
+        self._save_active()
         await self.reapply()
+        self._topology_settled = True
 
     # ── Layout activation ──────────────────────────────────────────────────
     async def activate_layout(self, name: str | None) -> None:
         """Switch to a named layout (or deactivate with ``None``).
 
-        Activation is not a window event and therefore re-evaluates every
-        open window under the new layout. Per ``docs/09-layouts-profiles.md``
-        §Activating / deactivating, deactivating does *not* move windows
-        back — that would be a "Revert layout" action held in RAM, which
+        Per ``docs/09-layouts-profiles.md`` §Activating / deactivating,
+        activation moves only the windows the layout places: rules and
+        last-seen restore are not re-run. Deactivating moves nothing — moving
+        windows back would be a "Revert layout" action held in RAM, which
         Perch does not implement.
         """
         if name is None:
@@ -344,53 +344,70 @@ class Reducer:
                 raise ValueError(f"unknown layout {name!r}")
             self.active_layout = layout
         self._recompute_effective_layout()
-        self.state_store.set_active(
-            profile=self.active_profile.name if self.active_profile else None,
-            layout=name,
-        )
-        self.state_store.mark_dirty()
-        await self.reapply()
+        self._save_active()
+        if name is not None:
+            await self._evaluate_all_open_windows(only_source=f"layout:{name}")
 
     async def reapply(self) -> None:
         """Re-evaluate every open window under the current profile + layout.
 
         A user trigger (``USER_TRIGGER``), not a window event — wired to the
-        "Reapply rules now" tray action and reused by :meth:`activate_layout`
-        and :meth:`recompute_topology` once they have updated active state.
+        "Reapply rules now" tray action and reused by
+        :meth:`recompute_topology` once it has updated active state.
         Unlike ``recompute_topology`` it does not gate on the topology key:
         the user asked for a re-apply, so every open window is re-evaluated.
         """
         await self._evaluate_all_open_windows()
 
-    async def _evaluate_all_open_windows(self) -> None:
+    async def _evaluate_all_open_windows(self, only_source: str | None = None) -> None:
         """Re-evaluate every open window as one apply pass.
 
         The pass is the unit ``docs/09-layouts-profiles.md`` §Apply
         semantics step 4 reports on: entries skipped for an absent output
         are listed in a single notification at the end, rather than one
-        per window.
+        per window. Passes run one at a time; a pass cancelled mid-way (a
+        monitor change) releases the next. With ``only_source``, only
+        decisions from that source are carried out.
         """
-        self._skipped_entries = []
-        try:
-            windows = await self.backend.list_windows()
-            decisions = {
-                w.id: self._decide(w, TriggerEvent.USER_TRIGGER, windows)
-                for w in windows
-            }
-            left_alone = await self._layout_entry_losers(windows, decisions)
-            for window in windows:
-                self._windows[window.id] = window
-                if window.id in left_alone:
-                    log.debug("layout: %s left alone, entry taken", window.id)
-                    continue
-                await self._execute(
-                    window, compute_identity(window), decisions[window.id]
-                )
-            skipped = self._skipped_entries
-        finally:
-            self._skipped_entries = None
+        async with self._pass_lock:
+            skipped: list[str] = []
+            self._closed_in_pass = set()
+            try:
+                await self._run_pass(only_source, skipped, self._closed_in_pass)
+            finally:
+                self._closed_in_pass = None
+                self._pass_first_of_app = None
         if skipped and self.notify_skipped is not None:
             self.notify_skipped(skipped)
+
+    async def _run_pass(
+        self, only_source: str | None, skipped: list[str], closed: set[WindowId]
+    ) -> None:
+        windows = [w for w in await self.backend.list_windows() if w.id not in closed]
+        for window in windows:
+            self._windows[window.id] = window
+        self._pass_first_of_app = _first_of_app(windows)
+        decisions = {w.id: self._decide(w, TriggerEvent.USER_TRIGGER) for w in windows}
+        left_alone = await self._layout_entry_losers(windows, decisions)
+        for window in windows:
+            decision = decisions[window.id]
+            if window.id in closed or (
+                only_source is not None
+                and not (
+                    isinstance(decision, ApplyActionDecision)
+                    and decision.source == only_source
+                )
+            ):
+                continue
+            if window.id in left_alone:
+                # Noted as placed by the layout, so a title change does not
+                # hand the entry to this window on top of the winner.
+                log.debug("layout: %s left alone, entry taken", window.id)
+            else:
+                await self._execute(
+                    window, compute_identity(window), decision, skipped
+                )
+            self._note_applied(window.id, decision)
 
     async def _layout_entry_losers(
         self, windows: list[WindowInfo], decisions: dict[WindowId, Decision]
@@ -485,6 +502,11 @@ class Reducer:
         if self.active_layout is not None:
             self.active_layout = config.layouts.get(self.active_layout.name)
         self._recompute_effective_layout()
+        self._save_active()
+
+    def _save_active(self) -> None:
+        """Record the active profile and layout in state.json (a write is
+        scheduled when either changed)."""
         self.state_store.set_active(
             profile=self.active_profile.name if self.active_profile else None,
             layout=self.active_layout.name if self.active_layout else None,
@@ -508,7 +530,11 @@ class Reducer:
 
     # ── Decision execution ─────────────────────────────────────────────────
     async def _execute(
-        self, window: WindowInfo, identity: str, decision: Decision
+        self,
+        window: WindowInfo,
+        identity: str,
+        decision: Decision,
+        skipped: list[str] | None = None,
     ) -> None:
         if self.paused:
             # "Pause Perch" panic toggle — suppress every placement
@@ -524,7 +550,7 @@ class Reducer:
             return
         if isinstance(decision, ApplyActionDecision):
             await self._apply_action(
-                window, identity, decision.action, decision.source
+                window, identity, decision.action, decision.source, skipped
             )
 
     async def _restore_last_seen(
@@ -543,7 +569,10 @@ class Reducer:
         identity: str,
         action: ApplyAction,
         source: str,
+        skipped: list[str] | None = None,
     ) -> None:
+        """``skipped`` collects layout entries skipped for an absent output
+        (the apply pass's list); a lone window event passes none."""
         try:
             placement = resolve_action(
                 action,
@@ -558,8 +587,8 @@ class Reducer:
             )
         except ResolveError as exc:
             log.warning("resolve failed for %s: %s", identity, exc)
-            if self._skipped_entries is not None and source.startswith("layout:"):
-                self._skipped_entries.append(f"{identity}: {exc}")
+            if skipped is not None and source.startswith("layout:"):
+                skipped.append(f"{identity}: {exc}")
             return
 
         target_monitor = placement.monitor or window.monitor
@@ -745,3 +774,14 @@ class Reducer:
         await self.handle_output_changed(info)
 
 
+def _first_of_app(windows: Iterable[WindowInfo]) -> dict[WindowId, bool]:
+    """For each of ``windows`` (in opening order): is no earlier main window
+    of the same identity open? One scan, so a pass stays linear."""
+    claimed: set[str] = set()
+    first: dict[WindowId, bool] = {}
+    for window in windows:
+        identity = compute_identity(window)
+        first[window.id] = identity not in claimed
+        if is_main_window(window):
+            claimed.add(identity)
+    return first

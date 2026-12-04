@@ -230,7 +230,7 @@ This ensures two Firefox windows with different profiles can be remembered separ
 
 ### Retention
 
-A remembered window is forgotten once it has not been seen for **90 days**. `StateStore.load()` drops every `windows` entry whose `last_seen` is older than that and schedules a write, so the file does not keep an app the user stopped using. `last_seen` is set whenever Perch records the window's geometry. An entry whose `last_seen` cannot be parsed is kept rather than guessed at. The constant is `RETENTION_DAYS` in `src/perch/core/state_store.py`. Entries are keyed by application rather than by window instance (see §Identity keying), so without this the file would still grow by only one entry per distinct app.
+A remembered window is forgotten once it has not been seen for **90 days**. `StateStore.load()` drops every `windows` entry whose `last_seen` is older than that and schedules a write, so the file does not keep an app the user stopped using. `last_seen` is set whenever Perch records the window's geometry. An entry whose `last_seen` is text but not a date is kept rather than guessed at. The constant is `RETENTION_DAYS` in `src/perch/core/state_store.py`. Entries are keyed by application rather than by window instance (see §Identity keying), so without this the file would still grow by only one entry per distinct app.
 
 ## Atomic writes
 
@@ -249,6 +249,12 @@ Every disk write follows the same recipe to survive crashes and power loss:
 - **Only a valid config is written.** The new text is validated exactly as the loader reads it; a document the loader would reject is refused and nothing on disk changes.
 - **Only a loadable file is rotated.** When the current `config.toml` does not load, Perch is serving `config.toml.bak`, so step 3 is skipped: the broken file is replaced and the good backup kept.
 - **A symlinked `config.toml` is written through.** The link is resolved, so the file and its `.bak` live beside the link's target, and the loader looks for the backup there. A dangling link reads as a missing file, which the loader recovers from that backup.
+
+`state.json` follows the same write path (`StateStore` in `core/state_store.py`), with these rules:
+
+- **Damage falls back to the backup.** A file that is not UTF-8 JSON, a record field of the wrong type (text where a number belongs, `true` as a number), or a `schema_version` below 1 is damage: Perch loads `state.json.bak`.
+- **Only a loadable file is rotated.** After loading from `state.json.bak`, the next write replaces the broken file and keeps the backup.
+- **One write at a time.** A write waits for the one in progress, and clean shutdown cancels a pending timed write and writes at once.
 
 A write the disk accepts only in part raises before step 3, so a truncated file never replaces a good one. A failed directory `fsync` in step 5 is logged rather than reported as a failed save, because the new file is already in place.
 

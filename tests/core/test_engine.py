@@ -45,7 +45,7 @@ _DEFAULT_KW: dict[str, Any] = {
     "active_profile_name": None,
     "active_layout_name": None,
     "current_desktop": 0,
-    "has_last_seen": False,
+    "owns_last_seen": False,
     "restore_on_open": True,
 }
 
@@ -228,7 +228,7 @@ def test_last_seen_fires_on_open_when_enabled() -> None:
     d = evaluate(
         _w(),
         TriggerEvent.OPENED,
-        **{**_DEFAULT_KW, "has_last_seen": True, "restore_on_open": True},
+        **{**_DEFAULT_KW, "owns_last_seen": True, "restore_on_open": True},
     )
     assert isinstance(d, RestoreLastSeen)
 
@@ -239,7 +239,7 @@ def test_last_seen_suppressed_when_restore_on_open_false() -> None:
         TriggerEvent.OPENED,
         **{
             **_DEFAULT_KW,
-            "has_last_seen": True,
+            "owns_last_seen": True,
             "restore_on_open": False,
         },
     )
@@ -250,7 +250,7 @@ def test_last_seen_does_not_fire_on_changed() -> None:
     d = evaluate(
         _w(),
         TriggerEvent.CHANGED,
-        **{**_DEFAULT_KW, "has_last_seen": True, "restore_on_open": True},
+        **{**_DEFAULT_KW, "owns_last_seen": True, "restore_on_open": True},
     )
     assert isinstance(d, Ignore) and d.source == "no-match"
 
@@ -259,7 +259,7 @@ def test_last_seen_fires_on_user_trigger() -> None:
     d = evaluate(
         _w(),
         TriggerEvent.USER_TRIGGER,
-        **{**_DEFAULT_KW, "has_last_seen": True, "restore_on_open": True},
+        **{**_DEFAULT_KW, "owns_last_seen": True, "restore_on_open": True},
     )
     assert isinstance(d, RestoreLastSeen)
 

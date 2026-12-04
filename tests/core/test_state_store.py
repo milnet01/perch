@@ -168,7 +168,7 @@ async def test_flush_writes_atomically(
         replaced.append((Path(src).name, Path(dst).name))
         real_replace(src, dst)
 
-    monkeypatch.setattr("perch.core.state_store.os.replace", _recording_replace)
+    monkeypatch.setattr(os, "replace", _recording_replace)
     store = StateStore(state_path)
     store.load()
     store.record_window(
@@ -366,3 +366,206 @@ def test_load_with_nothing_expired_stays_clean(state_path: Path) -> None:
     store.load(now=now)
     assert set(store.state.windows) == {"app:fresh"}
     assert not store.is_dirty()
+
+
+# ── PERC-0153: the temp file and the state folder ──────────────────────────
+async def test_flush_does_not_follow_a_link_planted_at_the_temp_name(
+    state_path: Path, tmp_path: Path
+) -> None:
+    """docs/security-standards.md §Config and state handling: the temp name
+    is predictable, so a symlink planted there must not redirect the write."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("untouched")
+    state_path.parent.mkdir(parents=True)
+    state_path.with_name(state_path.name + ".tmp").symlink_to(victim)
+    store = StateStore(state_path)
+    store.load()
+    store.record_window("app:a", Geometry(0, 0, 100, 100), "DP-1", 0)
+
+    with pytest.raises(OSError):
+        await store.flush()
+
+    assert victim.read_text() == "untouched"
+
+
+async def test_flush_creates_the_state_folder_owner_only(state_path: Path) -> None:
+    store = StateStore(state_path)
+    store.load()
+    store.record_window("app:a", Geometry(0, 0, 100, 100), "DP-1", 0)
+    await store.flush()
+
+    assert state_path.parent.stat().st_mode & 0o777 == 0o700
+    assert state_path.stat().st_mode & 0o777 == 0o600
+
+
+# ── PERC-0132: one write at a time ─────────────────────────────────────────
+async def test_two_flushes_never_write_at_once(
+    state_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quitting while the debounced write is on disk ran a second write over
+    the same state.json.tmp, which could leave no state.json and a bad .bak."""
+    import asyncio
+    import threading
+    import time
+
+    active = 0
+    peak = 0
+    entered = threading.Event()
+    guard = threading.Lock()
+    real_fsync = os.fsync
+
+    def _slow_fsync(fd: int) -> None:
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+        entered.set()
+        time.sleep(0.1)
+        try:
+            real_fsync(fd)
+        finally:
+            with guard:
+                active -= 1
+
+    monkeypatch.setattr(os, "fsync", _slow_fsync)
+    store = StateStore(state_path, debounce_seconds=0.0)
+    store.load()
+    store.record_window("app:a", Geometry(0, 0, 100, 100), "DP-1", 0)
+    store.mark_dirty()
+    await asyncio.to_thread(entered.wait, 2.0)
+    # A change lands while the first write is in its thread.
+    store.record_window("app:a", Geometry(5, 5, 100, 100), "DP-1", 0)
+
+    await store.flush()
+
+    assert peak == 1
+    raw = json.loads(state_path.read_text())
+    assert raw["windows"]["app:a"]["geometry"]["x"] == 5
+
+
+async def test_close_cancels_the_pending_write_and_writes_now(
+    state_path: Path,
+) -> None:
+    store = StateStore(state_path, debounce_seconds=60.0)
+    store.load()
+    store.record_window("app:a", Geometry(0, 0, 100, 100), "DP-1", 0)
+    store.mark_dirty()
+    task = store._flush_task
+
+    await store.close()
+
+    assert task is not None and task.done()
+    assert "app:a" in json.loads(state_path.read_text())["windows"]
+
+
+async def test_a_change_after_close_schedules_no_write(state_path: Path) -> None:
+    store = StateStore(state_path, debounce_seconds=0.0)
+    store.load()
+    await store.close()
+    store.record_window("app:a", Geometry(0, 0, 100, 100), "DP-1", 0)
+    store.mark_dirty()
+    assert store._flush_task is None
+
+
+# ── PERC-0133: a damaged file falls back to the backup in every case ───────
+def _good_doc(x: int = 7) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "windows": {
+            "app:a": {
+                "identity": "app:a",
+                "geometry": {"x": x, "y": 0, "w": 400, "h": 300},
+                "monitor": "DP-1",
+                "desktop": 0,
+                "last_seen": _RECENT,
+            }
+        },
+    }
+
+
+def _bak(path: Path) -> Path:
+    return path.with_name(path.name + ".bak")
+
+
+def _record(**changes: object) -> dict[str, object]:
+    doc = _good_doc()
+    record = doc["windows"]["app:a"]  # type: ignore[index]
+    record.update(changes)
+    return doc
+
+
+@pytest.mark.parametrize(
+    "primary",
+    [
+        pytest.param(b"\xff\xfe not utf-8", id="not-utf8"),
+        pytest.param(json.dumps(_record(last_seen=5)).encode(), id="last-seen-int"),
+        pytest.param(
+            json.dumps(_record(geometry={"x": "7", "y": 0, "w": 1, "h": 1})).encode(),
+            id="geometry-str",
+        ),
+        pytest.param(
+            json.dumps(_record(geometry={"x": True, "y": 0, "w": 1, "h": 1})).encode(),
+            id="geometry-bool",
+        ),
+        pytest.param(json.dumps(_record(monitor=3)).encode(), id="monitor-int"),
+        pytest.param(json.dumps(_record(desktop="0")).encode(), id="desktop-str"),
+        pytest.param(json.dumps(_record(identity=None)).encode(), id="identity-null"),
+        pytest.param(
+            json.dumps({**_good_doc(), "active_layout": 3}).encode(), id="layout-int"
+        ),
+        pytest.param(
+            json.dumps({**_good_doc(), "schema_version": 0}).encode(), id="version-0"
+        ),
+        pytest.param(
+            json.dumps({**_good_doc(), "schema_version": -1}).encode(), id="version-neg"
+        ),
+    ],
+)
+def test_a_damaged_primary_falls_back_to_the_backup(
+    state_path: Path, primary: bytes
+) -> None:
+    state_path.parent.mkdir(parents=True)
+    state_path.write_bytes(primary)
+    _bak(state_path).write_text(json.dumps(_good_doc(x=42)))
+    store = StateStore(state_path)
+
+    store.load()
+
+    assert store.state.windows["app:a"].geometry.x == 42
+    assert not store._read_only
+
+
+async def test_a_flush_after_falling_back_keeps_the_good_backup(
+    state_path: Path,
+) -> None:
+    state_path.parent.mkdir(parents=True)
+    state_path.write_text("{ not json")
+    _bak(state_path).write_text(json.dumps(_good_doc(x=42)))
+    store = StateStore(state_path)
+    store.load()
+    store.record_window("app:b", Geometry(1, 1, 10, 10), "DP-1", 0)
+
+    await store.flush()
+
+    assert json.loads(_bak(state_path).read_text())["windows"]["app:a"]["geometry"]["x"] == 42
+    assert "app:b" in json.loads(state_path.read_text())["windows"]
+    # Once a good primary is on disk, the next write rotates as usual.
+    store.record_window("app:c", Geometry(1, 1, 10, 10), "DP-1", 0)
+    await store.flush()
+    assert "app:b" in json.loads(_bak(state_path).read_text())["windows"]
+
+
+# ── PERC-0134: forgetting old windows schedules a write ────────────────────
+async def test_eviction_at_load_schedules_a_write(state_path: Path) -> None:
+    import asyncio
+
+    now = datetime.now(UTC)
+    _write_windows(state_path, {"app:old": (now - timedelta(days=91)).isoformat()})
+    store = StateStore(state_path, debounce_seconds=0.0)
+    store.load(now=now)
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if not store.is_dirty():
+            break
+
+    assert json.loads(state_path.read_text())["windows"] == {}
