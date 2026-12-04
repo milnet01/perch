@@ -8,7 +8,34 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ## [Unreleased]
 
+### Added
+
+- **Snap hotkeys work** (PERC-0218)
+  A hotkey set on the Hotkeys page now snaps the focused window, on KDE
+  and on X11 desktops. It takes effect as soon as you press OK or Apply.
+  Before, a saved hotkey was never handed to the desktop at all.
+- **Hotkeys for the built-in snaps, and a suggested set** (PERC-0115)
+  The Hotkeys page now lists Left half, Maximize and the other built-in
+  snaps. "Load suggested bindings" fills empty rows with
+  Ctrl+Alt+Meta keys that desktops do not use by default. On a desktop
+  where Perch cannot register hotkeys, the page says so and greys out.
+
 ### Fixed
+
+- **KDE accepts Perch's hotkeys** (PERC-0187)
+  Perch spoke to KDE's shortcut service with the wrong message shapes,
+  so no hotkey could be registered or fire. A key another app already
+  uses is now reported instead of silently clashing.
+- **In the Flatpak, every hotkey binds, not just the first** (PERC-0188)
+  Keys such as Esc, PgUp and Del are now sent in the form the desktop
+  understands, and a portal problem falls back to KDE's own shortcut
+  service instead of stopping Perch's KDE support from starting.
+- **A hotkey fires once, recovers fast, and the plus key works** (PERC-0189, PERC-0233)
+  All backends now read hotkey text the same way, so Ctrl++ and
+  Super+X work everywhere.
+- **X11: Del, Ins, Caps Lock and punctuation keys bind** (PERC-0210)
+  A key that cannot be bound no longer drops the hotkey it was meant to
+  replace.
 
 - **Settings never saves a config Perch would refuse to load** (PERC-0146, PERC-0116)
   Renaming a layout now updates every monitor profile that uses it, and

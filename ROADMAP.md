@@ -723,7 +723,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0187] **Fix the KGlobalAccel hotkey provider: wrong method signatures and the wrong signal interface.**
+- ✅ [PERC-0187] **Fix the KGlobalAccel hotkey provider: wrong method signatures and the wrong signal interface.**
   HIGH (CRITICAL once wired). Verified vs kf6_org.kde.KGlobalAccel.xml.
   hotkeys.py:200 setShortcutKeys declared asaib->ai; real as a(ai) u ->
   a(ai) (KF6 6.8.3: 'No such method'). :214 globalShortcutPressed is on
@@ -732,12 +732,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   failures log at DEBUG only (:296/:336). Also check whether doRegister
   must precede setShortcutKeys (live). Regression test against the
   real XML signatures. Records: review-code lane 06, verify-delivery.
+  Shipped in a0f4b10. KGlobalAccel proxies checked against copies of
+  KDE's kf6 XML; register/invoke/conflict/cleanup measured live on
+  Plasma 6.8 (2026-12-04).
   **Layman:** On KDE, a hotkey you set could never be registered or fire, even once hotkeys are wired up.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0188] **Fix the portal hotkey provider: bind all shortcuts in one call, close the probe session, translate key names.**
+- ✅ [PERC-0188] **Fix the portal hotkey provider: bind all shortcuts in one call, close the probe session, translate key names.**
   MEDIUM. hotkeys.py:573 BindShortcuts once per hotkey on one session;
   GlobalShortcuts.xml: 'can only attempt bind shortcuts of a session
   once' - bind the whole set, new session to change it. :676 probe
@@ -748,12 +751,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   portal error fails the whole KWin start (wrapped to BackendUnavailable,
   backend.py:200) - fall back on Exception. Records: review-code lane
   06, readability lane 06.
+  Shipped in a0f4b10. One BindShortcuts per session, Session.Close on
+  change, xkb keysym triggers, fallback to KGlobalAccel on any portal
+  error. Covered by a fake portal only; not run live.
   **Layman:** In the Flatpak, only the first hotkey could ever work.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0189] **Hotkey providers: no double firing after a second start, a back-off that resets, and Ctrl++ accepted.**
+- ✅ [PERC-0189] **Hotkey providers: no double firing after a second start, a back-off that resets, and Ctrl++ accepted.**
   MEDIUM. hotkeys.py:278 start() overwrites _signal_task without
   cancelling it (backend.py re-calls start on a supplied provider), so
   every press fires twice; make start() idempotent. :372 pump back-off
@@ -762,6 +768,8 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   shared accelerator reader would stop the three copies drifting (see
   the readability item). Records: review-code lane 06, readability
   lane 06 HIGH + §3.
+  Shipped in a0f4b10. start() is idempotent; pump back-off resets after
+  a healthy run.
   **Layman:** A hotkey could fire twice, stay dead for 30 seconds after a hiccup, or refuse the plus key.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -924,7 +932,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-document-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0210] **Fix the X11 hotkey path's error leak, missing key names and lost grabs.**
+- ✅ [PERC-0210] **Fix the X11 hotkey path's error leak, missing key names and lost grabs.**
   x11/backend.py register_hotkey catches only HotkeyBusyError around
   grab_hotkey; its HotkeyParseError (unknown keysym) escapes docs/03
   §Errors. x11/hotkeys.py _KEY_ALIASES lacks Qt names Del, Ins,
@@ -932,6 +940,8 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   binding before the new one parses (:555 area). _teardown keeps
   _hotkeys/_hotkey_lookup after stop. Latent until hotkeys are wired
   (area B item). MEDIUM. Records: review-code 08 M1, lows.
+  Shipped in a0f4b10. X11 grabs keysym names from the shared reader; a
+  failed rebind keeps the old grab.
   **Layman:** On X11, some keyboard shortcuts fail with an internal error or silently stop working.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1214,7 +1224,7 @@ the promise.
   Source: document-verify-delivery-2026-11-30.
   Lanes: ui, app, config.
 
-- 📋 [PERC-0115] **Hotkeys page: add "Load suggested bindings" and grey out rows on backends that cannot register hotkeys.**
+- ✅ [PERC-0115] **Hotkeys page: add "Load suggested bindings" and grey out rows on backends that cannot register hotkeys.**
   Promised: docs/08-ui.md §Hotkeys (Load suggested bindings; UI
   explains when can_register_hotkeys is False), security-standards.md
   §Global hotkeys. Verified: HotkeysPage (src/perch/ui/dialog.py
@@ -1222,13 +1232,17 @@ the promise.
   the hotkey wiring/KGlobalAccel fix area B files. Also fix the
   module docstring dialog.py:15 ("re-registers on save"). Records:
   verify-delivery, review-code lane 10.
+  Shipped in a0f4b10. User decision 2026-12-04: a built-in snap gets a
+  hotkey through a hotkey-only [snaps."<name>"] entry; its shape stays
+  the built-in. Suggested set uses Meta+Ctrl+Alt (checked free on Plasma
+  6.8, 2026-12-04).
   **Layman:** The hotkeys page will offer a ready-made set of shortcuts and tell you when your desktop cannot use them.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
   Lanes: ui.
   Blocked-by: PERC-0218.
 
-- 📋 [PERC-0218] **Wire up snap hotkeys: register saved bindings with the backend and run the snap when one fires.**
+- ✅ [PERC-0218] **Wire up snap hotkeys: register saved bindings with the backend and run the snap when one fires.**
   Promised: README:94, docs/00, docs/05 §Hotkeys, docs/08 §Hotkeys.
   Verified: nothing in src/perch outside backend/ calls register_hotkey
   or connects hotkey_fired (mock spy: 0 calls; live X11 and KWin: no
@@ -1238,6 +1252,8 @@ the promise.
   UI half: PERC-0115. CHANGELOG 1.2.0 PERC-0047 and 1.0.0 claims
   follow. Records: verify-delivery, review-ledger, review-code
   synthesis.
+  Shipped in a0f4b10. src/perch/core/hotkeys.py registers snap hotkeys
+  at startup and after every save.
   **Layman:** The hotkeys you set in Settings will actually move your windows.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
@@ -1830,7 +1846,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0233] **One accelerator reader for every backend, and correct the hotkey and backend-base docstrings.**
+- ✅ [PERC-0233] **One accelerator reader for every backend, and correct the hotkey and backend-base docstrings.**
   HIGH (refactor), confirmed: parse_accel (kwin/hotkeys.py:117),
   _portable_to_xdg_accel (:408), x11 parse_portable_accel (:94) differ
   on '+', Super/Win and repeats; pinned in docs/03, 05, 08. Stale
@@ -1841,6 +1857,8 @@ the promise.
   backend/__init__.py:53, :77; PERCH_BACKEND not trimmed (:87).
   File split of hotkeys.py: consider. Records: readability lane 06,
   review-code lane 06.
+  Shipped in a0f4b10. One accelerator reader
+  (src/perch/backend/accel.py) for every backend.
   **Layman:** Hotkey text is read three ways in three places, which is how the plus key broke.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
