@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=237 -->
+<!-- ants-roadmap-id-high-water: PERC=238 -->
 
 # Perch — Roadmap
 
@@ -235,7 +235,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0126] **Tray and hotkey widget: exclusive layout ticks, literal ampersands, bare key keeps the old binding.**
+- ✅ [PERC-0126] **Tray and hotkey widget: exclusive layout ticks, literal ampersands, bare key keeps the old binding.**
   LOW. tray.py:213-225 layout actions are independent checkables:
   clicking the active one unticks it; use an exclusive QActionGroup.
   tray.py:218/:246/header put names raw into QAction text (& becomes a
@@ -245,12 +245,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   separate item. Records: review-code lane 11.
   2026-11-30 (area B): the app.py half, feeding reducer
   profile/layout/pause state to the tray, is PERC-0219.
+  Shipped in 6698bf5. Exclusive QActionGroup, && escaping (header,
+  layouts, user snaps), bare key restores the previous sequence.
   **Layman:** The tray's layout list can show nothing ticked, and names with '&' display wrongly.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0127] **Translate the untranslated UI strings found on 2026-11-30.**
+- ✅ [PERC-0127] **Translate the untranslated UI strings found on 2026-11-30.**
   LOW. dialog.py: theme combo raw values (:224, docs say Auto/Light/
   Dark), preset names (:527), "<empty>" (:890), ConfigEditError text
   (:1829, edit.py). tray.py:97 header f-string. match_editor.py:90-94,
@@ -263,6 +265,9 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   install them in cli() after QApplication; autostart.py:200 the portal
   'reason' string shown in the permission dialog is not wrapped for
   translation. Records: review-code lane 04.
+  Shipped in 6698bf5. Seven built-in preset ids without a tray label
+  (center, top-half, bottom-half and the four *-quarter ids) still show
+  raw in the Windows pane's preset list; filed as a follow-up.
   **Layman:** Some words in the tray, settings and setup wizard would stay in English even with a translation installed.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1051,7 +1056,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: sway.
 
-- 📋 [PERC-0219] **Feed the reducer's active profile, layout and pause state back to the tray.**
+- ✅ [PERC-0219] **Feed the reducer's active profile, layout and pause state back to the tray.**
   MEDIUM. Verified: app.py:101-103 seeds active_profile/active_layout
   None and only _apply_saved_config (:122) and the backend-failure path
   (:531) ever call controller.set_state; the reducer exposes no signal
@@ -1059,12 +1064,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   profile/layout/pause change; app.py updates TrayState. tray.py half
   (exclusive ticks) is PERC-0126. Records: verify-delivery 'Tray shows
   current state'.
+  Shipped in 6698bf5. Reducer.on_active_changed feeds the tray
+  (test_app_shell).
   **Layman:** The tray menu keeps showing 'idle / no layout' and old ticks after you choose a layout or unpause.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: app.
 
-- 📋 [PERC-0220] **Run the startup dialogs without blocking Perch's background work and its shutdown signal.**
+- ✅ [PERC-0220] **Run the startup dialogs without blocking Perch's background work and its shutdown signal.**
   MEDIUM. app.py:496 run_setup_wizard (and the AppIndicator hint :92)
   call exec() inside the main() task. Probe (qasync): a task scheduled
   before it, here the Flatpak portal task from autostart.sync_from_config
@@ -1073,47 +1080,54 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   survives logout (verify-delivery: wizard alive at 20 s, hint needed
   kill -9). Remedy: open()+finished awaited, or sync after the modals.
   Records: review-code lane 04, verify-delivery.
+  Shipped in 6698bf5. Startup dialogs awaited via ui/modal.show_modal; a
+  stop while one is open exits before the backend starts, and an
+  unanswered wizard saves nothing.
   **Layman:** On first run in the Flatpak, start-at-login may never be set, and logging out while the setup wizard is open leaves Perch running.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: app.
 
-- 📋 [PERC-0221] **Do not let a failed autostart write stop Perch starting.**
+- ✅ [PERC-0221] **Do not let a failed autostart write stop Perch starting.**
   MEDIUM. autostart.py:129 xdg_enable (and xdg_disable's unlink) catch
   nothing; app.py:448 runs sync_from_config at startup outside any try,
   and cli() catches only ConfigError. From _apply_saved_config (:125) the
   same raise skips apply_theme. Remedy: catch OSError in sync() and log
   at WARNING, as the portal path does. Records: review-code lane 04.
+  Shipped in 6698bf5. autostart.sync logs OSError at WARNING.
   **Layman:** If your autostart folder cannot be written, Perch crashes at every launch.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: app.
 
-- 📋 [PERC-0222] **Log exceptions raised by tray menu actions to perch.log.**
+- ✅ [PERC-0222] **Log exceptions raised by tray menu actions to perch.log.**
   MEDIUM. app.py:603 the controller.intent slot runs _handle_intent
   synchronously; load_or_create() ConfigError in open_dialog (:570) and
   _on_saved (:581), ensure_dir OSError in _open_in_file_manager (:379)
   and ConfigDialog construction go to stderr only (no sys.excepthook).
   Remedy: try/except Exception with log.exception in the slot.
   Records: review-code lane 04.
+  Shipped in 6698bf5. _intent_slot logs with log.exception.
   **Layman:** A menu item that fails would do nothing, with no clue in the log file.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: app.
 
-- 📋 [PERC-0223] **Open the About box's link through the same path as other links.**
+- ✅ [PERC-0223] **Open the About box's link through the same path as other links.**
   MEDIUM. app.py:298 rich-text QMessageBox; probe shows its label has
   openExternalLinks()=True, so Qt opens the link itself, outside
   hostenv.host_environment(), with the AppImage's LD_LIBRARY_PATH.
   Remedy: setOpenExternalLinks(False) on the label and route
   linkActivated through OpenUrl, or wrap box.exec() in
   host_environment(). Records: review-code lane 04.
+  Shipped in 6698bf5. About box non-blocking; label link routed through
+  _open_url (host_environment).
   **Layman:** In the AppImage, clicking the link in About could crash your browser.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: app.
 
-- 📋 [PERC-0224] **App shell small fixes: early --settings requests, teardown intents, autostart path escaping, log before lock.**
+- ✅ [PERC-0224] **App shell small fixes: early --settings requests, teardown intents, autostart path escaping, log before lock.**
   LOW. app.py:601 --settings arriving before the slot connects is
   dropped while the sender reports success; instance.py:100 a request
   split across reads is dropped. app.py:614 no shutdown flag (docs/01
@@ -1122,6 +1136,9 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   copy configures the file handler before the lock and can roll over the
   live log. app.py:528 a failed backend's status signals stay wired.
   Records: review-code lane 04, readability §3.
+  Shipped in 6698bf5. All six parts: held --settings request, split read
+  reassembled, close event as shutdown flag, $APPIMAGE newline escaped,
+  lock before file log, failed backend unwired.
   **Layman:** Rare edge cases where a request is lost or a file is written slightly wrong.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1143,6 +1160,17 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Kind: fix.
   Source: review-test-2026-11-30.
   Lanes: sway.
+
+- 📋 [PERC-0238] **Give the seven unlabelled built-in presets translated names in the Windows pane.**
+  LOW. Follow-up to PERC-0127 (6698bf5). The Windows pane's preset
+  list takes labels from tray.BUILTIN_SNAP_MENU_ITEMS; center, top-half,
+  bottom-half, top-left-quarter, top-right-quarter, bottom-left-quarter
+  and bottom-right-quarter have no entry there, so they show their raw
+  ids. Needs a label table not tied to the tray menu's entries.
+  **Layman:** A few preset names in the settings window still show as code-like ids.
+  Kind: review-fix.
+  Source: review-codebase-2026-11-30.
+  Lanes: ui.
 
 ### Promised features not yet built
 
@@ -1620,12 +1648,14 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0143] **Make a forgotten intent handler a type error, not a silent no-op.**
+- ✅ [PERC-0143] **Make a forgotten intent handler a type error, not a silent no-op.**
   HIGH (readability). intents.py:6 says mypy --strict catches a
   forgotten branch; app.py _handle_intent's match has no
   `case _: assert_never(intent)` (no assert_never in src). Remedy: add
   it in app.py and name the handler in the intents.py docstring.
   Records: readability lane 11 + §3.
+  Shipped in 6698bf5. assert_never added; proven with mypy on a probe
+  intent (passes on HEAD before, rejected after).
   **Layman:** A new tray command that nobody wires up would silently do nothing instead of being caught.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1802,7 +1832,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: x11, mutter.
 
-- 📋 [PERC-0231] **App shell: correct false comments, share the background-task helper, and split main().**
+- ✅ [PERC-0231] **App shell: correct false comments, share the background-task helper, and split main().**
   LOW-MEDIUM, confirmed. False: autostart.py:314 and app.py:445 'before
   the loop runs'; app.py:557 'reused'; :672 'alias'; :661 '--version
   fast path'; :408 tray conditional; :260 'existing callers';
@@ -1822,6 +1852,12 @@ the promise.
   the autostart entry from the packaged .desktop, choosing Icon per
   channel. The autostart.py:46-48 comment (says 'match Name'; it is the
   desktop file id) is already listed above.
+  Shipped in 6698bf5. perch/tasks.spawn shared by app, autostart,
+  Hyprland and KWin; main() split; comments and names fixed.
+  Desktop-entry copies: the autostart entry is held to data/*.desktop by
+  a test; the AppImage's Icon=perch stays, since appimagetool needs it
+  to name the bundled icon and no host-installed name is reliable for an
+  AppImage.
   **Layman:** Tidying so the next person changing Perch's startup code is not misled.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
@@ -1864,7 +1900,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0234] **Delete or justify the unused functions and constants in the app shell and KWin backend.**
+- ✅ [PERC-0234] **Delete or justify the unused functions and constants in the app shell and KWin backend.**
   LOW. Below vulture's 80 cut-off; check each for callers before
   deleting. autostart.py xdg_is_enabled, is_flatpak re-export (tests
   only); kwin/scripting.py KWIN_OBJECT, KWinScripting.start,
@@ -1874,6 +1910,9 @@ the promise.
   condition; hotkeys.py PORTAL_RESPONSE_OTHER_ERROR,
   generate_callback_id, list_shortcuts (whitelisted), import inside
   function :746. Records: readability §4 and §3.
+  Shipped in 6698bf5. Deleted the listed items; bundled_source is used
+  by install() and stays; _per_script kept with its reason; redundant
+  KDE condition removed.
   **Layman:** Remove leftover code nothing uses.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
