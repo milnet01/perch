@@ -20,7 +20,6 @@ import asyncio
 import logging
 import os
 import time
-import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -386,7 +385,6 @@ PORTAL_OBJECT = "/org/freedesktop/portal/desktop"
 #: Portal Request response codes (xdg-desktop-portal/docs §Request).
 PORTAL_RESPONSE_SUCCESS = 0
 PORTAL_RESPONSE_CANCELLED = 1
-PORTAL_RESPONSE_OTHER_ERROR = 2
 
 
 class PortalGlobalShortcutsProxy(
@@ -413,15 +411,6 @@ class PortalGlobalShortcutsProxy(
         shortcuts: list[tuple[str, dict[str, tuple[str, Any]]]],
         parent_window: str,
         options: dict[str, tuple[str, Any]],
-    ) -> str: ...
-
-    @dbus_method_async(
-        input_signature="oa{sv}",
-        result_signature="o",
-        method_name="ListShortcuts",
-    )
-    async def list_shortcuts(  # type: ignore[empty-body]
-        self, session_handle: str, options: dict[str, tuple[str, Any]]
     ) -> str: ...
 
     @dbus_signal_async(signal_signature="osta{sv}", signal_name="Activated")
@@ -733,10 +722,6 @@ async def _start_portal(
     return provider
 
 
-def generate_callback_id() -> str:
-    """Short opaque id for an internal hotkey registration."""
-    return f"perch-{uuid.uuid4().hex[:8]}"
-
 
 __all__ = [
     "KGLOBAL_ACCEL_COMPONENT",
@@ -744,7 +729,6 @@ __all__ = [
     "KGLOBAL_ACCEL_COMPONENT_PATH",
     "PORTAL_OBJECT",
     "PORTAL_RESPONSE_CANCELLED",
-    "PORTAL_RESPONSE_OTHER_ERROR",
     "PORTAL_RESPONSE_SUCCESS",
     "PORTAL_SERVICE",
     "BackendDisconnectedProvider",
@@ -756,5 +740,4 @@ __all__ = [
     "MockHotkeyProvider",
     "PortalGlobalShortcutsProvider",
     "choose_provider",
-    "generate_callback_id",
 ]

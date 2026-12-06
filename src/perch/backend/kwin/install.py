@@ -110,11 +110,6 @@ def _read_version(target: Path) -> str | None:
     return version if isinstance(version, str) else None
 
 
-def current_installed_version(target: Path | None = None) -> str | None:
-    """Public read-only view of the on-disk version, for diagnostics."""
-    return _read_version(target if target is not None else target_dir())
-
-
 def _mirror_tree(source: Path, target: Path) -> None:
     """Copy ``source`` → ``target``, wiping a stale ``target`` first.
 
@@ -234,20 +229,10 @@ def ensure_installed(
     return (tgt / "contents" / "code" / "main.js").resolve()
 
 
-def uninstall(target: Path | None = None) -> None:
-    """Remove the script directory. Idempotent."""
-    tgt = target if target is not None else target_dir()
-    if tgt.exists():
-        shutil.rmtree(tgt)
-        log.info("removed KWin script at %s", tgt)
-
-
 __all__ = [
     "ScriptInstallRefused",
     "ScriptVersionMismatch",
     "bundled_source",
-    "current_installed_version",
     "ensure_installed",
     "target_dir",
-    "uninstall",
 ]

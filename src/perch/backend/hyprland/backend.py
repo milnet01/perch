@@ -54,6 +54,7 @@ from perch.backend.types import (
     WindowType,
 )
 from perch.logging_privacy import summarize_keys
+from perch.tasks import spawn
 
 log = logging.getLogger("perch.backend.hyprland")
 
@@ -544,10 +545,7 @@ class HyprlandBackend(WindowBackend):
             log.debug("unhandled Hyprland event %r", name)
 
     def _spawn_bg(self, coro: Coroutine[Any, Any, None]) -> None:
-        """Spawn a background task and track it so the runtime won't GC it."""
-        task = asyncio.create_task(coro)
-        self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+        spawn(coro, self._bg_tasks, log=log, what="Hyprland event handler")
 
     async def _on_window_event(self, name: str, _data: str) -> None:
         prev = dict(self._windows)

@@ -51,6 +51,7 @@ from perch.backend.types import (
     WindowState,
 )
 from perch.logging_privacy import redact_payload, summarize_keys
+from perch.tasks import spawn
 
 from . import PLUGIN_ID, SCRIPT_LOAD_NAME, SERVICE_NAME
 from .hotkeys import (
@@ -175,8 +176,9 @@ class KWinBackend(WindowBackend):
 
         self._service: PerchKWin1 | None = None
         self._scripting: KWinScripting | None = None
+        # Never read: holds the per-script proxy for as long as the script
+        # runs, so the proxy object is not freed while KWin still runs it.
         self._per_script: KWinScript | None = None
-        self._script_id: int | None = None
         self._connected: bool = False
 
         # The last snapshot seen of each open window, from events and
@@ -217,10 +219,8 @@ class KWinBackend(WindowBackend):
         current_desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
         if session_type and session_type != "wayland":
             return False
-        if current_desktop and "KDE" not in current_desktop:
-            return False
-        # With no env at all we can't be sure; report unavailable so select()
-        # falls through rather than attempting a bus round-trip speculatively.
+        # Unset counts as no: report unavailable so select() falls through
+        # rather than attempting a bus round-trip speculatively.
         return "KDE" in current_desktop
 
     # ── Lifecycle ──────────────────────────────────────────────────────────
@@ -287,7 +287,7 @@ class KWinBackend(WindowBackend):
         if also_unload is not None:
             await unload_script_if_loaded(self._scripting, also_unload)
         main_js = self._script_installer()
-        self._script_id, self._per_script = await load_and_run_script(
+        _script_id, self._per_script = await load_and_run_script(
             self._scripting, main_js, self._load_name
         )
         try:
@@ -422,7 +422,6 @@ class KWinBackend(WindowBackend):
         self._service = None
         self._scripting = None
         self._per_script = None
-        self._script_id = None
         if self._release_name is not None:
             release, self._release_name = self._release_name, None
             try:
@@ -760,9 +759,9 @@ class KWinBackend(WindowBackend):
         if self._reconcile_task is not None and not self._reconcile_task.done():
             self._reconcile_again = True
             return
-        self._reconcile_task = asyncio.create_task(self._reconcile_outputs())
-        self._bg_tasks.add(self._reconcile_task)
-        self._reconcile_task.add_done_callback(self._bg_tasks.discard)
+        self._reconcile_task = spawn(
+            self._reconcile_outputs(), self._bg_tasks, log=log, what="output reconcile"
+        )
 
     async def _reconcile_outputs(self) -> None:
         """Re-query outputs and announce each difference, once."""

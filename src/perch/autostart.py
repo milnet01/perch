@@ -37,24 +37,16 @@ from typing import Any
 
 from . import portal
 from .config import Config
-from .paths import is_flatpak as _is_flatpak
-from .paths import xdg_base
+from .paths import is_flatpak, xdg_base
+from .tasks import spawn
 
 log = logging.getLogger(__name__)
 
 
-#: Stable basename for the autostart desktop file. Must match the install
-#: ``Name`` so session managers can correlate Perch's autostart entry with
-#: its running instance.
+#: Stable basename for the autostart desktop file. It is the installed
+#: desktop file's id, so session managers can correlate Perch's autostart
+#: entry with the application.
 AUTOSTART_BASENAME = "io.github.milnet01.Perch.desktop"
-
-
-def is_flatpak() -> bool:
-    """Return True when Perch is running inside a Flatpak sandbox.
-
-    Re-exported from :func:`perch.paths.is_flatpak`, which owns the probe.
-    """
-    return _is_flatpak()
 
 
 def autostart_dir() -> Path:
@@ -72,6 +64,9 @@ def autostart_file() -> Path:
 # ── XDG transport ────────────────────────────────────────────────────────────
 
 
+# The fields match data/io.github.milnet01.Perch.desktop (a test holds them
+# together). The AppImage's own desktop file says Icon=perch only because
+# appimagetool needs Icon to name the icon file inside the AppImage.
 _XDG_DESKTOP_TEMPLATE = """\
 [Desktop Entry]
 Type=Application
@@ -93,30 +88,23 @@ def _exec_value() -> str:
     to the file's absolute path, so that path is what the session manager must
     run. It is quoted per the Desktop Entry spec: inside the quotes a double
     quote, a backtick, ``$`` and ``\\`` take a backslash, the file's own string escaping
-    then doubles every backslash, and a literal ``%`` is written ``%%``. Every
-    startup re-syncs, so a newer AppImage rewrites the path itself.
+    then doubles every backslash, a newline, tab or carriage return becomes
+    ``\\n``, ``\\t`` or ``\\r`` so the value stays on one line, and a literal
+    ``%`` is written ``%%``. Every startup re-syncs, so a newer AppImage
+    rewrites the path itself.
     """
     appimage = os.environ.get("APPIMAGE")
     if not appimage:
         return "perch"
     arg = "".join("\\" + c if c in '"`$\\' else c for c in appimage)
-    return '"' + arg.replace("\\", "\\\\").replace("%", "%%") + '"'
-
-
-def xdg_is_enabled() -> bool:
-    """Return True when a non-hidden autostart entry is installed."""
-    path = autostart_file()
-    if not path.is_file():
-        return False
-    try:
-        content = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    # Freedesktop §Hidden: "Hidden=true" overrides everything else and
-    # tells the session manager to pretend the file doesn't exist.
-    return all(
-        line.strip().lower() != "hidden=true" for line in content.splitlines()
+    escaped = (
+        arg.replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+        .replace("\r", "\\r")
+        .replace("%", "%%")
     )
+    return '"' + escaped + '"'
 
 
 def xdg_enable() -> None:
@@ -195,9 +183,15 @@ async def portal_set_autostart(
     "user said no" rather than as an error.
     """
     proxy = (factory or _build_portal_proxy)()
+    from PySide6.QtCore import QCoreApplication
+
+    # Shown to the user in the portal's permission dialog.
+    reason = QCoreApplication.translate(
+        "perch.autostart", "Perch keeps window geometry in sync across sessions."
+    )
     options: dict[str, Any] = {
         "autostart": ("b", enabled),
-        "reason": ("s", "Perch keeps window geometry in sync across sessions."),
+        "reason": ("s", reason),
     }
     if enabled:
         # Exec line the portal hands to the session manager. ``perch`` is
@@ -286,6 +280,10 @@ def sync(
     schedules the async portal call on the running loop if one exists;
     otherwise runs it to completion via :func:`asyncio.run`.
 
+    Never raises for a filesystem failure: an autostart folder that cannot
+    be written is logged at WARNING, as a refused portal request is, so it
+    cannot stop Perch starting or a settings save taking effect.
+
     ``flatpak`` and the ``portal_*`` arguments are injection seams for tests.
     """
     in_flatpak = is_flatpak() if flatpak is None else flatpak
@@ -299,31 +297,30 @@ def sync(
             )
         )
         return
-    if enabled:
-        xdg_enable()
-    else:
-        xdg_disable()
+    try:
+        if enabled:
+            xdg_enable()
+        else:
+            xdg_disable()
+    except OSError as exc:
+        log.warning("autostart: could not update %s: %s", autostart_file(), exc)
 
 
 def _run_portal_call(coro: Any) -> None:
     """Schedule a portal coroutine, picking sync-or-async based on the loop.
 
-    Config save runs from a Qt slot, which under qasync means a loop is
-    already spinning — we schedule the call as a background task so the
-    dialog's OK button doesn't stall on the portal's permission prompt.
-    Called at startup (before the loop runs) we fall back to a
-    short-lived :func:`asyncio.run`.
+    Perch calls this from inside its running loop (startup and the config
+    dialog's save), so the call runs as a background task and nothing
+    waits on the portal's permission prompt. With no loop running, which
+    only a caller outside the app has, it runs to completion via
+    :func:`asyncio.run`.
     """
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         asyncio.run(coro)
         return
-    task: asyncio.Task[bool] = loop.create_task(coro)
-    # The set pattern mirrors :mod:`perch.app` — holds a strong ref so
-    # the GC doesn't reclaim the task mid-flight.
-    _portal_tasks.add(task)
-    task.add_done_callback(_portal_tasks.discard)
+    spawn(coro, _portal_tasks, log=log, what="autostart portal call")
 
 
 _portal_tasks: set[asyncio.Task[bool]] = set()
@@ -349,5 +346,4 @@ __all__ = [
     "sync_from_config",
     "xdg_disable",
     "xdg_enable",
-    "xdg_is_enabled",
 ]

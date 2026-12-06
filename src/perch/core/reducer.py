@@ -86,6 +86,7 @@ class Reducer:
         *,
         topology_debounce_seconds: float = TOPOLOGY_DEBOUNCE_SECONDS,
         notify_skipped: Callable[[list[str]], None] | None = None,
+        on_active_changed: Callable[[Reducer], None] | None = None,
     ) -> None:
         self.backend = backend
         self.config = config
@@ -142,6 +143,10 @@ class Reducer:
         # core builds no user-facing string — wording and translation belong
         # to the UI.
         self.notify_skipped = notify_skipped
+        # Called after the active profile, layout or pause flag may have
+        # changed, so the tray header and ticks follow the reducer. Like
+        # notify_skipped, it keeps Qt out of the core.
+        self.on_active_changed = on_active_changed
 
     # ── Startup ────────────────────────────────────────────────────────────
     async def start(self) -> None:
@@ -461,6 +466,8 @@ class Reducer:
         """
         self.paused = not self.paused
         log.info("pause %s", "enabled" if self.paused else "disabled")
+        if self.on_active_changed is not None:
+            self.on_active_changed(self)
         return self.paused
 
     # ── Profile default layout ────────────────────────────────────────────
@@ -510,11 +517,13 @@ class Reducer:
 
     def _save_active(self) -> None:
         """Record the active profile and layout in state.json (a write is
-        scheduled when either changed)."""
+        scheduled when either changed) and report them to the app."""
         self.state_store.set_active(
             profile=self.active_profile.name if self.active_profile else None,
             layout=self.active_layout.name if self.active_layout else None,
         )
+        if self.on_active_changed is not None:
+            self.on_active_changed(self)
 
     # ── Effective layout (base layout + profile overrides) ────────────────
     def _recompute_effective_layout(self) -> None:

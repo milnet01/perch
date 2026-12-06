@@ -85,11 +85,11 @@ class MatchEditor(QWidget):
         )
 
         form = QFormLayout(self)
-        form.addRow("app_id", self.app_id_edit)
-        form.addRow("wm_class", self.wm_class_edit)
-        form.addRow("title regex", self.title_edit)
-        form.addRow("pid", self.pid_edit)
-        form.addRow("type", types_container)
+        form.addRow(self.tr("app_id"), self.app_id_edit)
+        form.addRow(self.tr("wm_class"), self.wm_class_edit)
+        form.addRow(self.tr("title regex"), self.title_edit)
+        form.addRow(self.tr("pid"), self.pid_edit)
+        form.addRow(self.tr("type"), types_container)
         form.addRow(self.catch_all_checkbox)
 
         for edit in (
@@ -138,10 +138,10 @@ class MatchEditor(QWidget):
         """
         err = self._title_regex_error()
         if err is not None:
-            raise ValueError(f"title regex: {err}")
+            raise ValueError(self.tr("title regex: {err}").format(err=err))
         err = self._pid_error()
         if err is not None:
-            raise ValueError(f"pid: {err}")
+            raise ValueError(self.tr("pid: {err}").format(err=err))
 
         title_text = self.title_edit.text()
         title = compile_title(title_text) if title_text else None
@@ -166,8 +166,10 @@ class MatchEditor(QWidget):
         # would write a config it then refuses to load.
         if pattern.catch_all and not pattern.is_empty():
             raise ValueError(
-                "catch-all already matches every window — clear the other "
-                "fields, or turn catch-all off"
+                self.tr(
+                    "catch-all already matches every window — clear the other "
+                    "fields, or turn catch-all off"
+                )
             )
         return pattern
 
@@ -189,9 +191,9 @@ class MatchEditor(QWidget):
         try:
             value = int(text)
         except ValueError:
-            return "not an integer"
+            return self.tr("not an integer")
         if value < 0:
-            return "must be non-negative"
+            return self.tr("must be non-negative")
         return None
 
     # ── Signal plumbing ─────────────────────────────────────────────────

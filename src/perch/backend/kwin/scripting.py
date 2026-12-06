@@ -22,7 +22,6 @@ log = logging.getLogger("perch.backend.kwin.scripting")
 
 KWIN_SERVICE = "org.kde.KWin"
 KWIN_SCRIPTING_OBJ = "/Scripting"
-KWIN_OBJECT = "/KWin"
 
 
 class KWinScripting(
@@ -50,9 +49,6 @@ class KWinScripting(
     async def is_script_loaded(self, plugin_id: str) -> bool:  # type: ignore[empty-body]
         ...
 
-    @dbus_method_async(input_signature="", result_signature="", method_name="start")
-    async def start(self) -> None: ...
-
 
 class KWinScript(
     DbusInterfaceCommonAsync,
@@ -68,9 +64,6 @@ class KWinScript(
 
     @dbus_method_async(input_signature="", result_signature="", method_name="run")
     async def run(self) -> None: ...
-
-    @dbus_method_async(input_signature="", result_signature="", method_name="stop")
-    async def stop(self) -> None: ...
 
 
 # ── Small orchestration helpers ────────────────────────────────────────────
@@ -124,7 +117,6 @@ async def unload_script_if_loaded(
 
 
 __all__ = [
-    "KWIN_OBJECT",
     "KWIN_SCRIPTING_OBJ",
     "KWIN_SERVICE",
     "KWinScript",

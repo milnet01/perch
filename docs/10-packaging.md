@@ -417,8 +417,12 @@ effect immediately without a restart:
   half-written file never reaches the session manager. Its `Exec` is
   `perch`, except under an AppImage, which puts no `perch` on `$PATH`.
   There it is the `$APPIMAGE` path the AppImage runtime sets, quoted per
-  the Desktop Entry spec. Each startup re-syncs, so a newer AppImage
-  rewrites the path.
+  the Desktop Entry spec, with a newline, tab or carriage return in the
+  path escaped so the entry stays one line. Each startup re-syncs, so a
+  newer AppImage rewrites the path. The other fields match
+  `data/io.github.milnet01.Perch.desktop`, held together by a test. A
+  folder that cannot be written is logged at WARNING; it never stops
+  Perch starting or a save taking effect.
 - **Flatpak**: calls `org.freedesktop.portal.Background.RequestBackground`
   with `autostart=true` and `commandline=["perch"]`. That method returns
   the object path of an `org.freedesktop.portal.Request`, not the result —

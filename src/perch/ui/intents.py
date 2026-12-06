@@ -2,8 +2,9 @@
 
 Per ``docs/01-architecture.md`` §UI layer the UI never calls backend methods
 directly — it emits typed intents that the core translates into reducer /
-backend work. Keeping intents as a small frozen ADT means the reducer can
-match on them exhaustively (mypy --strict catches a forgotten branch) and
+backend work. Keeping intents as a small frozen ADT means
+:func:`perch.app._handle_intent` can match on them exhaustively (its
+``assert_never`` makes a forgotten branch a mypy error) and
 the tray / dialog tests can assert on the intent without touching a real
 backend.
 """

@@ -25,7 +25,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QT_TRANSLATE_NOOP, QCoreApplication, QObject, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QActionGroup, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon, QWidget
 
 from perch.core.snaps import SnapPreset
@@ -94,7 +94,9 @@ class TrayState:
         layout = self.active_layout or QCoreApplication.translate(
             "perch.ui.tray", "no layout"
         )
-        return f"Perch — {prof} / {layout}"
+        return QCoreApplication.translate(
+            "perch.ui.tray", "Perch — {profile} / {layout}"
+        ).format(profile=prof, layout=layout)
 
     @property
     def icon_state(self) -> TrayIconState:
@@ -145,6 +147,11 @@ BUILTIN_SNAP_MENU_ITEMS: tuple[tuple[str, str], ...] = (
     ("center-in-place", cast(str, QT_TRANSLATE_NOOP("perch.ui.tray", "Centre (keep size)"))),
     ("center-60", cast(str, QT_TRANSLATE_NOOP("perch.ui.tray", "Centre (60%)"))),
 )
+
+
+def _menu_text(name: str) -> str:
+    """``name`` as QAction text shows it: a lone '&' marks a mnemonic."""
+    return name.replace("&", "&&")
 
 
 class TrayController(QObject):
@@ -198,7 +205,7 @@ def build_tray_menu(
     """
     menu = QMenu(parent)
 
-    header = menu.addAction(state.header)
+    header = menu.addAction(_menu_text(state.header))
     header.setEnabled(False)
     menu.addSeparator()
 
@@ -206,17 +213,23 @@ def build_tray_menu(
     layouts_menu = menu.addMenu(
         QCoreApplication.translate("perch.ui.tray", "Layouts")
     )
+    # Exclusive, so clicking the ticked layout leaves it ticked rather
+    # than showing no layout active while one is.
+    layout_group = QActionGroup(layouts_menu)
+    layout_group.setExclusive(True)
     none_action = layouts_menu.addAction(
         QCoreApplication.translate("perch.ui.tray", "(none)")
     )
     none_action.setCheckable(True)
+    layout_group.addAction(none_action)
     none_action.setChecked(state.active_layout is None)
     none_action.triggered.connect(
         lambda _checked=False: controller.emit_intent(ActivateLayout(None))
     )
     for name in state.available_layouts:
-        act = layouts_menu.addAction(name)
+        act = layouts_menu.addAction(_menu_text(name))
         act.setCheckable(True)
+        layout_group.addAction(act)
         act.setChecked(state.active_layout == name)
         act.triggered.connect(
             lambda _checked=False, _n=name: controller.emit_intent(
@@ -243,7 +256,7 @@ def build_tray_menu(
     if state.user_snaps:
         snap_menu.addSeparator()
         for preset in state.user_snaps:
-            act = snap_menu.addAction(preset.name)
+            act = snap_menu.addAction(_menu_text(preset.name))
             act.triggered.connect(
                 lambda _checked=False, _p=preset.name: controller.emit_intent(
                     SnapFocused(_p)

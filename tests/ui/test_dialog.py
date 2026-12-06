@@ -133,7 +133,7 @@ def test_general_page_persists_toggles_on_ok(
     assert isinstance(general, GeneralPage)
     general.start_at_login.setChecked(False)
     general.notify_on_restore.setChecked(True)
-    general.theme.setCurrentText("light")
+    general.theme.setCurrentIndex(general.theme.findData("light"))
 
     dialog._on_ok()
 

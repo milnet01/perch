@@ -24,7 +24,6 @@ from perch.backend.kwin.hotkeys import (
     MockHotkeyProvider,
     PortalGlobalShortcutsProvider,
     choose_provider,
-    generate_callback_id,
 )
 from perch.portal import request_path
 
@@ -116,15 +115,6 @@ async def test_kglobalaccel_provider_register_without_start_raises() -> None:
 async def test_kglobalaccel_provider_stop_on_never_started_is_noop() -> None:
     provider = KGlobalAccelProvider()
     await provider.stop()  # must not raise
-
-
-# ── generate_callback_id ─────────────────────────────────────────────────
-
-
-def test_generate_callback_id_is_prefixed_and_unique() -> None:
-    ids = {generate_callback_id() for _ in range(50)}
-    assert len(ids) == 50
-    assert all(i.startswith("perch-") for i in ids)
 
 
 # ── Portal: accel translation ─────────────────────────────────────────────

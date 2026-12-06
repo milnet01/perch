@@ -156,3 +156,52 @@ def test_cli_settings_hands_off_to_the_running_copy(
     assert entry.cli(["--settings"]) == 0
     assert requests == [True]
     assert "already running" not in capsys.readouterr().err
+
+
+def test_a_request_split_across_reads_is_not_dropped(
+    qtbot: QtBot, short_runtime_dir: Path
+) -> None:
+    """The first readyRead held only part of the request, which was compared,
+    found unequal and thrown away."""
+    from PySide6.QtNetwork import QLocalSocket
+
+    del short_runtime_dir
+    channel = instance.InstanceChannel()
+    assert channel.listen(), channel.error_string()
+    got: list[bool] = []
+    channel.settings_requested.connect(lambda: got.append(True))
+    sock = QLocalSocket()
+    sock.connectToServer(str(instance.socket_path()))
+    assert sock.waitForConnected(2000)
+    half = len(instance.SETTINGS_REQUEST) // 2
+    sock.write(instance.SETTINGS_REQUEST[:half])
+    assert sock.waitForBytesWritten(2000)
+    qtbot.wait(200)
+    sock.write(instance.SETTINGS_REQUEST[half:])
+    sock.waitForBytesWritten(2000)  # False when the copy has hung up
+    qtbot.waitUntil(lambda: bool(got), timeout=2000)
+    sock.disconnectFromServer()
+
+
+def test_a_second_copy_does_not_roll_over_the_running_copys_log(
+    qapp: object, monkeypatch: pytest.MonkeyPatch, xdg_env: Path
+) -> None:
+    """The second copy opened the log file before finding the lock held, so
+    its one error line could rotate the live perch.log away."""
+    del qapp, xdg_env
+    from perch import __main__ as entry
+    from perch import paths
+    from perch.logging_setup import LOG_MAX_BYTES
+
+    log_file = paths.log_file()
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    log_file.write_text("x" * LOG_MAX_BYTES)
+    monkeypatch.setattr(instance, "acquire_instance_lock", lambda: None)
+
+    def _must_not_run(**_kwargs: object) -> None:
+        raise AssertionError("a second copy went on to start the app")
+
+    monkeypatch.setattr("perch.app.main", _must_not_run)
+    assert entry.cli([]) == 1
+    assert not log_file.with_name(log_file.name + ".1").exists()
+    assert log_file.stat().st_size == LOG_MAX_BYTES

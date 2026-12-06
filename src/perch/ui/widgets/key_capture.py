@@ -18,7 +18,7 @@ accelerators).
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QKeySequenceEdit, QWidget
 
@@ -66,6 +66,8 @@ class HotkeyEdit(QKeySequenceEdit):
         super().__init__(parent)
         self.setMaximumSequenceLength(1)
         self.setClearButtonEnabled(True)
+        # The last sequence accepted, put back when a bare key is rejected.
+        self._accepted = QKeySequence()
         self.keySequenceChanged.connect(self._on_sequence_changed)
 
     # ── Event filtering ─────────────────────────────────────────────────
@@ -101,10 +103,12 @@ class HotkeyEdit(QKeySequenceEdit):
             accel, QKeySequence.SequenceFormat.PortableText
         )
         self.setKeySequence(seq)
+        self._accepted = seq
 
     # ── Internals ───────────────────────────────────────────────────────
     def _on_sequence_changed(self, seq: QKeySequence) -> None:
         if seq.isEmpty():
+            self._accepted = seq
             self.accelChanged.emit("")
             return
         # ``QKeySequence.__getitem__`` exists at runtime (returns a
@@ -120,9 +124,14 @@ class HotkeyEdit(QKeySequenceEdit):
         key_only = key_int & ~_MODIFIER_MASK
         is_function_key = _FUNCTION_KEY_MIN <= key_only <= _FUNCTION_KEY_MAX
         if modifier_bits == 0 and not is_function_key:
-            # Bare printable key is not a valid global hotkey; reject.
-            self.clear()
+            # A bare printable key is not a valid global hotkey: put the
+            # previous binding back without reporting a change, or the
+            # dialog would read it as the user clearing the binding.
+            blocker = QSignalBlocker(self)
+            self.setKeySequence(self._accepted)
+            blocker.unblock()
             return
+        self._accepted = seq
         self.accelChanged.emit(
             seq.toString(QKeySequence.SequenceFormat.PortableText)
         )

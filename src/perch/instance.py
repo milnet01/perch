@@ -95,15 +95,23 @@ class InstanceChannel(QObject):
 
     def _on_connection(self) -> None:
         while (conn := self._server.nextPendingConnection()) is not None:
-            conn.readyRead.connect(lambda c=conn: self._on_ready(c))
+            received = bytearray()
+            conn.readyRead.connect(
+                lambda c=conn, buf=received: self._on_ready(c, buf)
+            )
+            conn.disconnected.connect(conn.deleteLater)
 
-    def _on_ready(self, conn: QLocalSocket) -> None:
-        request = bytes(conn.readAll().data())
+    def _on_ready(self, conn: QLocalSocket, received: bytearray) -> None:
+        received += bytes(conn.readAll().data())
+        if len(received) < len(SETTINGS_REQUEST) and SETTINGS_REQUEST.startswith(
+            received
+        ):
+            return  # the rest of the request is still on its way
         # One request per connection: close it and let Qt free it once this
         # slot has returned, before acting on what it asked for.
         conn.abort()
         conn.deleteLater()
-        if request == SETTINGS_REQUEST:
+        if bytes(received) == SETTINGS_REQUEST:
             self.settings_requested.emit()
 
 

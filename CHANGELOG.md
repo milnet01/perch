@@ -22,6 +22,31 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Fixed
 
+- **The tray shows the layout you chose, and whether Perch is paused** (PERC-0219)
+  The menu header and ticks stayed at "idle / no layout" after choosing
+  a layout, pausing, or docking to another monitor profile.
+- **The tray's layout list keeps one layout ticked** (PERC-0126)
+  Clicking the active layout unticked it. Names containing "&" now show
+  the "&". In the Hotkeys page, pressing a key with no modifier keeps the
+  hotkey you had instead of deleting it.
+- **The setup wizard no longer holds Perch up** (PERC-0220)
+  In the Flatpak, start-at-login could fail to be set on first run while
+  the wizard was open. Logging out with the wizard or the tray-icon hint
+  open now closes it and quits Perch; an unanswered wizard shows again.
+- **Perch starts even when the autostart folder cannot be written** (PERC-0221)
+  It logs a warning instead of crashing at every launch.
+- **A tray action that fails is recorded in perch.log** (PERC-0222)
+- **The About box link opens safely from the AppImage** (PERC-0223)
+  It now opens the browser the same way as the other links.
+- **Rare request and file mix-ups at start and quit** (PERC-0224)
+  `perch --settings` sent while Perch is starting opens the window once
+  it is up. A menu click during shutdown is ignored. A second copy no
+  longer rotates the running copy's log. An AppImage path containing a
+  line break no longer breaks the autostart entry.
+- **More of the interface can be translated** (PERC-0127)
+  The theme choices, preset names, a few settings messages, the tray
+  header, the setup wizard's health checks, the "already running"
+  message and the Flatpak autostart permission text.
 - **KDE accepts Perch's hotkeys** (PERC-0187)
   Perch spoke to KDE's shortcut service with the wrong message shapes,
   so no hotkey could be registered or fire. A key another app already

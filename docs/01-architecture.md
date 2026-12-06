@@ -50,7 +50,7 @@ The "tray frontend + core daemon" split is explicitly rejected for v1. If a futu
 
 - `QSystemTrayIcon` for the tray presence.
 - Qt Widgets for the config dialog.
-- Pure-Qt, no direct compositor calls. The UI emits *intents* ("apply layout X", "add rule Y") which the core layer handles.
+- Pure-Qt, no direct compositor calls. The UI emits *intents* ("apply layout X", "add rule Y") which the core layer handles. An intent that raises is logged to `perch.log` with its traceback rather than lost on stderr.
 - See [08-ui.md](08-ui.md) for the widget inventory.
 
 ### Core service
@@ -80,7 +80,7 @@ The interface is defined in [03-backend-interface.md](03-backend-interface.md). 
 
 ### Startup
 
-1. Parse CLI args (`--version`, `--debug`, `--check-config`, `--settings`), then take the single-instance lock; a held lock ends startup here. The lock holder also listens on a local socket beside the lock (`perch.sock`), so `perch --settings` run while Perch is up asks the running copy to open its settings window and exits 0, instead of being refused. Run while Perch is not up, `--settings` starts Perch and opens the window once startup finishes.
+1. Parse CLI args (`--version`, `--debug`, `--check-config`, `--settings`), then take the single-instance lock; a held lock ends startup here. The lock holder also listens on a local socket beside the lock (`perch.sock`), so `perch --settings` run while Perch is up asks the running copy to open its settings window and exits 0, instead of being refused. Run while Perch is not up, `--settings` starts Perch and opens the window once startup finishes. A request that reaches the running copy while it is still starting is held and opens the window once startup finishes. A copy that finds the lock held logs to stderr only, never to `perch.log`, so it cannot rotate the running copy's log.
 2. Load config; if absent, create defaults.
 3. Detect the session:
    - `$XDG_SESSION_TYPE` — `x11` vs `wayland`.
@@ -94,6 +94,7 @@ The interface is defined in [03-backend-interface.md](03-backend-interface.md). 
 
 - Normal quit (tray → Quit, or SIGTERM): write config and runtime state, disconnect the backend cleanly, exit 0.
 - Session end (logout): the session manager sends SIGTERM; same path.
+- Stopped while a startup dialog is open (the setup wizard or the AppIndicator hint): the dialog closes and Perch exits before the backend starts. A wizard closed this way saves nothing, so it shows again next launch. Startup dialogs are awaited, never `exec()`-ed, so background work such as the Flatpak autostart request keeps running while they are open.
 - Crash: state on disk is always last-known-good because all writes are atomic (temp file + rename). See [02-state-format.md](02-state-format.md).
 
 ### Autostart
@@ -207,7 +208,7 @@ Key constraints:
 
 Teardown order (implemented in `main()`'s `finally` block, [`src/perch/app.py`](../src/perch/app.py)):
 
-1. Flip the shutdown flag (UI stops dispatching intents).
+1. Flip the shutdown flag (UI stops dispatching intents). The flag is `main()`'s close event, set by Quit, SIGINT/SIGTERM or `aboutToQuit`; once it is set the tray's intent slot drops every intent.
 2. Cancel named background tasks; `await asyncio.gather(..., return_exceptions=True)`.
 3. `await reducer.stop()` — flushes `state.json`.
 4. `await backend.stop()` — unloads the KWin script and releases the D-Bus service name.

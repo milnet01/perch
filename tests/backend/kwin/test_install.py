@@ -10,11 +10,10 @@ import pytest
 from perch.backend.kwin import BUNDLED_SCRIPT_VERSION, PLUGIN_ID, install
 from perch.backend.kwin.install import (
     ScriptVersionMismatch,
+    _read_version,
     bundled_source,
-    current_installed_version,
     ensure_installed,
     target_dir,
-    uninstall,
 )
 
 
@@ -116,10 +115,10 @@ def test_ensure_installed_replaces_a_stale_install(
     data = json.loads(meta_path.read_text())
     data["KPlugin"]["Version"] = "0.0.1-stale"
     meta_path.write_text(json.dumps(data))
-    assert current_installed_version() == "0.0.1-stale"
+    assert _read_version(fake_target) == "0.0.1-stale"
 
     ensure_installed()
-    assert current_installed_version() == BUNDLED_SCRIPT_VERSION
+    assert _read_version(fake_target) == BUNDLED_SCRIPT_VERSION
 
 
 def test_ensure_installed_heals_a_truncated_install(
@@ -157,41 +156,6 @@ def test_mismatched_source_raises_after_install(
     assert excinfo.value.expected == BUNDLED_SCRIPT_VERSION
     assert excinfo.value.found == "9.9.9-fake"
     assert excinfo.value.target == fake_target
-
-
-# ── uninstall ──────────────────────────────────────────────────────────────
-
-
-def test_uninstall_removes_the_script_directory(fake_target: Path) -> None:
-    ensure_installed()
-    assert fake_target.exists()
-    uninstall()
-    assert not fake_target.exists()
-
-
-def test_uninstall_is_idempotent_when_target_missing(
-    fake_target: Path,
-) -> None:
-    assert not fake_target.exists()
-    uninstall()  # Should not raise.
-    assert not fake_target.exists()
-
-
-# ── current_installed_version ──────────────────────────────────────────────
-
-
-def test_current_installed_version_returns_none_when_unset(
-    fake_target: Path,
-) -> None:
-    assert current_installed_version() is None
-
-
-def test_current_installed_version_survives_malformed_metadata(
-    fake_target: Path,
-) -> None:
-    ensure_installed()
-    (fake_target / "metadata.json").write_text("{{{broken json")
-    assert current_installed_version() is None
 
 
 # ── bundled_source is the package-relative path ────────────────────────────

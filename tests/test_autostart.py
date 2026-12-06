@@ -13,6 +13,15 @@ from perch.config.schema import Config, GeneralSettings
 from perch.portal import request_path
 
 
+def _xdg_is_enabled() -> bool:
+    """A non-hidden autostart entry is installed (freedesktop §Hidden)."""
+    path = autostart.autostart_file()
+    if not path.is_file():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return all(line.strip().lower() != "hidden=true" for line in lines)
+
+
 def _conf(start_at_login: bool) -> Config:
     return Config(general=GeneralSettings(start_at_login=start_at_login))
 
@@ -50,7 +59,7 @@ def test_xdg_enable_writes_desktop_file(
     assert "[Desktop Entry]" in content
     assert "Exec=perch" in content.splitlines()
     assert "X-GNOME-Autostart-enabled=true" in content
-    assert autostart.xdg_is_enabled()
+    assert _xdg_is_enabled()
 
 
 def _exec_line(content: str) -> str:
@@ -95,7 +104,7 @@ def test_xdg_enable_is_idempotent(
     assert sorted(p.name for p in entry_dir.iterdir()) == first
     assert len(first) == 1
     assert (entry_dir / first[0]).read_text(encoding="utf-8") == content
-    assert autostart.xdg_is_enabled()
+    assert _xdg_is_enabled()
 
 
 def test_xdg_disable_removes_file(
@@ -105,7 +114,7 @@ def test_xdg_disable_removes_file(
     autostart.xdg_enable()
     autostart.xdg_disable()
     assert not autostart.autostart_file().exists()
-    assert not autostart.xdg_is_enabled()
+    assert not _xdg_is_enabled()
 
 
 def test_xdg_disable_missing_file_is_no_op(
@@ -128,7 +137,7 @@ def test_hidden_entry_reports_disabled(
         "[Desktop Entry]\nType=Application\nExec=perch\nHidden=true\n",
         encoding="utf-8",
     )
-    assert not autostart.xdg_is_enabled()
+    assert not _xdg_is_enabled()
 
 
 # ── sync() façade ────────────────────────────────────────────────────────────
@@ -139,7 +148,7 @@ def test_sync_enabled_xdg(
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     autostart.sync(True, flatpak=False)
-    assert autostart.xdg_is_enabled()
+    assert _xdg_is_enabled()
 
 
 def test_sync_disabled_xdg(
@@ -148,7 +157,7 @@ def test_sync_disabled_xdg(
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     autostart.xdg_enable()
     autostart.sync(False, flatpak=False)
-    assert not autostart.xdg_is_enabled()
+    assert not _xdg_is_enabled()
 
 
 def test_sync_from_config_enabled(
@@ -158,7 +167,7 @@ def test_sync_from_config_enabled(
     # Patch is_flatpak to False so we don't hit the portal path from tests.
     monkeypatch.setattr(autostart, "is_flatpak", lambda: False)
     autostart.sync_from_config(_conf(start_at_login=True))
-    assert autostart.xdg_is_enabled()
+    assert _xdg_is_enabled()
 
 
 def test_sync_from_config_disabled(
@@ -168,7 +177,7 @@ def test_sync_from_config_disabled(
     monkeypatch.setattr(autostart, "is_flatpak", lambda: False)
     autostart.xdg_enable()
     autostart.sync_from_config(_conf(start_at_login=False))
-    assert not autostart.xdg_is_enabled()
+    assert not _xdg_is_enabled()
 
 
 # ── is_flatpak probe ─────────────────────────────────────────────────────────
@@ -387,4 +396,54 @@ def test_sync_flatpak_routes_to_portal(xdg_env: Path) -> None:
     )
     assert len(fake.calls) == 1
     # Inside the sandbox the portal owns autostart; no file is written.
-    assert not autostart.xdg_is_enabled()
+    assert not _xdg_is_enabled()
+
+
+# ── PERC-0221 / 0224: a failed write does not stop Perch; Exec escaping ──────
+
+
+def test_an_unwritable_autostart_folder_is_logged_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """sync() let the OSError out, and startup called it outside any try."""
+    blocker = tmp_path / "cfg"
+    blocker.write_text("a file where the config folder should be")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(blocker))
+    with caplog.at_level("WARNING", logger="perch.autostart"):
+        autostart.sync(True, flatpak=False)
+        autostart.sync(False, flatpak=False)
+    assert any("autostart" in r.getMessage() for r in caplog.records)
+
+
+def test_an_undeletable_autostart_entry_is_logged_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    autostart.autostart_file().mkdir(parents=True)  # unlink() refuses a folder
+    autostart.sync(False, flatpak=False)
+
+
+def test_a_newline_in_the_appimage_path_stays_on_the_exec_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A raw newline ended the Exec line early and started a bogus key."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPIMAGE", "/opt/a\nb.AppImage")
+    autostart.xdg_enable()
+    content = autostart.autostart_file().read_text(encoding="utf-8")
+    assert _exec_line(content) == 'Exec="/opt/a\\nb.AppImage"'
+    assert not any(line.startswith("b.AppImage") for line in content.splitlines())
+
+
+def test_the_autostart_entry_matches_the_installed_desktop_file() -> None:
+    """Three copies of the desktop-entry fields drifted once; the autostart
+    entry must say what data/io.github.milnet01.Perch.desktop says."""
+    installed = Path(__file__).resolve().parents[1] / "data" / autostart.AUTOSTART_BASENAME
+
+    def fields(text: str) -> dict[str, str]:
+        pairs = (line.split("=", 1) for line in text.splitlines() if "=" in line)
+        keep = {"Type", "Name", "GenericName", "Comment", "Icon", "Terminal", "Categories"}
+        return {k: v for k, v in pairs if k in keep}
+
+    template = autostart._XDG_DESKTOP_TEMPLATE.format(exec="perch")
+    assert fields(template) == fields(installed.read_text(encoding="utf-8"))

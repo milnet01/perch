@@ -406,3 +406,48 @@ def test_tray_middle_click_toggles_pause(qtbot: QtBot) -> None:
 
     assert isinstance(blocker.args[0], TogglePause)
     tray.hide()
+
+
+# ── PERC-0126: exclusive layout ticks, literal ampersands ──────────────────
+
+
+def _layouts_submenu(menu: QMenu) -> QMenu:
+    for action in menu.actions():
+        sub = action.menu()
+        if isinstance(sub, QMenu) and sub.title() == "Layouts":
+            return sub
+    raise AssertionError("no Layouts submenu")
+
+
+def test_clicking_the_active_layout_keeps_it_ticked(qtbot: QtBot) -> None:
+    """Independent checkables: a click on the ticked one unticked it, so the
+    list showed no layout active while one was."""
+    del qtbot
+    controller = TrayController(_populated_state())
+    menu = build_tray_menu(controller.state, controller)
+    layouts = _layouts_submenu(menu)
+    active = next(a for a in layouts.actions() if a.text() == "coding")
+    active.trigger()
+    assert active.isChecked()
+    assert [a.text() for a in layouts.actions() if a.isChecked()] == ["coding"]
+
+
+def test_ampersands_in_names_are_shown_literally(qtbot: QtBot) -> None:
+    """QAction text treats '&' as a mnemonic marker, so 'R&D' showed as 'RD'."""
+    del qtbot
+    snap = SnapPreset(name="A&B", geometry=AbsoluteGeometry(0, 0, 10, 10), monitor=None)
+    state = TrayState(
+        active_profile="P&Q",
+        active_layout="R&D",
+        available_layouts=("R&D",),
+        user_snaps=(snap,),
+    )
+    controller = TrayController(state)
+    menu = build_tray_menu(state, controller)
+    assert "P&&Q" in menu.actions()[0].text()
+    assert [a.text() for a in _layouts_submenu(menu).actions()][1:] == ["R&&D"]
+    snap_texts = [
+        a.text() for action in menu.actions() if isinstance(sub := action.menu(), QMenu)
+        for a in sub.actions()
+    ]
+    assert "A&&B" in snap_texts

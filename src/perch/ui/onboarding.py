@@ -23,6 +23,7 @@ same precedent with a ``TYPE_CHECKING``-only import.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -44,6 +45,7 @@ from perch.config.writer import load_document, write_document
 from .. import autostart, paths
 from ..config import Config
 from ..config.edit import apply_general
+from .modal import show_modal
 from .sni_probe import is_gnome_wayland, sni_host_available
 
 if TYPE_CHECKING:
@@ -94,7 +96,7 @@ APPINDICATOR_EXTENSION_URL = (
 def appindicator_guidance() -> str:
     """The GNOME-Wayland "install the extension" copy.
 
-    Shared with :func:`perch.app._maybe_show_appindicator_hint` so the two
+    Shared with :func:`perch.app._appindicator_hint_box` so the two
     surfaces cannot drift. The translation context stays ``perch.app`` —
     the string was extracted under it before this helper existed, and the
     context is an argument rather than a property of this file.
@@ -115,28 +117,27 @@ def check_tray(
     The probes are injectable so the badge logic can be tested without a
     session bus.
     """
-    ctx = "perch.ui.onboarding"
     host = sni_host_available() if have_host is None else have_host
     if host:
         return CheckResult(
-            BADGE_OK, QCoreApplication.translate(ctx, "Tray icon visible")
+            BADGE_OK, QCoreApplication.translate("perch.ui.onboarding", "Tray icon visible")
         )
     on_gnome = is_gnome_wayland() if gnome is None else gnome
     if on_gnome:
         link = QCoreApplication.translate(
-            ctx, "Install it from extensions.gnome.org"
+            "perch.ui.onboarding", "Install it from extensions.gnome.org"
         )
         return CheckResult(
             BADGE_WARN,
-            QCoreApplication.translate(ctx, "Tray icon not visible"),
+            QCoreApplication.translate("perch.ui.onboarding", "Tray icon not visible"),
             f'{appindicator_guidance()} '
             f'<a href="{APPINDICATOR_EXTENSION_URL}">{link}</a>',
         )
     return CheckResult(
         BADGE_WARN,
-        QCoreApplication.translate(ctx, "Tray icon not confirmed"),
+        QCoreApplication.translate("perch.ui.onboarding", "Tray icon not confirmed"),
         QCoreApplication.translate(
-            ctx,
+            "perch.ui.onboarding",
             "Couldn't confirm a tray host — Perch still runs; reach it with "
             "<code>perch --settings</code>.",
         ),
@@ -150,10 +151,9 @@ def check_autostart(*, enabled: bool) -> CheckResult:
     which reports False on the Flatpak/portal path because it cannot cheaply
     query portal autostart — that would render a false off-state.
     """
-    ctx = "perch.ui.onboarding"
     return CheckResult(
         BADGE_OK if enabled else BADGE_OFF,
-        QCoreApplication.translate(ctx, "Start Perch at login"),
+        QCoreApplication.translate("perch.ui.onboarding", "Start Perch at login"),
     )
 
 
@@ -182,21 +182,20 @@ def backend_label(backend: WindowBackend | None) -> str | None:
 
 def check_compositor(backend: WindowBackend | None) -> CheckResult:
     """Row 3 — did Perch find a compositor it can drive?"""
-    ctx = "perch.ui.onboarding"
     label = backend_label(backend)
     if label is None:
         return CheckResult(
             BADGE_WARN,
-            QCoreApplication.translate(ctx, "No compatible compositor"),
+            QCoreApplication.translate("perch.ui.onboarding", "No compatible compositor"),
             QCoreApplication.translate(
-                ctx,
+                "perch.ui.onboarding",
                 "Perch is running in limited mode — it can't move windows "
                 "on this session.",
             ),
         )
     return CheckResult(
         BADGE_OK,
-        QCoreApplication.translate(ctx, "Compositor detected"),
+        QCoreApplication.translate("perch.ui.onboarding", "Compositor detected"),
         label,
     )
 
@@ -371,7 +370,50 @@ def run_setup_wizard(
     """
     wizard = SetupWizard(config, backend, parent, have_host=have_host, gnome=gnome)
     accepted = wizard.exec() == QDialog.DialogCode.Accepted
+    return _finish_setup_wizard(
+        wizard,
+        config,
+        accepted=accepted,
+        config_path=config_path,
+        load_document_callback=load_document_callback,
+        save_callback=save_callback,
+    )
 
+
+async def run_setup_wizard_async(
+    config: Config,
+    backend: WindowBackend | None,
+    *,
+    stop: asyncio.Event,
+    have_host: bool | None = None,
+    gnome: bool | None = None,
+) -> WizardOutcome | None:
+    """:func:`run_setup_wizard` for a caller running in the asyncio loop.
+
+    Shows the wizard without a nested event loop (:func:`perch.ui.modal.show_modal`),
+    so background tasks keep running while it is open. Returns ``None``,
+    and persists nothing, when ``stop`` is set before the user finishes:
+    the wizard was never answered, so it shows again next launch.
+    """
+    wizard = SetupWizard(config, backend, None, have_host=have_host, gnome=gnome)
+    result = await show_modal(wizard, stop)
+    if result is None:
+        return None
+    return _finish_setup_wizard(
+        wizard, config, accepted=result == QDialog.DialogCode.Accepted
+    )
+
+
+def _finish_setup_wizard(
+    wizard: SetupWizard,
+    config: Config,
+    *,
+    accepted: bool,
+    config_path: Path | None = None,
+    load_document_callback: Callable[[Path], Any] | None = None,
+    save_callback: Callable[[Path, Any], None] | None = None,
+) -> WizardOutcome:
+    """Persist and apply what a finished wizard run decided."""
     start_at_login = (
         wizard.start_at_login if accepted else config.general.start_at_login
     )

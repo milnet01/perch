@@ -110,3 +110,16 @@ def test_wayland_hyper_keypress_is_filtered(qtbot: QtBot) -> None:
     widget.keyPressEvent(event)
     assert event.isAccepted()
     assert widget.accel() == ""
+
+
+def test_a_bare_key_keeps_the_previous_binding(qtbot: QtBot) -> None:
+    """Rejecting a bare key cleared the box and emitted '', which deleted the
+    binding the user already had."""
+    widget = HotkeyEdit()
+    qtbot.addWidget(widget)
+    widget.set_accel("Meta+Left")
+    seen: list[str] = []
+    widget.accelChanged.connect(seen.append)
+    widget.setKeySequence(QKeySequence("A"))
+    assert widget.accel() == "Meta+Left"
+    assert "" not in seen

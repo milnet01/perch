@@ -29,32 +29,39 @@ def _log_level() -> int:
     return logging.DEBUG if os.environ.get("PERCH_DEBUG") == "1" else logging.INFO
 
 
-def configure_logging(log_path: Path | None = None) -> logging.Logger:
-    """Install Perch's root logger. Idempotent — safe to call multiple times."""
-    root = logging.getLogger("perch")
-    root.setLevel(_log_level())
+def configure_logging(
+    log_path: Path | None = None, *, to_file: bool = True
+) -> logging.Logger:
+    """Set up the ``perch`` logger. Idempotent — safe to call multiple times.
 
-    for handler in list(root.handlers):
-        root.removeHandler(handler)
+    ``to_file=False`` logs to stderr only: a copy that has not yet taken the
+    instance lock must not open the log file, or its first line could roll
+    over the running copy's log.
+    """
+    perch_logger = logging.getLogger("perch")
+    perch_logger.setLevel(_log_level())
 
-    destination = log_path if log_path is not None else paths.log_file()
-    paths.ensure_dir(destination.parent)
+    for handler in list(perch_logger.handlers):
+        perch_logger.removeHandler(handler)
 
-    file_handler = RotatingFileHandler(
-        destination,
-        maxBytes=LOG_MAX_BYTES,
-        backupCount=LOG_BACKUP_COUNT,
-        encoding="utf-8",
-    )
-    file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
-    root.addHandler(file_handler)
+    if to_file:
+        destination = log_path if log_path is not None else paths.log_file()
+        paths.ensure_dir(destination.parent)
+        file_handler = RotatingFileHandler(
+            destination,
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        perch_logger.addHandler(file_handler)
 
     console = logging.StreamHandler(sys.stderr)
     console.setFormatter(logging.Formatter(LOG_FORMAT))
-    root.addHandler(console)
+    perch_logger.addHandler(console)
 
-    root.propagate = False
-    return root
+    perch_logger.propagate = False
+    return perch_logger
 
 
 def install_qt_bridge() -> None:

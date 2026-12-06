@@ -20,6 +20,7 @@ from typing import Any, Final
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QCoreApplication,
     QModelIndex,
     QObject,
     QPersistentModelIndex,
@@ -63,7 +64,9 @@ def summarise_match(pattern: MatchPattern) -> str:
         parts.append(f"pid={pattern.pid}")
     if pattern.types:
         parts.append("type=" + ",".join(t.value for t in pattern.types))
-    return " ".join(parts) or "<empty>"
+    return " ".join(parts) or QCoreApplication.translate(
+        "perch.ui.rules_model", "<empty>"
+    )
 
 
 def _summarise_geometry(expr: GeometryExpr) -> str:
@@ -95,7 +98,9 @@ def summarise_apply(action: ApplyAction) -> str:
         parts.append("maximized")
     elif action.maximized is False:
         parts.append("unmaximize")
-    return " ".join(parts) or "<no-op>"
+    return " ".join(parts) or QCoreApplication.translate(
+        "perch.ui.rules_model", "<no-op>"
+    )
 
 
 def _summarise_context(rule: Rule) -> str:
@@ -107,7 +112,9 @@ def _summarise_context(rule: Rule) -> str:
         parts.append(f"layout={ctx.layout}")
     if ctx.desktop is not None:
         parts.append(f"desktop={ctx.desktop}")
-    return " ".join(parts) or "any"
+    return " ".join(parts) or QCoreApplication.translate(
+        "perch.ui.rules_model", "any"
+    )
 
 
 class RulesModel(QAbstractTableModel):

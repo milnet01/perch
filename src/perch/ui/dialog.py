@@ -223,8 +223,8 @@ class GeneralPage(QWidget):
 
         self.theme = QComboBox()
         for value in VALID_THEMES:
-            self.theme.addItem(value, value)
-        self.theme.setCurrentText(state.config.general.theme)
+            self.theme.addItem(self._theme_label(value), value)
+        self._select_theme(state.config.general.theme)
         self.theme.currentIndexChanged.connect(self._mark_changed)
 
         self.rerun_wizard = QPushButton(self.tr("Run setup wizard again…"))
@@ -258,6 +258,21 @@ class GeneralPage(QWidget):
             onboarding_completed=self._state.config.general.onboarding_completed,
         )
 
+    def _theme_label(self, value: str) -> str:
+        """Translated display label for a raw theme value."""
+        labels = {
+            "auto": self.tr("Auto"),
+            "light": self.tr("Light"),
+            "dark": self.tr("Dark"),
+        }
+        return labels.get(value, value)
+
+    def _select_theme(self, value: str) -> None:
+        """Select the combo item whose raw value is ``value``."""
+        index = self.theme.findData(value)
+        if index >= 0:
+            self.theme.setCurrentIndex(index)
+
     def reload(self, general: GeneralSettings) -> None:
         """Re-seed the widgets from ``general`` and drop the dirty flag.
 
@@ -269,7 +284,7 @@ class GeneralPage(QWidget):
         self.start_at_login.setChecked(general.start_at_login)
         self.restore_on_open.setChecked(general.restore_on_open)
         self.notify_on_restore.setChecked(general.notify_on_restore)
-        self.theme.setCurrentText(general.theme)
+        self._select_theme(general.theme)
         self._changed = False
 
     def commit(self) -> None:
@@ -525,8 +540,12 @@ class WindowsPage(QWidget):
         from perch.core.actions import BUILTIN_PRESETS
 
         self.preset_combo.clear()
+        labels = {
+            preset_id: QCoreApplication.translate("perch.ui.tray", label)
+            for preset_id, label in BUILTIN_SNAP_MENU_ITEMS
+        }
         for name in BUILTIN_PRESETS:
-            self.preset_combo.addItem(name, name)
+            self.preset_combo.addItem(labels.get(name, name), name)
         for name in self._user_snaps:
             self.preset_combo.addItem(
                 self.tr("{name} (snap)").format(name=name), name
@@ -889,7 +908,7 @@ class ExclusionsPage(QWidget):
                 parts.append(f"title=~{pattern.title.pattern}")
             if pattern.types:
                 parts.append("type=" + ",".join(t.value for t in pattern.types))
-            summary = " ".join(parts) or "<empty>"
+            summary = " ".join(parts) or self.tr("<empty>")
             item = QListWidgetItem(summary)
             # Store the original index so rowsMoved can read back the new
             # order from the list's current rows.
@@ -1889,14 +1908,18 @@ class ProfilesPage(QWidget):
         for profile in self._profiles:
             if not profile.name.strip():
                 raise ConfigEditError(
-                    "A profile is missing a name. Fill in the Name field "
-                    "or delete the row before saving."
+                    self.tr(
+                        "A profile is missing a name. Fill in the Name field "
+                        "or delete the row before saving."
+                    )
                 )
             if not profile.topology.strip():
                 raise ConfigEditError(
-                    f"Profile {profile.name!r} is missing a topology. "
-                    "Topology has the form 'name:WxH@X,Y;…' — fill it "
-                    "in or delete the profile before saving."
+                    self.tr(
+                        "Profile {name!r} is missing a topology. "
+                        "Topology has the form 'name:WxH@X,Y;…' — fill it "
+                        "in or delete the profile before saving."
+                    ).format(name=profile.name)
                 )
 
         doc = self._state.document

@@ -81,7 +81,7 @@ def wire_backend_status(
     backend: WindowBackend,
     controller: TrayController,
     tray: TrayIcon | None = None,
-) -> None:
+) -> Callable[[], None]:
     """Connect backend status signals to the tray surface.
 
     * ``backend_connected`` → clears ``TrayState.backend_degraded``.
@@ -94,12 +94,24 @@ def wire_backend_status(
       observable.
 
     The receiver is parented to ``controller``, so the connections end
-    when the controller is destroyed.
+    when the controller is destroyed. The returned function ends them
+    sooner: a backend that failed to start is replaced, and its late
+    signals must not describe the one that took over.
     """
     bridge = _StatusBridge(controller, tray)
-    backend.backend_connected.connect(bridge.on_connected)
-    backend.backend_disconnected.connect(bridge.on_disconnected)
-    backend.backend_error.connect(bridge.on_error)
+    pairs = (
+        (backend.backend_connected, bridge.on_connected),
+        (backend.backend_disconnected, bridge.on_disconnected),
+        (backend.backend_error, bridge.on_error),
+    )
+    for signal, slot in pairs:
+        signal.connect(slot)
+
+    def unwire() -> None:
+        for signal, slot in pairs:
+            signal.disconnect(slot)
+
+    return unwire
 
 
 def make_skipped_entries_notifier(

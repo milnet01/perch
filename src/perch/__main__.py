@@ -95,9 +95,11 @@ def cli(argv: list[str] | None = None) -> int:
     if args.debug:
         os.environ["PERCH_DEBUG"] = "1"
 
-    configure_logging()
+    # stderr only until this copy holds the instance lock (below).
+    configure_logging(to_file=False)
 
     if args.check_config:
+        configure_logging()
         try:
             load_or_create()
         except ConfigError as exc:
@@ -118,6 +120,7 @@ def cli(argv: list[str] | None = None) -> int:
 
     from .app import allow_headless_bootstrap
     from .app import main as app_main
+    from .i18n import install_translators
     from .ui.sni_probe import is_gnome_wayland, sni_host_available
 
     allow_headless_bootstrap()
@@ -126,7 +129,8 @@ def cli(argv: list[str] | None = None) -> int:
     # instantiated (the factory asserts on it). Holding the reference keeps
     # the C++ object alive for the duration of the run.
     app = QApplication.instance() or QApplication(sys.argv)
-    _ = app
+    # Before the "already running" dialog, so it is translated too.
+    install_translators(app)
 
     from .instance import InstanceChannel, acquire_instance_lock, request_settings
 
@@ -137,6 +141,8 @@ def cli(argv: list[str] | None = None) -> int:
             return 0
         _report_already_running()
         return 1
+    # This copy owns the log file now.
+    configure_logging()
     # Lets a later `perch --settings` reach this copy (docs/01 §Startup).
     channel = InstanceChannel()
     if not channel.listen():
