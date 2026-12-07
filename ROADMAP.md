@@ -132,97 +132,114 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0117] **Re-running the setup wizard from Settings leaves the dialog holding a stale document.**
+- ✅ [PERC-0117] **Re-running the setup wizard from Settings leaves the dialog holding a stale document.**
   MEDIUM. dialog.py:2637 refreshes _loaded_digest only; the document
   parsed at open is kept, so the next OK writes it back over the
   wizard's [general] write with no on-disk warning. Remedy: also
   self._state.document = self._load_doc(self._config_path).
   Records: review-code lane 10.
+  Shipped 2026-12-07: after the wizard runs, the dialog re-reads
+  config.toml as well as its digest.
   **Layman:** Changing Start at login in the wizard and then saving any other setting can undo the wizard's change.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0118] **Swapping layout or profile names in one Settings session makes the save fail.**
+- ✅ [PERC-0118] **Swapping layout or profile names in one Settings session makes the save fail.**
   MEDIUM. Layouts: dialog.py:1336 renames one at a time, so A->B with
   B->A hits rename_layout "already exists". Profiles: :1875
   set_profile_field checks name/topology uniqueness mid-save. Remedy:
   two passes via temporary keys/values. Records: review-code lane 10,
   readability §3.
+  Shipped 2026-12-07: layout renames and profile name/topology changes
+  go through spare values first, so a swap saves.
   **Layman:** Swapping the names of two layouts or two profiles is refused with a technical error.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0119] **Settings → Windows: Save/Forget last-seen take effect even when you press Cancel.**
+- ✅ [PERC-0119] **Settings → Windows: Save/Forget last-seen take effect even when you press Cancel.**
   MEDIUM. dialog.py:618 record_window and :632 forget_window change
   the StateStore on click (it sets _dirty; the reducer flushes later).
   Docstring :303-304 and docs/08-ui.md say Cancel leaves it untouched.
   Remedy: queue the actions and apply them in commit(). Records:
   review-code lane 10, readability lane 10 HIGH + §3.
+  Shipped 2026-12-07: Save/Forget last-seen are held on the page and
+  reach state.json only on Apply/OK; Cancel drops them.
   **Layman:** Pressing Cancel does not undo saving or forgetting a window's position.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0120] **Importing a config is not applied until Perch restarts.**
+- ✅ [PERC-0120] **Importing a config is not applied until Perch restarts.**
   MEDIUM. dialog.py ~2394 _on_confirm_import writes and closes the
   window but never emits saved, so app.py _on_saved/_apply_saved_config
   never runs. Remedy: emit ConfigDialog.saved before closing. Add a
   test that import takes effect live. Records: review-code lane 10,
   verify-delivery, readability §3.
+  Shipped 2026-12-07: ImportExportPage emits imported, which the dialog
+  forwards as saved, so the app applies the import at once.
   **Layman:** After importing settings, Perch keeps using the old ones until you restart it.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0121] **Settings can edit the wrong rule when config.toml is broken and Perch loaded the backup.**
+- ✅ [PERC-0121] **Settings can edit the wrong rule when config.toml is broken and Perch loaded the backup.**
   MEDIUM. dialog.py:2508 builds pages from `config` (app.py:570
   load_or_create, which falls back to .bak) but parses the document
   from config.toml; Rules/Exclusions/Profiles edit by index. Remedy:
   build _DialogState.config from the document (validate_text), or
   refuse edit mode when they differ. Pairs with the parse-error
   banner item. Records: review-code lane 10.
+  Shipped 2026-12-07: pages are built from config.toml itself; a file
+  that does not load opens the dialog read-only with a banner.
   **Layman:** If your settings file is damaged, deleting or moving a rule in Settings could change a different rule.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0122] **Layout entry editor accepts monitor/desktop values the config loader rejects.**
+- ✅ [PERC-0122] **Layout entry editor accepts monitor/desktop values the config loader rejects.**
   MEDIUM. entry_editor.py:242-252 takes any int or string; parse_monitor
   / _parse_desktop (core/actions.py) reject negatives, monitor "all",
   desktop strings other than current/all. Remedy: run those parsers in
   value() and raise their message as ValueError. Also match_editor.py
   :159-160 does not strip app_id/wm_class (pid is stripped). Records:
   review-code lane 11, readability §3.
+  Shipped 2026-12-07: EntryEditorDialog checks monitor/desktop with
+  parse_monitor/parse_desktop; MatchEditor strips app_id/wm_class.
   **Layman:** Typing an invalid monitor or desktop in a layout entry can save a settings file Perch then refuses to load.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0123] **Re-running the setup wizard blocks Perch on a synchronous D-Bus probe.**
+- ✅ [PERC-0123] **Re-running the setup wizard blocks Perch on a synchronous D-Bus probe.**
   MEDIUM. onboarding.py:119 calls sni_host_available() (sdbus_block)
   when have_host is None; dialog.py ~2624 passes none while the qasync
   loop is live, against ui-standards §Async. Remedy: run the probe off
   the loop (asyncio.to_thread) before opening the wizard and pass
   have_host/gnome in. Records: review-code lanes 11 and p7.
+  Shipped 2026-12-07: the wizard re-run probes the tray host with
+  asyncio.to_thread, then opens the wizard from a plain callback.
   **Layman:** Opening the setup wizard again from Settings can freeze Perch briefly, delaying window restores.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0124] **Make rule/exclusion reordering, the wizard's link and two labels usable from the keyboard.**
+- ✅ [PERC-0124] **Make rule/exclusion reordering, the wizard's link and two labels usable from the keyboard.**
   MEDIUM. dialog.py:725 and :845 reorder only by drag (InternalMove);
   add Move up/down buttons or Ctrl+Up/Down as the Layouts page has.
   onboarding.py:293 link label lacks TextBrowserInteraction. LOW:
   QLabel at dialog.py:1046 (Description) and :393 (Preset) have no
   buddy/accessible name. Records: review-code lanes 10 and 11.
+  Shipped 2026-12-07: Rules and Exclusions get Move up/down and
+  Ctrl+Up/Down; the wizard link takes keyboard focus; Description and
+  Preset labels have buddies.
   **Layman:** People who cannot use a mouse cannot reorder rules or open the wizard's help link.
   Kind: accessibility.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0125] **Fix the small Settings dialog defects found on 2026-11-30.**
+- ✅ [PERC-0125] **Fix the small Settings dialog defects found on 2026-11-30.**
   LOW, dialog.py: failed profile delete only logged, save reports
   success (:1858); apply task ref overwritten on double click, other
   exceptions unreported (:609); override with no layouts gets
@@ -230,6 +247,10 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   message boxes auto-detect rich text (:2301, :2339; use PlainText);
   windows_model.py:198 tooltip returns the raw window title (escape
   it). Records: review-code lane 10/11, readability §3.
+  Shipped 2026-12-07: a failed profile delete stops the save; apply
+  tasks are all held and other errors shown; override OK is off with no
+  layouts; a Windows-only save leaves config.toml alone; message text
+  and the title tooltip go through as_plain.
   **Layman:** A handful of small Settings glitches, such as a failed delete that still says it succeeded.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -716,13 +737,16 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-debt-2026-11-30.
   Lanes: packaging.
 
-- 💭 [PERC-0185] **Check whether the AppImage bundles libGL, and whether a detached Flatpak build works.**
+- 📋 [PERC-0185] **Check whether the AppImage bundles libGL, and whether a detached Flatpak build works.**
   Unverified review-code open questions. (1) harvest-libs.sh EXCLUDE lists
   libGLU/libdrm/libglapi/libgbm but not libGL.so.1, libEGL.so.1 or
   libGLX.so.0, while docs/10-packaging.md says libGL must not be bundled.
   (2) flatpak-build.sh:48 sets BRANCH=HEAD on a detached checkout; unknown
   whether flatpak-builder accepts it. Decision needed: inspect a built
   AppImage's usr/lib and try a detached LOCAL build.
+  Moved to planned 2026-12-07 (weekly considered review): both questions
+  can be settled now by inspecting a built AppImage and trying a
+  detached local Flatpak build; it is queued in batch 15.
   **Layman:** Two packaging doubts nobody has tested yet; either could break graphics or a release build.
   Kind: investigate.
   Source: review-codebase-2026-11-30.
