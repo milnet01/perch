@@ -1302,7 +1302,7 @@ the promise.
   Lanes: app.
   Blocked-by: PERC-0187, PERC-0188, PERC-0189.
 
-- 📋 [PERC-0228] **Decide whether to build or withdraw the documented X11 window-manager workarounds.**
+- ✅ [PERC-0228] **Decide whether to build or withdraw the documented X11 window-manager workarounds.**
   No code for: i3 tiled-window skip (x11/backend.py capability notes,
   docs/04 §WM quirks, x11-checklist); Steam _NET_WM_STATE filter
   (identity.py module docstring and read_window_info docstring;
@@ -1314,6 +1314,11 @@ the promise.
   User decision 2026-11-30: build all four (i3 tiled skip, Steam state
   filter, Electron WM_CLASS retry, Openbox geometry retry); test each
   under a headless display running that WM.
+  Shipped in 23ae10e. Built: Electron late WM_CLASS hold-back (5 re-reads over ~2 s),
+  Steam geometry filter until _NET_WM_STATE (2 s cap), i3 tiled skip plus
+  client-corner placement for floating windows (found live). Openbox map
+  race was already handled in batch 8 by the _NET_FRAME_EXTENTS re-read;
+  unit test locks it. Live tests under Xvfb+i3 and Openbox.
   **Layman:** The X11 manual promises special handling for i3, Steam, Electron and Openbox that Perch does not actually do.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
