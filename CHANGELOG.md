@@ -37,6 +37,12 @@ Sections under each release are populated on a best-effort basis — empty secti
   It logs a warning instead of crashing at every launch.
 - **A tray action that fails is recorded in perch.log** (PERC-0222)
 - **The About box link opens safely from the AppImage** (PERC-0223)
+- **X11 window-manager workarounds the manual described now exist** (PERC-0228)
+  Electron and Chromium apps that name themselves late are restored like
+  any other app. Steam's own start-up moves are no longer remembered as
+  yours. On i3, Perch leaves tiled windows to i3 and puts floating
+  windows back exactly, where before they drifted up by the title bar on
+  every restore.
   It now opens the browser the same way as the other links.
 - **Rare request and file mix-ups at start and quit** (PERC-0224)
   `perch --settings` sent while Perch is starting opens the window once

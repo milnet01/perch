@@ -1,4 +1,4 @@
-"""Xvfb + openbox fixture for live X11 backend tests.
+"""Xvfb + window-manager fixtures for live X11 backend tests.
 
 Launches ``Xvfb -displayfd`` so Xvfb picks a free display number (fixed
 numbers are flaky in CI — shared runners leave stale ``/tmp/.X99-lock``
@@ -8,7 +8,8 @@ polls root for ``_NET_SUPPORTING_WM_CHECK`` before yielding.
 Tests marked with ``pytest.mark.x11`` will be skipped automatically when
 Xvfb or openbox is not installed, so the rest of the suite keeps running
 in minimal environments (and in developer checkouts before the system
-packages are installed).
+packages are installed). ``i3_display`` does the same with i3 for its
+quirks (docs/04 §WM quirks); it skips when i3 is not installed.
 """
 
 from __future__ import annotations
@@ -105,8 +106,31 @@ def openbox_display(tmp_path: Path) -> Iterator[str]:
     """
     if not _have_tools():
         pytest.skip("Xvfb or openbox not installed; live X11 tests skipped")
+    yield from _run_wm(tmp_path, ["openbox", "--sm-disable"])
+
+
+# Windows of class FloatMe float; every other window tiles.
+I3_CONFIG = """\
+font pango:monospace 8
+for_window [class="FloatMe"] floating enable
+"""
+
+
+@pytest.fixture
+def i3_display(tmp_path: Path) -> Iterator[str]:
+    """A display with Xvfb + i3 running on a config of its own (I3_CONFIG)."""
+    if shutil.which("Xvfb") is None or shutil.which("i3") is None:
+        pytest.skip("Xvfb or i3 not installed; live i3 tests skipped")
+    config = tmp_path / "i3.conf"
+    config.write_text(I3_CONFIG)
+    yield from _run_wm(tmp_path, ["i3", "-c", str(config)])
+
+
+def _run_wm(tmp_path: Path, argv: list[str]) -> Iterator[str]:
+    """Start Xvfb and the WM in ``argv`` with a home of its own; yield the
+    display once the WM is ready, and stop both afterwards."""
     xvfb, display = _start_xvfb()
-    home = tmp_path / "openbox-home"
+    home = tmp_path / "wm-home"
     home.mkdir()
     env = {
         **os.environ,
@@ -116,7 +140,7 @@ def openbox_display(tmp_path: Path) -> Iterator[str]:
         "XDG_CACHE_HOME": str(home / ".cache"),
         "XDG_DATA_HOME": str(home / ".local" / "share"),
     }
-    ob = subprocess.Popen(["openbox", "--sm-disable"], env=env)
+    ob = subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL)
     try:
         _wait_for_wm(display)
         yield display

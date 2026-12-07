@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import time
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Concatenate
@@ -58,6 +59,7 @@ from .ewmh import (
     build_moveresize_message,
     build_wm_desktop_message,
     build_wm_state_message,
+    decode_text_property,
     desktop_from_wire,
     desktop_to_wire,
 )
@@ -75,6 +77,8 @@ from .hotkeys import (
     ungrab_hotkey,
 )
 from .identity import (
+    has_wm_state,
+    is_i3_floating,
     is_iconified,
     monitor_for,
     read_frame_geometry,
@@ -103,6 +107,16 @@ _WATCHED_ATOM_NAMES = (
 
 # Focusable windows in _NET_CLIENT_LIST that are not the user's to place.
 _NOT_USER_WINDOWS = frozenset({WindowType.DESKTOP, WindowType.DOCK})
+
+# Electron and Chromium set WM_CLASS after the window is listed. A window
+# with none is reported as opened once it has one, re-read this often, at
+# most this many times (~2 s), then opened as it is (docs/04 §Edge cases).
+_CLASS_RETRY_INTERVAL_MS = 400
+_CLASS_RETRIES = 5
+
+# Steam configures its window before the WM has claimed it; its moves are
+# not reported until _NET_WM_STATE appears, or this long after it opened.
+_STEAM_CLAIM_TIMEOUT_S = 2.0
 
 
 def _drains_after[**P, T](
@@ -202,6 +216,14 @@ class X11Backend(WindowBackend):
         # KeyRelease and KeyPress sharing one timestamp; a genuine re-press
         # never does (docs/04-backend-x11.md §Hotkeys).
         self._key_release_times: dict[int, int] = {}
+        # The running WM's name, read at start(); "i3" turns on its quirk.
+        self._wm_name: str = ""
+        # Listed windows with no WM_CLASS yet → re-reads left (see
+        # _CLASS_RETRIES). Not in _info_cache: not opened yet.
+        self._awaiting_class: dict[WindowId, int] = {}
+        self._class_timer: QTimer | None = None
+        # Steam windows the WM has not claimed → when the wait ends.
+        self._steam_unclaimed: dict[WindowId, float] = {}
 
     @classmethod
     def is_available(cls) -> bool:
@@ -303,6 +325,7 @@ class X11Backend(WindowBackend):
         # for every future XGrabKey call.
         self._numlock_mask = compute_numlock_mask(self._d)
         self._scrolllock_mask = compute_scrolllock_mask(self._d)
+        self._wm_name = self._read_wm_name()
 
         self._d.flush()
 
@@ -360,6 +383,13 @@ class X11Backend(WindowBackend):
         self._hotkey_lookup.clear()
         self._outputs_cache.clear()
         self._key_release_times.clear()
+        if self._class_timer is not None:
+            self._class_timer.stop()
+            self._class_timer.deleteLater()
+            self._class_timer = None
+        self._awaiting_class.clear()
+        self._steam_unclaimed.clear()
+        self._wm_name = ""
 
     @property
     def capabilities(self) -> Capabilities:
@@ -513,9 +543,18 @@ class X11Backend(WindowBackend):
                 | _X.SubstructureNotifyMask,
             )
 
-        # Routed through the WM, which owns the frame.
+        if self._wm_name == "i3" and not is_i3_floating(atoms, win):
+            # i3 ignores _NET_MOVERESIZE_WINDOW on a tiled window: its
+            # container decides. The desktop move above still applies.
+            log.debug("i3: %s is tiled, geometry not sent", wid)
+            d.flush()
+            return
+
+        # Routed through the WM, which owns the frame. i3 puts the client's
+        # corner at (x, y) whatever the gravity, so it gets the client's.
+        x, y = (client.x, client.y) if self._wm_name == "i3" else (geom.x, geom.y)
         msg = build_moveresize_message(
-            win, atoms, geom.x, geom.y, max(1, client.w), max(1, client.h)
+            win, atoms, x, y, max(1, client.w), max(1, client.h)
         )
         root.send_event(
             msg,
@@ -845,6 +884,9 @@ class X11Backend(WindowBackend):
         win = self._windows.get(wid_str)
         if win is None or event.atom not in self._watched_atoms():
             return
+        if wid_str in self._awaiting_class:
+            self._check_class(wid_str, give_up=False)
+            return
         self._refresh_outputs_if_pending()
         outputs = list(self._outputs_cache.values())
         info = read_window_info(d, atoms, win, outputs)
@@ -852,6 +894,14 @@ class X11Backend(WindowBackend):
             # Window died; clean up and emit closed.
             self._drop_window(wid_str)
             return
+        cached = self._info_cache.get(wid_str)
+        if cached is not None and self._steam_unclaimed_now(wid_str, win):
+            info = replace(
+                info,
+                geometry=cached.geometry,
+                monitor=cached.monitor,
+                desktop=cached.desktop,
+            )
         self._update_window(info)
 
     def _on_root_property_change(self, atom: int) -> None:
@@ -900,11 +950,14 @@ class X11Backend(WindowBackend):
         for wid in list(self._info_cache):
             if wid not in now_str:
                 self._drop_window(wid)
+        for wid in list(self._awaiting_class):
+            if wid not in now_str:
+                self._forget_unopened(wid)
 
         # New arrivals.
         for wid_int in now_ids:
             wid_str = str(wid_int)
-            if wid_str in self._info_cache:
+            if wid_str in self._info_cache or wid_str in self._awaiting_class:
                 continue
             win = d.create_resource_object("window", wid_int)
             # Subscribe before reading, so a change landing between the two
@@ -914,9 +967,86 @@ class X11Backend(WindowBackend):
             if info is None:
                 continue
             self._windows[wid_str] = win
-            self._info_cache[wid_str] = info
-            self.window_opened.emit(info)
+            if not (info.app_id or info.wm_class):
+                self._await_class(wid_str)
+                continue
+            self._open(info)
         d.flush()
+
+    def _open(self, info: WindowInfo) -> None:
+        """Cache a newly listed window and report it opened."""
+        self._info_cache[info.id] = info
+        win = self._windows.get(info.id)
+        atoms = self._atoms
+        if (
+            "steam" in (info.app_id, info.wm_class.lower())
+            and win is not None
+            and atoms is not None
+            and not has_wm_state(atoms, win)
+        ):
+            self._steam_unclaimed[info.id] = time.monotonic() + _STEAM_CLAIM_TIMEOUT_S
+        self.window_opened.emit(info)
+
+    def _steam_unclaimed_now(self, wid: WindowId, win: Window) -> bool:
+        """True while a Steam window's geometry is not to be reported.
+
+        Steam configures its window before the WM has claimed it, and those
+        positions are not where the user put it. The wait ends when the WM
+        sets _NET_WM_STATE, or after _STEAM_CLAIM_TIMEOUT_S for a WM that
+        never does.
+        """
+        deadline = self._steam_unclaimed.get(wid)
+        if deadline is None:
+            return False
+        atoms = self._atoms
+        if time.monotonic() >= deadline or (
+            atoms is not None and has_wm_state(atoms, win)
+        ):
+            del self._steam_unclaimed[wid]
+            return False
+        return True
+
+    def _await_class(self, wid: WindowId) -> None:
+        """Hold back a window with no WM_CLASS until it has one."""
+        self._awaiting_class[wid] = _CLASS_RETRIES
+        if self._class_timer is None:
+            timer = QTimer()
+            timer.setInterval(_CLASS_RETRY_INTERVAL_MS)
+            timer.timeout.connect(self._on_class_retry)
+            self._class_timer = timer
+        if not self._class_timer.isActive():
+            self._class_timer.start()
+
+    def _on_class_retry(self) -> None:
+        for wid in list(self._awaiting_class):
+            self._awaiting_class[wid] -= 1
+            self._check_class(wid, give_up=self._awaiting_class[wid] <= 0)
+        if not self._awaiting_class and self._class_timer is not None:
+            self._class_timer.stop()
+        self._schedule_drain()
+
+    def _check_class(self, wid: WindowId, *, give_up: bool) -> None:
+        """Re-read a held-back window; open it once it has a WM_CLASS, or
+        with none when ``give_up``."""
+        d = self._d
+        atoms = self._atoms
+        win = self._windows.get(wid)
+        if d is None or atoms is None or win is None:
+            self._forget_unopened(wid)
+            return
+        self._refresh_outputs_if_pending()
+        info = read_window_info(d, atoms, win, list(self._outputs_cache.values()))
+        if info is None:
+            self._forget_unopened(wid)
+            return
+        if info.app_id or info.wm_class or give_up:
+            del self._awaiting_class[wid]
+            self._open(info)
+
+    def _forget_unopened(self, wid: WindowId) -> None:
+        """Drop a held-back window; it was never reported, so nor is its close."""
+        self._awaiting_class.pop(wid, None)
+        self._windows.pop(wid, None)
 
     def _on_configure_notify(self, event: Any) -> None:
         """Geometry change reported by the server: re-read the geometry only."""
@@ -926,6 +1056,8 @@ class X11Backend(WindowBackend):
         d = self._d
         atoms = self._atoms
         if win is None or cached is None or d is None or atoms is None:
+            return
+        if self._steam_unclaimed_now(wid_str, win):
             return
         self._refresh_outputs_if_pending()
         geom = read_frame_geometry(d, atoms, win)
@@ -989,10 +1121,13 @@ class X11Backend(WindowBackend):
         wid_str = str(event.window.id)
         if wid_str in self._info_cache:
             self._drop_window(wid_str)
+        elif wid_str in self._awaiting_class:
+            self._forget_unopened(wid_str)
 
     def _drop_window(self, wid: WindowId) -> None:
         self._windows.pop(wid, None)
         self._info_cache.pop(wid, None)
+        self._steam_unclaimed.pop(wid, None)
         self.window_closed.emit(wid)
 
     # ── Internals ──────────────────────────────────────────────────────────
@@ -1065,6 +1200,28 @@ class X11Backend(WindowBackend):
         if self._atoms is None:
             raise BackendDisconnected("X11Backend.start() has not been called")
         return self._atoms
+
+    def _read_wm_name(self) -> str:
+        """The running WM's name: ``_NET_WM_NAME`` of the
+        ``_NET_SUPPORTING_WM_CHECK`` window, or "" when it has none."""
+        d = self._d
+        atoms = self._atoms
+        if d is None or atoms is None:
+            return ""
+        root = d.screen().root
+        try:
+            prop = root.get_full_property(
+                atoms["_NET_SUPPORTING_WM_CHECK"], _X.AnyPropertyType
+            )
+            if prop is None or prop.format != 32 or not prop.value:
+                return ""
+            check = d.create_resource_object("window", int(prop.value[0]))
+            name = check.get_full_property(atoms["_NET_WM_NAME"], atoms["UTF8_STRING"])
+        except (_xerror.BadWindow, _xerror.BadMatch):
+            return ""
+        if name is None:
+            return ""
+        return decode_text_property(name.value, utf8=True)
 
     def _read_workarea(self) -> Geometry | None:
         """Read ``_NET_WORKAREA`` and return the current desktop's rect.

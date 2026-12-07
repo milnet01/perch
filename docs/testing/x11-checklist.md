@@ -46,10 +46,10 @@ i3 doesn't publish `_NET_WORKAREA` and ignores `_NET_MOVERESIZE_WINDOW`
 on tiled windows.
 
 - [ ] Tray visible (i3bar's systray region).
-- [ ] Spawning a floating window → geometry restore works.
-- [ ] Spawning a tiled window → geometry write is silently skipped
-      (i3 quirk documented in `docs/04-backend-x11.md`). Perch emits a
-      `backend_error` with a clarifying message; no crash.
+- [ ] Spawning a floating window → geometry restore works, and the
+      window lands where it was (no drift by the title-bar height).
+- [ ] Spawning a tiled window → no move is sent (i3 quirk documented in
+      `docs/04-backend-x11.md`); the debug log says "i3: … is tiled".
 - [ ] Workspaces 1..10 map correctly to `DesktopIndex 0..9`.
 
 ## Environment: Xfce (xfwm4)

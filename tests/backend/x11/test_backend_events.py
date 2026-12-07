@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
@@ -16,7 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QTimer
-from Xlib import X
+from Xlib import X, Xatom
 from Xlib import error as xerror
 
 from perch.backend.types import (
@@ -405,3 +406,243 @@ def test_list_windows_after_start_is_served_from_the_cache(
 
     assert got == [_info()]
     assert calls == []
+
+
+# ── PERC-0228: window-manager workarounds ───────────────────────────────────
+
+NEW = 0x500001
+
+
+def _new_window(
+    b: X11Backend,
+    d: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    info: WindowInfo,
+    props: dict[int, Any] | None = None,
+) -> MagicMock:
+    """Make NEW appear in _NET_CLIENT_LIST, read as ``info``.
+
+    ``props`` answers the window's own get_full_property by atom (absent
+    → None); read_window_info is replaced, so only the workaround helpers
+    read it.
+    """
+    win = MagicMock()
+    win.id = NEW
+    answers = props if props is not None else {}
+    win.get_full_property.side_effect = lambda atom, _t: answers.get(atom)
+    d.create_resource_object.return_value = win
+    d.screen.return_value.root.get_full_property.return_value = SimpleNamespace(
+        format=32, value=[WID, NEW]
+    )
+    holder = {"info": info}
+    monkeypatch.setattr(x11_backend, "read_window_info", lambda *_a: holder["info"])
+    win.holder = holder
+    return win
+
+
+def _record_opened(b: X11Backend) -> list[WindowInfo]:
+    opened: list[WindowInfo] = []
+    b.window_opened.connect(opened.append)
+    return opened
+
+
+def test_i3_tiled_window_gets_no_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    """i3 ignores _NET_MOVERESIZE_WINDOW on a tiled window; sending it
+    anyway lets the core believe it placed the window."""
+    b, d, _atoms = _backend()
+    b._wm_name = "i3"
+    sent: list[Any] = []
+    d.screen.return_value.root.send_event.side_effect = (
+        lambda msg, **_kw: sent.append(msg)
+    )
+    b._windows[str(WID)].get_full_property.return_value = None
+
+    asyncio.run(b.set_geometry(str(WID), Geometry(10, 10, 400, 300)))
+
+    assert sent == []
+
+
+def test_i3_floating_window_is_moved(monkeypatch: pytest.MonkeyPatch) -> None:
+    b, d, atoms = _backend()
+    b._wm_name = "i3"
+    sent: list[Any] = []
+    d.screen.return_value.root.send_event.side_effect = (
+        lambda msg, **_kw: sent.append(msg)
+    )
+    floating = {
+        atoms["I3_FLOATING_WINDOW"]: SimpleNamespace(format=32, value=[1]),
+        atoms["_NET_FRAME_EXTENTS"]: SimpleNamespace(format=32, value=[2, 2, 20, 2]),
+    }
+    b._windows[str(WID)].get_full_property.side_effect = (
+        lambda atom, _t: floating.get(atom)
+    )
+
+    asyncio.run(b.set_geometry(str(WID), Geometry(10, 10, 400, 300)))
+
+    assert len(sent) == 1
+    # i3 puts the client's corner at (x, y) whatever the gravity, so it is
+    # sent the client's corner: the frame's plus the extents.
+    assert list(sent[0].data[1][1:5]) == [12, 30, 396, 278]
+
+
+def test_i3_tiled_window_still_changes_desktop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workspace move works on a tiled window; only the move is skipped."""
+    b, d, _atoms = _backend()
+    b._wm_name = "i3"
+    monkeypatch.setattr(
+        x11_backend, "build_wm_desktop_message", lambda *a, **k: "desktop-msg"
+    )
+    sent: list[Any] = []
+    d.screen.return_value.root.send_event.side_effect = (
+        lambda msg, **_kw: sent.append(msg)
+    )
+    b._windows[str(WID)].get_full_property.return_value = None
+
+    asyncio.run(b.set_geometry(str(WID), Geometry(10, 10, 400, 300), desktop=2))
+
+    assert sent == ["desktop-msg"]
+
+
+def test_a_window_without_wm_class_opens_once_it_has_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Electron sets WM_CLASS after mapping. Opened with an empty class, the
+    window got no restore: last-seen applies on open only."""
+    b, d, _atoms = _backend()
+    win = _new_window(b, d, monkeypatch, _info(id=str(NEW), app_id="", wm_class=""))
+    opened = _record_opened(b)
+
+    b._reconcile_client_list()
+    assert opened == [], "held back until WM_CLASS arrives"
+
+    win.holder["info"] = _info(id=str(NEW), app_id="signal", wm_class="Signal")
+    b._dispatch(_property_event(NEW, Xatom.WM_CLASS))
+
+    assert [i.app_id for i in opened] == ["signal"]
+
+
+def test_a_window_that_never_gets_wm_class_opens_after_the_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    b, d, _atoms = _backend()
+    monkeypatch.setattr(x11_backend, "_CLASS_RETRY_INTERVAL_MS", 5, raising=False)
+    _new_window(b, d, monkeypatch, _info(id=str(NEW), app_id="", wm_class=""))
+    opened = _record_opened(b)
+
+    b._reconcile_client_list()
+    assert opened == [], "held back while the retries run"
+
+    deadline = time.monotonic() + 2.0
+    while not opened and time.monotonic() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+
+    assert [(i.id, i.app_id) for i in opened] == [(str(NEW), "")]
+
+
+def test_a_window_closed_while_waiting_for_wm_class_reports_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    b, d, _atoms = _backend()
+    monkeypatch.setattr(x11_backend, "_CLASS_RETRY_INTERVAL_MS", 5, raising=False)
+    _new_window(b, d, monkeypatch, _info(id=str(NEW), app_id="", wm_class=""))
+    opened = _record_opened(b)
+    seen = _record(b)
+    b._reconcile_client_list()
+
+    d.screen.return_value.root.get_full_property.return_value = SimpleNamespace(
+        format=32, value=[WID]
+    )
+    b._reconcile_client_list()
+    for _ in range(40):
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+
+    assert opened == []
+    assert ("closed", str(NEW)) not in seen
+
+
+def _steam(**changes: Any) -> WindowInfo:
+    return _info(id=str(NEW), app_id="steam", wm_class="Steam", **changes)
+
+
+def test_steam_moves_before_the_wm_claims_it_are_not_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Steam configures itself before the WM has set _NET_WM_STATE; those
+    were recorded as user moves and overwrote its remembered place."""
+    b, d, atoms = _backend()
+    props: dict[int, Any] = {}
+    win = _new_window(b, d, monkeypatch, _steam(), props)
+    b._reconcile_client_list()
+    seen = _record(b)
+    early = Geometry(0, 0, 10, 10)
+    monkeypatch.setattr(x11_backend, "read_frame_geometry", lambda *_a: early)
+
+    b._dispatch(
+        SimpleNamespace(type=X.ConfigureNotify, window=SimpleNamespace(id=NEW))
+    )
+    assert [k for k, _ in seen] == []
+
+    placed = Geometry(300, 200, 900, 700)
+    props[atoms["_NET_WM_STATE"]] = SimpleNamespace(format=32, value=[])
+    win.holder["info"] = _steam(geometry=placed)
+    b._dispatch(_property_event(NEW, atoms["_NET_WM_STATE"]))
+
+    assert ("geometry", (str(NEW), placed, "A", 0)) in seen
+
+
+def test_steam_moves_are_recorded_after_the_claim_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A WM that never sets _NET_WM_STATE must not hide Steam's moves for good."""
+    b, d, _atoms = _backend()
+    monkeypatch.setattr(x11_backend, "_STEAM_CLAIM_TIMEOUT_S", 0.0, raising=False)
+    _new_window(b, d, monkeypatch, _steam())
+    b._reconcile_client_list()
+    seen = _record(b)
+    moved = Geometry(5, 5, 900, 700)
+    monkeypatch.setattr(x11_backend, "read_frame_geometry", lambda *_a: moved)
+
+    b._dispatch(
+        SimpleNamespace(type=X.ConfigureNotify, window=SimpleNamespace(id=NEW))
+    )
+
+    assert ("geometry", (str(NEW), moved, "A", 0)) in seen
+
+
+def test_other_apps_moves_are_recorded_before_the_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The filter is Steam's alone."""
+    b, d, _atoms = _backend()
+    _new_window(b, d, monkeypatch, _info(id=str(NEW)))
+    b._reconcile_client_list()
+    seen = _record(b)
+    moved = Geometry(5, 5, 900, 700)
+    monkeypatch.setattr(x11_backend, "read_frame_geometry", lambda *_a: moved)
+
+    b._dispatch(
+        SimpleNamespace(type=X.ConfigureNotify, window=SimpleNamespace(id=NEW))
+    )
+
+    assert ("geometry", (str(NEW), moved, "A", 0)) in seen
+
+
+def test_frame_extents_arriving_late_report_the_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Openbox can set _NET_FRAME_EXTENTS after listing the window, so the
+    first read is the client area alone."""
+    b, _d, atoms = _backend()
+    seen = _record(b)
+    framed = Geometry(96, 76, 808, 628)
+    monkeypatch.setattr(
+        x11_backend, "read_window_info", lambda *_a: _info(geometry=framed)
+    )
+
+    b._dispatch(_property_event(WID, atoms["_NET_FRAME_EXTENTS"]))
+
+    assert ("geometry", (str(WID), framed, "A", 0)) in seen

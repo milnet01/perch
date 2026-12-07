@@ -216,6 +216,30 @@ def is_iconified(atoms: AtomTable, window: Window) -> bool:
     return "_NET_WM_STATE_HIDDEN" in atoms.names_for(int(a) for a in prop.value)
 
 
+def has_wm_state(atoms: AtomTable, window: Window) -> bool:
+    """True once the WM has set ``_NET_WM_STATE`` on ``window``, even empty.
+
+    The WM sets it when it takes the window over (Openbox and i3 do so
+    before listing it), so its absence means the WM has not claimed the
+    window yet.
+    """
+    try:
+        prop = window.get_full_property(atoms["_NET_WM_STATE"], _X.AnyPropertyType)
+    except _DEAD:
+        return False
+    return prop is not None
+
+
+def is_i3_floating(atoms: AtomTable, window: Window) -> bool:
+    """True when i3 floats ``window``: it sets ``I3_FLOATING_WINDOW`` on
+    floating windows only, and EWMH has no tiled state to read."""
+    try:
+        prop = window.get_full_property(atoms["I3_FLOATING_WINDOW"], _X.AnyPropertyType)
+    except _DEAD:
+        return False
+    return prop is not None and prop.format == 32 and bool(prop.value) and bool(prop.value[0])
+
+
 def _read_role(atoms: AtomTable, window: Window) -> str:
     try:
         prop = window.get_full_property(atoms["WM_WINDOW_ROLE"], _X.AnyPropertyType)
