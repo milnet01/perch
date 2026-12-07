@@ -28,6 +28,8 @@ from PySide6.QtCore import (
 from perch.backend.types import Geometry, WindowId, WindowInfo, WindowType
 from perch.core.identity import compute_identity
 
+from .plain_text import as_plain
+
 _Index = QModelIndex | QPersistentModelIndex
 
 # Only user-manageable window types land in the Windows pane. Everything
@@ -204,6 +206,10 @@ class WindowsTableModel(QAbstractTableModel):
         if col == COL_IDENTITY:
             return compute_identity(info)
         if col == COL_TITLE:
+            # A tooltip guesses rich text from its content, and a window
+            # title is the window's own text: escape it so it shows as written.
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return as_plain(info.title)
             return info.title
         if col == COL_MONITOR:
             return info.monitor

@@ -281,3 +281,24 @@ def test_diff_view_is_named_and_monospaced(
     assert page.diff_view.accessibleName()
     fixed = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
     assert page.diff_view.font().family() == fixed.family()
+
+
+def test_confirmed_import_tells_the_app_to_apply_it(
+    qtbot: QtBot,
+    tmp_path: Path,
+    dialog: tuple[ConfigDialog, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0120: no saved signal, so the import waited for a restart."""
+    from PySide6.QtWidgets import QMessageBox
+
+    dlg, _path = dialog
+    qtbot.addWidget(dlg)
+    page = _page(dlg)
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok
+    )
+    page._pending_import_path = tmp_path / "new.toml"
+    page._pending_import_text = REPLACEMENT
+    with qtbot.waitSignal(dlg.saved, timeout=1000):
+        page._on_confirm_import()

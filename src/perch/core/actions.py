@@ -148,7 +148,7 @@ def parse_action(raw: Any, prefix: str) -> ApplyAction:
     monitor = _merge_monitor(apply_monitor, geom_monitor, prefix)
 
     snap = opt_str(raw, "snap", prefix, error=ActionValidationError)
-    desktop = _parse_desktop(raw.get("desktop"), f"{prefix}.desktop")
+    desktop = parse_desktop(raw.get("desktop"), f"{prefix}.desktop")
     maximized = _opt_bool(raw, "maximized", prefix)
 
     if (
@@ -322,7 +322,7 @@ def _merge_monitor(
     return apply_monitor if apply_monitor is not None else geom_monitor
 
 
-def _parse_desktop(raw: Any, prefix: str) -> int | str | None:
+def parse_desktop(raw: Any, prefix: str) -> int | str | None:
     if raw is None:
         return None
     if isinstance(raw, bool):
@@ -369,6 +369,7 @@ __all__ = [
     "PercentGeometry",
     "PresetGeometry",
     "parse_action",
+    "parse_desktop",
     "parse_geometry_dict",
     "parse_monitor",
 ]

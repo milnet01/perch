@@ -4,7 +4,9 @@ The probe is the one documented in ``docs/08-ui.md`` §Tray on GNOME Wayland.
 It is *synchronous on purpose* — it runs during CLI startup before qasync
 spins the event loop, and the answer decides whether Perch instantiates a
 tray icon at all. sdbus-python's ``sdbus_block`` namespace gives us sync
-D-Bus without dragging the qasync loop into startup.
+D-Bus without dragging the qasync loop into startup. A caller with the loop
+already running (the Settings dialog's wizard re-run) calls it through
+``asyncio.to_thread``.
 
 Canonical probe (verified April 2026, Plasma 6 + GNOME 48 AppIndicator):
 

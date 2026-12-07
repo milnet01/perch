@@ -300,6 +300,9 @@ def _row_widget(result: CheckResult) -> QLabel:
     label.setWordWrap(True)
     label.setTextFormat(Qt.TextFormat.RichText)
     label.setOpenExternalLinks(True)
+    # Without this a link in the label takes mouse clicks only: Tab cannot
+    # reach it and Enter cannot open it.
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
     return label
 
 

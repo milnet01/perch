@@ -265,3 +265,15 @@ def test_a_failed_write_does_not_stop_perch_starting(
         save_callback=explode,
     )
     assert outcome.accepted is True
+
+
+def test_a_row_link_is_reachable_from_the_keyboard(qtbot: QtBot) -> None:
+    """PERC-0124: the extension link took mouse clicks only."""
+    from PySide6.QtCore import Qt
+
+    from perch.ui.onboarding import _row_widget, check_tray
+
+    label = _row_widget(check_tray(have_host=False, gnome=True))
+    qtbot.addWidget(label)
+    flags = label.textInteractionFlags()
+    assert flags & Qt.TextInteractionFlag.LinksAccessibleByKeyboard

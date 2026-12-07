@@ -321,3 +321,91 @@ def test_deleting_a_profiles_default_layout_is_refused_with_the_reason(
     assert dialog._commit_and_save() is False
     assert shown and "coding" in shown[0] and "Laptop only" in shown[0]
     assert dialog._config_path.read_text(encoding="utf-8") == before
+
+
+TWO_PROFILES = SIMPLE + """
+[[profiles]]
+name = "Docked"
+topology = "HDMI-1:2560x1440@0,0"
+"""
+
+
+def test_swapping_two_profile_names_and_topologies_saves(
+    qtbot: QtBot,
+    tmp_path: Path,
+    xdg_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0118: a swap used to trip the mid-save uniqueness check."""
+    dialog = _open_dialog(tmp_path, xdg_env, TWO_PROFILES)
+    qtbot.addWidget(dialog)
+    dialog.select_section(SECTION_PROFILES)
+    page = dialog._pages[SECTION_PROFILES]
+    assert isinstance(page, ProfilesPage)
+
+    def no_box(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("unexpected message box")
+
+    monkeypatch.setattr(QMessageBox, "warning", no_box)
+    # The page refuses a name another row holds, so a swap goes through a
+    # spare name, as a user would do it.
+    for row, name, topology in (
+        (0, "spare", "eDP-1:1920x1200@0,0"),
+        (1, "Laptop only", "eDP-1:1920x1200@0,0"),
+        (0, "Docked", "HDMI-1:2560x1440@0,0"),
+    ):
+        page.profiles_list.setCurrentRow(row)
+        page.name_edit.setText(name)
+        page.name_edit.editingFinished.emit()
+        page.topology_edit.setText(topology)
+        page.topology_edit.editingFinished.emit()
+
+    page.commit()
+    profiles = dialog._state.document["profiles"]
+    assert [p["name"] for p in profiles] == ["Docked", "Laptop only"]
+    assert [p["topology"] for p in profiles] == [
+        "HDMI-1:2560x1440@0,0",
+        "eDP-1:1920x1200@0,0",
+    ]
+
+
+def test_a_profile_delete_that_fails_stops_the_save(
+    qtbot: QtBot,
+    tmp_path: Path,
+    xdg_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0125: the failure was only logged and the save reported success."""
+    import perch.config.edit as edit_module
+    from perch.config.edit import ConfigEditError
+
+    dialog = _open_dialog(tmp_path, xdg_env, TWO_PROFILES)
+    qtbot.addWidget(dialog)
+    dialog.select_section(SECTION_PROFILES)
+    page = dialog._pages[SECTION_PROFILES]
+    assert isinstance(page, ProfilesPage)
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes
+    )
+    page.profiles_list.setCurrentRow(1)
+    page._on_delete_profile()
+
+    def refuse(_doc: Any, _index: int) -> None:
+        raise ConfigEditError("delete_profile: index 1 out of range")
+
+    monkeypatch.setattr(edit_module, "delete_profile", refuse)
+    with pytest.raises(ConfigEditError):
+        page.commit()
+
+
+def test_override_editor_with_no_layouts_cannot_be_accepted(qtbot: QtBot) -> None:
+    """PERC-0125: OK saved an override with layout=None."""
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from perch.ui.dialog import _OverrideEditorDialog
+
+    editor = _OverrideEditorDialog(None, available_layouts=(), user_snaps=())
+    qtbot.addWidget(editor)
+    box = editor.findChild(QDialogButtonBox)
+    assert box is not None
+    assert not box.button(QDialogButtonBox.StandardButton.Ok).isEnabled()

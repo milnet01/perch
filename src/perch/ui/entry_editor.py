@@ -34,9 +34,12 @@ from PySide6.QtWidgets import (
 from perch.core.actions import (
     BUILTIN_PRESETS,
     ApplyAction,
+    parse_desktop,
+    parse_monitor,
 )
 from perch.core.layouts import LayoutEntry
 
+from .plain_text import as_plain
 from .widgets import GeometryEditor, MatchEditor
 
 
@@ -200,7 +203,7 @@ class EntryEditorDialog(QDialog):
         try:
             self.value()
         except ValueError as exc:
-            QMessageBox.warning(self, self.tr("Invalid entry"), str(exc))
+            QMessageBox.warning(self, self.tr("Invalid entry"), as_plain(str(exc)))
             return
         self.accept()
 
@@ -216,6 +219,9 @@ class EntryEditorDialog(QDialog):
           reason: the other fields would never be consulted.
         * ``pid`` / ``title`` field errors are still outstanding.
         * ``maximized=True`` is combined with geometry/snap.
+        * monitor or desktop holds a value the loader refuses (a negative
+          index, monitor "all", a desktop word other than current/all);
+          the message is the loader's own.
         """
         pattern = self.match_editor.value()
         if pattern.is_unscoped():
@@ -235,21 +241,10 @@ class EntryEditorDialog(QDialog):
             if isinstance(data, str) and data:
                 snap = data
 
-        monitor_text = self.monitor_edit.text().strip()
-        monitor: str | int | None = None
-        if monitor_text:
-            try:
-                monitor = int(monitor_text)
-            except ValueError:
-                monitor = monitor_text
-
-        desktop_text = self.desktop_edit.text().strip()
-        desktop: str | int | None = None
-        if desktop_text:
-            try:
-                desktop = int(desktop_text)
-            except ValueError:
-                desktop = desktop_text
+        # The loader's own parsers, so the dialog cannot save a value the
+        # next start refuses. ActionValidationError is a ValueError.
+        monitor = parse_monitor(_int_or_text(self.monitor_edit.text()), "monitor")
+        desktop = parse_desktop(_int_or_text(self.desktop_edit.text()), "desktop")
 
         maximized: bool | None = self.maximized_combo.currentData()
 
@@ -283,3 +278,14 @@ class EntryEditorDialog(QDialog):
             maximized=maximized,
         )
         return LayoutEntry(match=pattern, apply=action)
+
+
+def _int_or_text(text: str) -> int | str | None:
+    """A field's value as the TOML would hold it: None, an int or a string."""
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return text

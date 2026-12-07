@@ -1,0 +1,61 @@
+"""EntryEditorDialog tests: it must refuse what the config loader refuses."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from perch.ui.entry_editor import EntryEditorDialog
+
+if TYPE_CHECKING:
+    from pytestqt.qtbot import QtBot
+
+
+def _editor(qtbot: QtBot, *, monitor: str = "", desktop: str = "") -> EntryEditorDialog:
+    editor = EntryEditorDialog()
+    qtbot.addWidget(editor)
+    editor.match_editor.app_id_edit.setText("code")
+    editor.monitor_edit.setText(monitor)
+    editor.desktop_edit.setText(desktop)
+    return editor
+
+
+@pytest.mark.parametrize(
+    ("monitor", "desktop"),
+    [("-1", ""), ("all", ""), ("", "-2"), ("", "elsewhere")],
+)
+def test_values_the_loader_refuses_are_refused(
+    qtbot: QtBot, monitor: str, desktop: str
+) -> None:
+    """PERC-0122: these saved a config.toml Perch then would not load."""
+    editor = _editor(qtbot, monitor=monitor, desktop=desktop)
+    with pytest.raises(ValueError):
+        editor.value()
+
+
+@pytest.mark.parametrize(
+    ("monitor", "desktop", "expected"),
+    [
+        ("1", "", (1, None)),
+        ("DP-1", "", ("DP-1", None)),
+        ("primary", "current", ("primary", "current")),
+        ("", "all", (None, "all")),
+        ("", " 2 ", (None, 2)),
+    ],
+)
+def test_values_the_loader_accepts_are_kept(
+    qtbot: QtBot, monitor: str, desktop: str, expected: tuple[object, object]
+) -> None:
+    editor = _editor(qtbot, monitor=monitor, desktop=desktop)
+    action = editor.value().apply
+    assert (action.monitor, action.desktop) == expected
+
+
+def test_app_id_and_wm_class_are_stripped(qtbot: QtBot) -> None:
+    """PERC-0122: pid was stripped and these two were not."""
+    editor = _editor(qtbot, monitor="0")
+    editor.match_editor.app_id_edit.setText("  code ")
+    editor.match_editor.wm_class_edit.setText(" Code\t")
+    pattern = editor.value().match
+    assert (pattern.app_id, pattern.wm_class) == ("code", "Code")

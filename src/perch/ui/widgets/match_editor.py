@@ -154,8 +154,8 @@ class MatchEditor(QWidget):
         )
 
         pattern = MatchPattern(
-            app_id=self.app_id_edit.text() or None,
-            wm_class=self.wm_class_edit.text() or None,
+            app_id=self.app_id_edit.text().strip() or None,
+            wm_class=self.wm_class_edit.text().strip() or None,
             title=title,
             pid=pid,
             types=selected_types,

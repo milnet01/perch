@@ -503,3 +503,263 @@ def test_rules_and_layout_tables_fit_their_text(
     layouts_page = dialog._pages[SECTION_LAYOUTS]
     assert isinstance(layouts_page, LayoutsPage)
     _assert_columns_fit_text(layouts_page.entries_view)
+
+
+# ── Re-running the setup wizard (PERC-0117, PERC-0123) ──────────────────
+
+
+def _fake_wizard(
+    calls: list[dict[str, Any]],
+) -> Any:
+    """A run_setup_wizard that writes start_at_login = false, as Finish would."""
+    from types import SimpleNamespace
+
+    def fake(config: Any, _backend: Any, _parent: Any, **kwargs: Any) -> Any:
+        import threading
+
+        calls.append({**kwargs, "thread": threading.get_ident()})
+        path = kwargs["config_path"]
+        document = load_document(path)
+        document["general"]["start_at_login"] = False
+        path.write_text(tomlkit.dumps(document), encoding="utf-8")
+        general = replace(config.general, start_at_login=False)
+        return SimpleNamespace(config=replace(config, general=general))
+
+    return fake
+
+
+def test_a_save_after_rerunning_the_wizard_keeps_its_change(
+    qtbot: QtBot,
+    tmp_path: Path,
+    xdg_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0117: the next OK wrote the document parsed at open back."""
+    import perch.ui.dialog as dialog_module
+
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(dialog_module, "run_setup_wizard", _fake_wizard(calls))
+    monkeypatch.setattr(
+        dialog_module, "sni_host_available", lambda: True, raising=False
+    )
+    dialog, path, _saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog._on_rerun_wizard()
+    assert calls
+
+    # Any later edit on another page, then OK.
+    dialog.select_section(SECTION_HOTKEYS)
+    page = dialog._pages[SECTION_HOTKEYS]
+    assert isinstance(page, HotkeysPage)
+    page._load_suggested()
+    assert page.is_dirty()
+    dialog._on_ok()
+
+    written = tomlkit.parse(path.read_text(encoding="utf-8"))
+    assert written["general"]["start_at_login"] is False
+
+
+async def test_rerunning_the_wizard_probes_the_tray_off_the_loop(
+    qtbot: QtBot,
+    tmp_path: Path,
+    xdg_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0123: the D-Bus probe blocked the thread the loop runs on."""
+    import asyncio
+    import threading
+
+    import perch.ui.dialog as dialog_module
+
+    probe_threads: list[int] = []
+
+    def probe() -> bool:
+        probe_threads.append(threading.get_ident())
+        return False
+
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(dialog_module, "run_setup_wizard", _fake_wizard(calls))
+    monkeypatch.setattr(dialog_module, "sni_host_available", probe, raising=False)
+    dialog, _path, _saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog._on_rerun_wizard()
+    for _ in range(200):
+        if calls:
+            break
+        await asyncio.sleep(0.01)
+
+    main = threading.get_ident()
+    assert probe_threads and probe_threads[0] != main
+    assert calls[0]["have_host"] is False
+    assert calls[0]["gnome"] is not None
+    assert calls[0]["thread"] == main
+
+
+# ── A config.toml that does not load (PERC-0121) ────────────────────────
+
+
+def test_pages_are_built_from_the_file_not_the_running_config(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    """Rules edit by position, so they must be the file's rules."""
+    config_path = _seed_config(tmp_path)
+    stale = load_or_create(config_path)
+    config_path.write_text(
+        'schema_version = 1\n\n[[rules]]\nname = "only"\n'
+        'match = { app_id = "x" }\napply = { maximized = true }\n',
+        encoding="utf-8",
+    )
+    dialog = ConfigDialog(
+        stale, config_path, load_document_callback=load_document
+    )
+    qtbot.addWidget(dialog)
+    assert [r.name for r in dialog._state.config.rules] == ["only"]
+    assert dialog.load_error_banner is None
+
+
+def test_a_broken_file_opens_read_only(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    config_path = _seed_config(tmp_path)
+    running = load_or_create(config_path)
+    broken = 'schema_version = 1\n\n[general]\ntheme = "purple"\n'
+    config_path.write_text(broken, encoding="utf-8")
+    saves: list[Any] = []
+    dialog = ConfigDialog(
+        running,
+        config_path,
+        save_callback=lambda _p, doc: saves.append(doc),
+        load_document_callback=load_document,
+    )
+    qtbot.addWidget(dialog)
+    assert dialog.load_error_banner is not None
+    box = dialog.findChild(QDialogButtonBox)
+    assert box is not None
+    assert not box.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+    assert not box.button(QDialogButtonBox.StandardButton.Apply).isEnabled()
+
+    general = dialog._pages[SECTION_GENERAL]
+    assert isinstance(general, GeneralPage)
+    general._mark_changed()
+    assert general.is_dirty()
+    assert dialog._commit_and_save() is False
+    assert saves == []
+    assert config_path.read_text(encoding="utf-8") == broken
+
+
+# ── Keyboard reordering and labels (PERC-0124) ──────────────────────────
+
+
+def _press(widget: Any, key: Any) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    event = QKeyEvent(
+        QEvent.Type.KeyPress, key, Qt.KeyboardModifier.ControlModifier
+    )
+    widget.keyPressEvent(event)
+
+
+def test_rules_reorder_from_the_keyboard_and_buttons(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    from PySide6.QtCore import Qt
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "schema_version = 1\n"
+        + "".join(
+            f'\n[[rules]]\nname = "{n}"\nmatch = {{ app_id = "{n}" }}\n'
+            "apply = { maximized = true }\n"
+            for n in ("one", "two", "three")
+        ),
+        encoding="utf-8",
+    )
+    dialog = ConfigDialog(
+        load_or_create(path), path, load_document_callback=load_document
+    )
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_RULES]
+    assert isinstance(page, RulesPage)
+    names = [r.name for r in page.model.rules()]
+    assert names == ["one", "two", "three"]
+    page.view.selectRow(0)
+    assert not page.up_button.isEnabled()
+    _press(page.view, Qt.Key.Key_Down)
+    assert [r.name for r in page.model.rules()][:2] == [names[1], names[0]]
+    assert page.up_button.isEnabled()
+    page.up_button.click()
+    assert [r.name for r in page.model.rules()] == names
+
+
+def test_exclusions_reorder_from_the_keyboard_and_buttons(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    from PySide6.QtCore import Qt
+
+    dialog, _path, _saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_EXCLUSIONS]
+    assert isinstance(page, ExclusionsPage)
+    assert page.list.count() >= 2
+    first = page.list.item(0).text()
+    page.list.setCurrentRow(0)
+    _press(page.list, Qt.Key.Key_Down)
+    assert page.list.item(1).text() == first
+    assert page.list.currentRow() == 1
+    assert page.is_dirty()
+    page.up_button.click()
+    assert page.list.item(0).text() == first
+    assert not page.is_dirty()
+
+
+def test_description_and_preset_labels_name_their_fields(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    from PySide6.QtWidgets import QLabel
+
+    from perch.backend.mock import MockBackend
+    from perch.ui.dialog import SECTION_WINDOWS, WindowsPage
+
+    dialog, _path, _saves = _open_dialog(tmp_path, xdg_env, backend=MockBackend())
+    qtbot.addWidget(dialog)
+    layouts = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(layouts, LayoutsPage)
+    windows = dialog._pages[SECTION_WINDOWS]
+    assert isinstance(windows, WindowsPage)
+    buddies = {
+        label.buddy()
+        for page in (layouts, windows)
+        for label in page.findChildren(QLabel)
+    }
+    assert layouts.description_edit in buddies
+    assert windows.preset_combo in buddies
+
+
+async def test_a_dialog_closed_during_the_probe_opens_no_wizard(
+    qtbot: QtBot,
+    tmp_path: Path,
+    xdg_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    import perch.ui.dialog as dialog_module
+
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(dialog_module, "run_setup_wizard", _fake_wizard(calls))
+    monkeypatch.setattr(dialog_module, "sni_host_available", lambda: True)
+    dialog, _path, _saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog._on_rerun_wizard()
+    dialog.close()
+    probe = dialog._wizard_probe
+    assert probe is not None
+    await probe
+    await asyncio.sleep(0.05)
+    assert calls == []

@@ -26,6 +26,7 @@ user's comments survive.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import copy
 import logging
@@ -34,6 +35,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import shiboken6
 from PySide6.QtCore import (
     QAbstractTableModel,
     QCoreApplication,
@@ -99,7 +101,9 @@ from perch.core.state_store import StateStore
 
 from .entry_editor import EntryEditorDialog
 from .onboarding import run_setup_wizard
+from .plain_text import as_plain
 from .rules_model import RulesModel, summarise_apply, summarise_match
+from .sni_probe import is_gnome_wayland, sni_host_available
 from .tray import BUILTIN_SNAP_MENU_ITEMS
 from .widgets import HotkeyEdit
 from .windows_model import WindowsTableModel
@@ -317,9 +321,13 @@ class WindowsPage(QWidget):
       under the window's identity so the next reopen restores here.
     * **Forget last-seen** — drop the identity from ``state.json``.
 
-    Both actions flip ``is_dirty()`` so the dialog's normal Apply/OK
-    path flushes the state store; Cancel leaves it untouched.
+    Both actions are held on the page and shown in the table at once;
+    Apply/OK hands them to the store, and Cancel drops them with the
+    store untouched. Neither writes config.toml, so ``writes_document``
+    is false and a save with only this page dirty leaves that file alone.
     """
+
+    writes_document = False
 
     def __init__(
         self,
@@ -339,6 +347,12 @@ class WindowsPage(QWidget):
         )
         self._outputs_cache: dict[str, Any] = {}
         self._dirty = False
+        # Last-seen actions waiting for Apply/OK, by identity: the
+        # (geometry, monitor, desktop) to record, or None to forget.
+        self._pending: dict[
+            str, tuple[Geometry, OutputName, DesktopIndex] | None
+        ] = {}
+        self._apply_tasks: set[asyncio.Task[None]] = set()
 
         layout = QVBoxLayout(self)
 
@@ -360,10 +374,7 @@ class WindowsPage(QWidget):
             return
 
         self.model = WindowsTableModel(
-            has_last_seen=lambda identity: (
-                state_store.get_last_seen(identity) is not None
-            ),
-            parent=self,
+            has_last_seen=self._has_last_seen, parent=self
         )
 
         self.view = QTableView(self)
@@ -407,7 +418,9 @@ class WindowsPage(QWidget):
         self.apply_preset_button.clicked.connect(self._on_apply_preset)
 
         preset_row = QHBoxLayout()
-        preset_row.addWidget(QLabel(self.tr("Preset:")))
+        preset_label = QLabel(self.tr("&Preset:"))
+        preset_label.setBuddy(self.preset_combo)
+        preset_row.addWidget(preset_label)
         preset_row.addWidget(self.preset_combo, 1)
         preset_row.addWidget(self.apply_preset_button)
 
@@ -457,8 +470,6 @@ class WindowsPage(QWidget):
         """
         if self._backend is None or self.model is None:
             return
-        import asyncio
-
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -519,9 +530,8 @@ class WindowsPage(QWidget):
                 self.apply_preset_button.setEnabled(False)
             return
         self.save_button.setEnabled(True)
-        identity = compute_identity(info)
         self.forget_button.setEnabled(
-            self._state_store.get_last_seen(identity) is not None
+            self._has_last_seen(compute_identity(info))
         )
         if self.apply_preset_button is not None:
             self.apply_preset_button.setEnabled(True)
@@ -570,8 +580,6 @@ class WindowsPage(QWidget):
         if not preset_name:
             return
 
-        import asyncio
-
         from perch.core.actions import ApplyAction, PresetGeometry
         from perch.core.resolver import ResolveError, resolve_action
 
@@ -584,7 +592,11 @@ class WindowsPage(QWidget):
                 QMessageBox.warning(
                     self,
                     self.tr("Apply preset failed"),
-                    self.tr("Could not read outputs: {err}").format(err=str(exc)),
+                    as_plain(
+                        self.tr("Could not read outputs: {err}").format(
+                            err=str(exc)
+                        )
+                    ),
                 )
                 return
             action = ApplyAction(geometry=PresetGeometry(preset_name))
@@ -596,7 +608,16 @@ class WindowsPage(QWidget):
                 QMessageBox.warning(
                     self,
                     self.tr("Apply preset failed"),
-                    str(exc),
+                    as_plain(str(exc)),
+                )
+                return
+            except Exception as exc:
+                # Anything else would end the task with the error unseen.
+                log.exception("WindowsPage: resolving the preset failed")
+                QMessageBox.warning(
+                    self,
+                    self.tr("Apply preset failed"),
+                    as_plain(str(exc)),
                 )
                 return
             if placement.geometry is None or placement.monitor is None:
@@ -615,8 +636,10 @@ class WindowsPage(QWidget):
                 QMessageBox.warning(
                     self,
                     self.tr("Apply preset failed"),
-                    self.tr("Backend rejected set_geometry: {err}").format(
-                        err=str(exc)
+                    as_plain(
+                        self.tr("Backend rejected set_geometry: {err}").format(
+                            err=str(exc)
+                        )
                     ),
                 )
 
@@ -626,31 +649,42 @@ class WindowsPage(QWidget):
             return
         # Held on the page: asyncio keeps only a weak reference to a task,
         # so a discarded one can be collected mid-await and the window
-        # never moves. Same pattern as the seed task above.
-        self._apply_task: asyncio.Task[None] | None = loop.create_task(_apply())
+        # never moves. A set, so a second click does not drop the first.
+        task = loop.create_task(_apply())
+        self._apply_tasks.add(task)
+        task.add_done_callback(self._apply_tasks.discard)
+
+    def _has_last_seen(self, identity: str) -> bool:
+        """Whether ``identity`` has a last-seen entry, pending actions included."""
+        if identity in self._pending:
+            return self._pending[identity] is not None
+        return (
+            self._state_store is not None
+            and self._state_store.get_last_seen(identity) is not None
+        )
 
     def _on_save_clicked(self) -> None:
-        if self._state_store is None or self.model is None:
-            return
         info = self._current_window()
         if info is None:
             return
-        identity = compute_identity(info)
-        self._state_store.record_window(
-            identity, info.geometry, info.monitor, info.desktop
+        self._queue(
+            compute_identity(info), (info.geometry, info.monitor, info.desktop)
         )
-        self._dirty = True
-        self.model.refresh_last_seen()
-        self._update_button_state()
 
     def _on_forget_clicked(self) -> None:
-        if self._state_store is None or self.model is None:
-            return
         info = self._current_window()
         if info is None:
             return
-        identity = compute_identity(info)
-        self._state_store.forget_window(identity)
+        self._queue(compute_identity(info), None)
+
+    def _queue(
+        self,
+        identity: str,
+        action: tuple[Geometry, OutputName, DesktopIndex] | None,
+    ) -> None:
+        if self.model is None:
+            return
+        self._pending[identity] = action
         self._dirty = True
         self.model.refresh_last_seen()
         self._update_button_state()
@@ -661,21 +695,27 @@ class WindowsPage(QWidget):
         return self._dirty
 
     def commit(self) -> None:
-        """Schedule a ``StateStore`` flush so the debounced write lands.
+        """Hand the held actions to the ``StateStore`` and schedule a flush.
 
         The store owns atomic write + debounce; here we only trip
         ``mark_dirty`` so the next loop tick (or clean shutdown) writes.
         A failure mid-flush is surfaced via the store's own log, not
         here — the dialog considers the commit successful once the
-        mutation is scheduled.
+        mutation is scheduled. Recording or forgetting twice is harmless,
+        so a commit repeated after a failed save does no damage.
         """
-        if not self._dirty:
+        if not self._dirty or self._state_store is None:
             return
-        if self._state_store is not None:
-            self._state_store.mark_dirty()
+        for identity, action in self._pending.items():
+            if action is None:
+                self._state_store.forget_window(identity)
+            else:
+                self._state_store.record_window(identity, *action)
+        self._state_store.mark_dirty()
 
     def mark_committed(self) -> None:
         self._dirty = False
+        self._pending.clear()
 
 
 _DELETE_KEYS = frozenset({int(Qt.Key.Key_Delete), int(Qt.Key.Key_Backspace)})
@@ -690,18 +730,23 @@ class _DeleteKeyTableView(QTableView):
     context doesn't fire reliably. Overriding ``keyPressEvent`` reaches
     the event before the built-in handler and keeps the keyboard idiom
     consistent with :class:`_DeleteKeyListWidget`.
+
+    Ctrl+Up / Ctrl+Down call ``on_move`` with -1 / +1, so a list that
+    reorders by drag can be reordered from the keyboard too.
     """
 
     def __init__(
-        self, on_delete: Callable[[], None], parent: QWidget | None = None
+        self,
+        on_delete: Callable[[], None],
+        parent: QWidget | None = None,
+        on_move: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._on_delete = on_delete
+        self._on_move = on_move
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if int(event.key()) in _DELETE_KEYS:
-            self._on_delete()
-            event.accept()
+        if _handle_list_key(event, self._on_delete, self._on_move):
             return
         super().keyPressEvent(event)
 
@@ -710,17 +755,53 @@ class _DeleteKeyListWidget(QListWidget):
     """``QListWidget`` counterpart for :class:`_DeleteKeyTableView`."""
 
     def __init__(
-        self, on_delete: Callable[[], None], parent: QWidget | None = None
+        self,
+        on_delete: Callable[[], None],
+        parent: QWidget | None = None,
+        on_move: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._on_delete = on_delete
+        self._on_move = on_move
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if int(event.key()) in _DELETE_KEYS:
-            self._on_delete()
-            event.accept()
+        if _handle_list_key(event, self._on_delete, self._on_move):
             return
         super().keyPressEvent(event)
+
+
+def _handle_list_key(
+    event: QKeyEvent,
+    on_delete: Callable[[], None],
+    on_move: Callable[[int], None] | None,
+) -> bool:
+    """Run the Delete or Ctrl+Up/Down action for ``event``; True if handled."""
+    key = int(event.key())
+    if key in _DELETE_KEYS:
+        on_delete()
+    elif (
+        on_move is not None
+        and event.modifiers() == Qt.KeyboardModifier.ControlModifier
+        and key in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Down))
+    ):
+        on_move(-1 if key == int(Qt.Key.Key_Up) else 1)
+    else:
+        return False
+    event.accept()
+    return True
+
+
+def _move_buttons(
+    parent: QWidget, on_move: Callable[[int], None]
+) -> tuple[QPushButton, QPushButton]:
+    """Move up / Move down buttons calling ``on_move(-1)`` / ``on_move(+1)``."""
+    up = QPushButton(parent.tr("Move up"), parent)
+    down = QPushButton(parent.tr("Move down"), parent)
+    up.setToolTip(parent.tr("Ctrl+Up"))
+    down.setToolTip(parent.tr("Ctrl+Down"))
+    up.clicked.connect(lambda: on_move(-1))
+    down.clicked.connect(lambda: on_move(1))
+    return up, down
 
 
 class RulesPage(QWidget):
@@ -734,12 +815,14 @@ class RulesPage(QWidget):
 
         self.model = RulesModel(state.config.rules, self)
 
-        self.view = _DeleteKeyTableView(self._on_delete_clicked, self)
+        self.view = _DeleteKeyTableView(
+            self._on_delete_clicked, self, on_move=self._on_move
+        )
         self.view.setAccessibleName(self.tr("Rules table"))
         self.view.setAccessibleDescription(
             self.tr(
                 "Rules in evaluation order. Use Delete or Backspace to remove "
-                "the selected rule."
+                "the selected rule, and Ctrl+Up or Ctrl+Down to move it."
             )
         )
         self.view.setModel(self.model)
@@ -758,30 +841,44 @@ class RulesPage(QWidget):
         _fit_columns_to_text(self.view)
 
         self.delete_button = QPushButton(self.tr("Delete rule"))
-        self.delete_button.setEnabled(False)
         self.delete_button.clicked.connect(self._on_delete_clicked)
-
+        self.up_button, self.down_button = _move_buttons(self, self._on_move)
         self.view.selectionModel().selectionChanged.connect(
-            lambda *_: self.delete_button.setEnabled(
-                bool(self.view.selectionModel().selectedRows())
-            )
+            lambda *_: self._update_buttons()
         )
+        # A drag moves the selected row without changing the selection.
+        self.model.rowsMoved.connect(lambda *_: self._update_buttons())
+        self._update_buttons()
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.delete_button)
+        buttons.addWidget(self.up_button)
+        buttons.addWidget(self.down_button)
         buttons.addStretch(1)
 
         layout = QVBoxLayout(self)
         hint = QLabel(
             self.tr(
                 "Rules are evaluated top-to-bottom; first match wins. Drag "
-                "a row to change evaluation order."
+                "a row, or use Move up and Move down, to change the order."
             )
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addWidget(self.view, 1)
         layout.addLayout(buttons)
+
+    def _selected_row(self) -> int | None:
+        rows = [i.row() for i in self.view.selectionModel().selectedRows()]
+        return rows[0] if rows else None
+
+    def _update_buttons(self) -> None:
+        row = self._selected_row()
+        self.delete_button.setEnabled(row is not None)
+        self.up_button.setEnabled(row is not None and row > 0)
+        self.down_button.setEnabled(
+            row is not None and row < self.model.rowCount() - 1
+        )
 
     def _on_delete_clicked(self) -> None:
         rows = [i.row() for i in self.view.selectionModel().selectedRows()]
@@ -791,6 +888,18 @@ class RulesPage(QWidget):
         # to low protects against index shift if this ever relaxes.
         for row in sorted(rows, reverse=True):
             self.model.remove_rule(row)
+        self._update_buttons()
+
+    def _on_move(self, delta: int) -> None:
+        row = self._selected_row()
+        if row is None or not 0 <= row + delta < self.model.rowCount():
+            return
+        # moveRows takes the destination before the move, so moving down
+        # one row means "before the row after next".
+        dest = row + delta if delta < 0 else row + delta + 1
+        self.model.moveRows(QModelIndex(), row, 1, QModelIndex(), dest)
+        self.view.selectRow(row + delta)
+        self._update_buttons()
 
     def is_dirty(self) -> bool:
         return tuple(self.model.rules()) != self._state.original_rules
@@ -855,12 +964,15 @@ class ExclusionsPage(QWidget):
         # reorder by shuffling indices; delete removes one.
         self._order: list[int] = list(range(len(self._original)))
 
-        self.list = _DeleteKeyListWidget(self._on_delete_clicked, self)
+        self.list = _DeleteKeyListWidget(
+            self._on_delete_clicked, self, on_move=self._on_move
+        )
         self.list.setAccessibleName(self.tr("Exclusion patterns"))
         self.list.setAccessibleDescription(
             self.tr(
                 "Windows matching any pattern are ignored by Perch. Use "
-                "Delete or Backspace to remove the selected pattern."
+                "Delete or Backspace to remove the selected pattern, and "
+                "Ctrl+Up or Ctrl+Down to move it."
             )
         )
         self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -872,14 +984,15 @@ class ExclusionsPage(QWidget):
         self.list.model().rowsMoved.connect(self._on_rows_moved)
 
         self.delete_button = QPushButton(self.tr("Delete pattern"))
-        self.delete_button.setEnabled(False)
         self.delete_button.clicked.connect(self._on_delete_clicked)
-        self.list.currentRowChanged.connect(
-            lambda row: self.delete_button.setEnabled(row >= 0)
-        )
+        self.up_button, self.down_button = _move_buttons(self, self._on_move)
+        self.list.currentRowChanged.connect(lambda _row: self._update_buttons())
+        self._update_buttons()
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.delete_button)
+        buttons.addWidget(self.up_button)
+        buttons.addWidget(self.down_button)
         buttons.addStretch(1)
 
         layout = QVBoxLayout(self)
@@ -920,6 +1033,13 @@ class ExclusionsPage(QWidget):
             self.list.item(i).data(Qt.ItemDataRole.UserRole)
             for i in range(self.list.count())
         ]
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        row = self.list.currentRow()
+        self.delete_button.setEnabled(row >= 0)
+        self.up_button.setEnabled(row > 0)
+        self.down_button.setEnabled(0 <= row < self.list.count() - 1)
 
     def _on_delete_clicked(self) -> None:
         row = self.list.currentRow()
@@ -927,6 +1047,15 @@ class ExclusionsPage(QWidget):
             return
         del self._order[row]
         self._repopulate()
+
+    def _on_move(self, delta: int) -> None:
+        row = self.list.currentRow()
+        if row < 0 or not 0 <= row + delta < len(self._order):
+            return
+        moved = self._order.pop(row)
+        self._order.insert(row + delta, moved)
+        self._repopulate()
+        self.list.setCurrentRow(row + delta)
 
     def is_dirty(self) -> bool:
         return self._order != list(range(len(self._original)))
@@ -1070,7 +1199,9 @@ class LayoutsPage(QWidget):
         entry_buttons.addStretch(1)
 
         right = QVBoxLayout()
-        right.addWidget(QLabel(self.tr("Description:")))
+        description_label = QLabel(self.tr("&Description:"))
+        description_label.setBuddy(self.description_edit)
+        right.addWidget(description_label)
         right.addWidget(self.description_edit)
         right.addWidget(QLabel(self.tr("Entries:")))
         right.addWidget(self.entries_view, 1)
@@ -1219,7 +1350,7 @@ class LayoutsPage(QWidget):
         reply = QMessageBox.question(
             self,
             self.tr("Delete layout"),
-            self.tr("Delete layout {name}?").format(name=name),
+            as_plain(self.tr("Delete layout {name}?").format(name=name)),
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
@@ -1360,10 +1491,19 @@ class LayoutsPage(QWidget):
                 with contextlib.suppress(ConfigEditError):
                     delete_layout(doc, original)
 
-        # 2. Renames (apply before the add step so a rename-to-name-of-a-later-add doesn't collide).
-        for original, current in survivors_by_original.items():
-            if original != current:
-                rename_layout(doc, original, current)
+        # 2. Renames, before the adds so a rename to the name of a later add
+        # does not collide. Two passes through spare names, so a swap (A to
+        # B and B to A) never meets the other name still in place.
+        renamed = {
+            original: current
+            for original, current in survivors_by_original.items()
+            if original != current
+        }
+        spares = _spare_names(set(doc.get("layouts") or ()) | set(self._layouts))
+        for original, spare in zip(renamed, spares, strict=False):
+            rename_layout(doc, original, spare)
+        for current, spare in zip(renamed.values(), spares, strict=False):
+            rename_layout(doc, spare, current)
 
         # 3. Additions.
         already_written = set(survivors_by_original.values())
@@ -1393,6 +1533,25 @@ class LayoutsPage(QWidget):
         self._dirty = False
         self._original_names = tuple(self._layouts.keys())
         self._renames = {name: name for name in self._layouts}
+
+
+_SPARE_PREFIX = "perch-rename-"
+
+
+def _spare_names(taken: set[str]) -> list[str]:
+    """Names not in ``taken``, for a two-pass rename.
+
+    Long enough for every rename one save can make; the dialog never shows
+    them, and the save replaces each before it reaches disk.
+    """
+    spares: list[str] = []
+    n = 0
+    while len(spares) < len(taken) + 1:
+        candidate = f"{_SPARE_PREFIX}{n}"
+        if candidate not in taken:
+            spares.append(candidate)
+        n += 1
+    return spares
 
 
 def _existing_entry_count(document: Any, layout_name: str) -> int:
@@ -1929,29 +2088,42 @@ class ProfilesPage(QWidget):
         # A delete that does NOT happen must not shift the remap below, or
         # every later set_profile_field writes to the wrong profile. So record
         # what actually went, rather than assuming the requested set did.
-        deleted_ok: set[int] = set()
-        for original_idx in sorted(set(self._deleted_originals), reverse=True):
-            try:
-                delete_profile(doc, original_idx)
-            except ConfigEditError as exc:
-                log.warning(
-                    "profile %d could not be deleted, keeping it in the "
-                    "index map: %s",
-                    original_idx,
-                    exc,
-                )
-                continue
-            deleted_ok.add(original_idx)
+        # A delete that fails stops the save: the user asked for it, and
+        # reporting success with the profile still on disk would be false.
+        deleted = set(self._deleted_originals)
+        for original_idx in sorted(deleted, reverse=True):
+            delete_profile(doc, original_idx)
 
         # 2. After deletions, the surviving-originals compact. Build a
         # remap so we can still index into them for rewrites.
         remaining = [
-            i for i in range(len(self._originals))
-            if i not in deleted_ok
+            i for i in range(len(self._originals)) if i not in deleted
         ]
         remap = {orig: new_pos for new_pos, orig in enumerate(remaining)}
 
-        # 3. Apply field rewrites for each surviving profile.
+        # 3. Apply field rewrites for each surviving profile. A name or
+        # topology that moves to another profile (a swap) would meet the
+        # uniqueness check while the other still holds it, so every changed
+        # one first goes to a spare value nothing else uses.
+        spare_names = iter(
+            _spare_names(
+                {p.name for p in self._profiles}
+                | {str(e.get("name")) for e in doc.get("profiles") or ()}
+            )
+        )
+        for ui_idx, profile in enumerate(self._profiles):
+            origin = self._origin[ui_idx]
+            if origin is None:
+                continue
+            doc_idx = remap[origin]
+            entry = doc["profiles"][doc_idx]
+            if entry.get("name") != profile.name:
+                set_profile_field(doc, doc_idx, "name", next(spare_names))
+            if entry.get("topology") != profile.topology:
+                # A spare in the topology form the loader checks.
+                set_profile_field(
+                    doc, doc_idx, "topology", f"{_SPARE_PREFIX}{ui_idx}:1x1@0,0"
+                )
         for ui_idx, profile in enumerate(self._profiles):
             origin = self._origin[ui_idx]
             if origin is None:
@@ -2140,6 +2312,14 @@ class _OverrideEditorDialog(QDialog):
         )
         ok_cancel.accepted.connect(self.accept)
         ok_cancel.rejected.connect(self.reject)
+        if self.layout_combo.count() == 0:
+            # An override applies to a layout; with none to pick, OK would
+            # save one naming no layout, which the loader refuses.
+            ok_button = ok_cancel.button(QDialogButtonBox.StandardButton.Ok)
+            ok_button.setEnabled(False)
+            ok_button.setToolTip(
+                self.tr("Add a layout on the Layouts page first.")
+            )
 
         form = QFormLayout()
         form.addRow(self.tr("Layout:"), self.layout_combo)
@@ -2324,11 +2504,16 @@ class ImportExportPage(QWidget):
       unified diff of the current vs candidate file, and only on
       confirmation overwrites ``config.toml`` atomically.
 
+    ``imported`` fires once an import has been written, so the dialog can
+    tell the app to apply it at once, as it does for any save.
+
     The page never sets ``is_dirty()`` — it performs its side effects
     directly rather than deferring to the Apply / OK gate. A shown
     diff is *advisory*; nothing lands until the user clicks "Confirm
     import".
     """
+
+    imported = Signal()
 
     def __init__(
         self,
@@ -2414,20 +2599,20 @@ class ImportExportPage(QWidget):
             text = self._config_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             QMessageBox.critical(
-                self, self.tr("Export failed"), str(exc)
+                self, self.tr("Export failed"), as_plain(str(exc))
             )
             return
         try:
             Path(target).write_text(text, encoding="utf-8")
         except OSError as exc:
             QMessageBox.critical(
-                self, self.tr("Export failed"), str(exc)
+                self, self.tr("Export failed"), as_plain(str(exc))
             )
             return
         QMessageBox.information(
             self,
             self.tr("Export complete"),
-            self.tr("Wrote {target}.").format(target=target),
+            as_plain(self.tr("Wrote {target}.").format(target=target)),
         )
 
     # ── Import ──────────────────────────────────────────────────────────
@@ -2448,7 +2633,7 @@ class ImportExportPage(QWidget):
         except (OSError, UnicodeDecodeError) as exc:
             # A binary file is reachable through the "All files (*)" filter.
             QMessageBox.critical(
-                self, self.tr("Import failed"), str(exc)
+                self, self.tr("Import failed"), as_plain(str(exc))
             )
             return
 
@@ -2465,14 +2650,14 @@ class ImportExportPage(QWidget):
             QMessageBox.critical(
                 self,
                 self.tr("Invalid TOML"),
-                self.tr("Schema error: {err}").format(err=str(exc)),
+                as_plain(self.tr("Schema error: {err}").format(err=str(exc))),
             )
             return
         except tomllib_exceptions() as exc:
             QMessageBox.critical(
                 self,
                 self.tr("Invalid TOML"),
-                self.tr("Parse error: {err}").format(err=str(exc)),
+                as_plain(self.tr("Parse error: {err}").format(err=str(exc))),
             )
             return
 
@@ -2526,16 +2711,17 @@ class ImportExportPage(QWidget):
         # ValueError covers SchemaError and TOMLDecodeError.
         except (OSError, ValueError, ConfigError) as exc:
             QMessageBox.critical(
-                self, self.tr("Import failed"), str(exc)
+                self, self.tr("Import failed"), as_plain(str(exc))
             )
             return
+        self.imported.emit()
         QMessageBox.information(
             self,
             self.tr("Import complete"),
-            self.tr(
+            as_plain(self.tr(
                 "Imported from {source}. This dialog will close; reopen it "
                 "to edit the new config."
-            ).format(source=self._pending_import_path),
+            ).format(source=self._pending_import_path)),
         )
         self._reset_pending()
         # Close rather than leaving the dialog holding the PRE-import
@@ -2569,6 +2755,21 @@ class ImportExportPage(QWidget):
 
     def mark_committed(self) -> None:
         return None
+
+
+def _config_of(document: Any, config_path: Path) -> Config:
+    """The :class:`Config` the loader reads from ``document``, or raise."""
+    import tomlkit
+
+    from perch.config.loader import validate_text
+
+    return validate_text(tomlkit.dumps(document), str(config_path))
+
+
+def _empty_document() -> Any:
+    import tomlkit
+
+    return tomlkit.document()
 
 
 def tomllib_exceptions() -> tuple[type[BaseException], ...]:
@@ -2636,14 +2837,26 @@ class ConfigDialog(QDialog):
         self._backend = backend
         self._state_store = state_store
         self._load_doc = load_document_callback or load_document
-        self._state = _DialogState(
-            config=config, document=self._load_doc(config_path)
-        )
+        # Pages edit rules, exclusions and profiles by position, so they are
+        # built from the file they will write, not from ``config``: when
+        # config.toml is broken the app runs on the backup, and positions
+        # taken from that would land on different entries in the file.
+        # A file that does not load opens read-only (load_error is set).
+        self._load_error: str | None = None
+        try:
+            document = self._load_doc(config_path)
+            config = _config_of(document, config_path)
+        except Exception as exc:
+            log.warning("config dialog: %s does not load: %s", config_path, exc)
+            self._load_error = str(exc)
+            document = _empty_document()
+        self._state = _DialogState(config=config, document=document)
         # Fingerprint of the file the document above was parsed from. Apply
         # replaces config.toml whole, so anything edited on disk in the
         # meantime would be discarded without this.
         self._loaded_digest = document_digest(config_path)
         self._save = save_callback or write_document
+        self._wizard_probe: asyncio.Task[None] | None = None
 
         self._sidebar = QListWidget(self)
         self._sidebar.setAccessibleName(self.tr("Sections"))
@@ -2656,6 +2869,8 @@ class ConfigDialog(QDialog):
             page = self._build_page(section)
             self._pages[section] = page
             self._stack.addWidget(page)
+            if isinstance(page, ImportExportPage):
+                page.imported.connect(self.saved.emit)
             if isinstance(page, GeneralPage):
                 # Held typed so the wizard hand-off can reach the two
                 # methods ``_Page`` does not declare.
@@ -2689,6 +2904,26 @@ class ConfigDialog(QDialog):
         body.addWidget(self._stack, 1)
 
         root = QVBoxLayout(self)
+        self.load_error_banner: QLabel | None = None
+        if self._load_error is not None:
+            self.load_error_banner = QLabel(
+                self.tr(
+                    "config.toml has an error, so Perch is not using it. "
+                    "What is shown here is the copy Perch is running on, "
+                    "and nothing can be saved from this window. Fix the "
+                    "file, or replace it from Import / Export, then reopen "
+                    "this window.\n\n{error}"
+                ).format(error=self._load_error),
+                self,
+            )
+            self.load_error_banner.setTextFormat(Qt.TextFormat.PlainText)
+            self.load_error_banner.setWordWrap(True)
+            self.load_error_banner.setAccessibleName(self.tr("Config error"))
+            root.addWidget(self.load_error_banner)
+            buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            apply_button.setEnabled(False)
+            # The wizard saves the dialog first, which read-only refuses.
+            self._general_page.rerun_wizard.setEnabled(False)
         root.addLayout(body, 1)
         root.addWidget(buttons)
 
@@ -2758,8 +2993,34 @@ class ConfigDialog(QDialog):
         an unsaved dialog edit. Re-seeding afterwards matters because this
         page also owns ``Start at login`` — a stale checkbox would be
         committed back on the next OK and revert what the wizard saved.
+
+        The tray probe asks the session bus, so it runs on a worker thread
+        first: on the loop's own thread it would hold up window restores
+        while D-Bus answers (docs/ui-standards.md §Async in the UI).
         """
+        if self._wizard_probe is not None and not self._wizard_probe.done():
+            return
         if not self._commit_and_save():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # No event loop (a test, or a caller outside the app): nothing
+            # else is waiting on this thread.
+            self._run_wizard(sni_host_available())
+            return
+
+        async def probe() -> None:
+            have_host = await asyncio.to_thread(sni_host_available)
+            # The wizard runs its own nested event loop, so it is started
+            # from a plain callback rather than inside this task.
+            loop.call_soon(self._run_wizard, have_host)
+
+        self._wizard_probe = loop.create_task(probe())
+
+    def _run_wizard(self, have_host: bool) -> None:
+        if not shiboken6.isValid(self) or not self.isVisible():
+            # Closed while the probe ran: the user has moved on.
             return
         config = replace(
             self._state.config, general=self._general_page.current_general()
@@ -2769,14 +3030,17 @@ class ConfigDialog(QDialog):
             self._backend,
             self,
             config_path=self._config_path,
+            have_host=have_host,
+            gnome=is_gnome_wayland(),
             load_document_callback=self._load_doc,
             save_callback=self._save,
         )
         self._general_page.reload(outcome.config.general)
-        # The wizard wrote config behind the dialog's back, so the file no
-        # longer matches what this dialog parsed. Adopt the new bytes as the
-        # baseline or the next Apply reports the wizard's own write as an
-        # external edit.
+        # The wizard wrote config behind the dialog's back. Re-read the
+        # document, or the next save writes the one parsed at open over the
+        # wizard's change; and adopt the new bytes as the baseline, or the
+        # next Apply reports the wizard's own write as an external edit.
+        self._state.document = self._load_doc(self._config_path)
         self._loaded_digest = document_digest(self._config_path)
         # Tell the app so the tray snapshot, autostart and theme reconcile
         # as on any save.
@@ -2817,9 +3081,33 @@ class ConfigDialog(QDialog):
         Returns False if persistence raised — the dialog stays open so
         the user can correct the error.
         """
+        if self._load_error is not None:
+            # Read-only: the file did not load (see __init__).
+            return False
         dirty_pages = [p for p in self._pages.values() if p.is_dirty()]
         if not dirty_pages:
             return True
+        # Pages that write elsewhere (the Windows page writes state.json)
+        # commit only once config.toml has landed, so a failed save leaves
+        # them untouched too, and on their own they do not rewrite the file.
+        other_pages = [
+            p for p in dirty_pages if not getattr(p, "writes_document", True)
+        ]
+        dirty_pages = [p for p in dirty_pages if p not in other_pages]
+        if dirty_pages and not self._save_document(dirty_pages):
+            return False
+        for page in other_pages:
+            page.commit()
+            page.mark_committed()
+        self.saved.emit()
+        return True
+
+    def _save_document(self, dirty_pages: list[_Page]) -> bool:
+        """Commit ``dirty_pages`` into the document and write config.toml.
+
+        Returns False, with every page still dirty and the document as it
+        was, if a page, the loader or the write refuses.
+        """
         # Work on a deep copy so a mid-commit failure leaves the dialog's
         # document pristine. tomlkit nodes deep-copy cleanly; fall through
         # to the in-place document on success.
@@ -2847,9 +3135,9 @@ class ConfigDialog(QDialog):
             QMessageBox.critical(
                 self,
                 self.tr("Perch — save failed"),
-                self.tr("{reason}\n\nYour changes were not saved.").format(
+                as_plain(self.tr("{reason}\n\nYour changes were not saved.").format(
                     reason=str(exc)
-                ),
+                )),
             )
             return False
         except Exception:
@@ -2880,10 +3168,10 @@ class ConfigDialog(QDialog):
             QMessageBox.critical(
                 self,
                 self.tr("Perch — save failed"),
-                self.tr(
+                as_plain(self.tr(
                     "These changes would leave config.toml invalid:\n\n"
                     "{reason}\n\nYour changes were not saved."
-                ).format(reason=str(exc)),
+                ).format(reason=str(exc))),
             )
             return False
 
@@ -2913,6 +3201,4 @@ class ConfigDialog(QDialog):
         # every page still dirty, so the next Apply re-commits all of them.
         for page in dirty_pages:
             page.mark_committed()
-
-        self.saved.emit()
         return True

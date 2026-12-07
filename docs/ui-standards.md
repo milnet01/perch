@@ -55,7 +55,9 @@ detectors for several of them.
 - **Never block the event loop** — no synchronous D-Bus round-trips, no
   `time.sleep`, no long CPU loops in a slot. (The one deliberate exception is
   `sni_probe.py`, which uses `sdbus_block` *because it runs before the qasync
-  loop is live*; it is documented as such.)
+  loop is live*; it is documented as such. Called once the loop is live, as
+  the Settings dialog's "Run setup wizard again…" does, it goes through
+  `asyncio.to_thread`.)
 - **Forbidden:** `asyncio.get_event_loop()`. Under qasync the loop is Qt's;
   acquire it via qasync/`asyncio.get_running_loop()` inside a running slot. The
   `audit_config.yaml` drift detectors flag `get_event_loop()`.

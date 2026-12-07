@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,8 +16,10 @@ from perch.backend.types import (
     WindowState,
     WindowType,
 )
+from perch.config.loader import load_or_create
+from perch.config.writer import load_document
 from perch.core.state_store import StateStore
-from perch.ui.dialog import WindowsPage
+from perch.ui.dialog import SECTION_WINDOWS, ConfigDialog, WindowsPage
 from perch.ui.windows_model import (
     COL_GEOMETRY,
     COL_IDENTITY,
@@ -28,8 +31,6 @@ from perch.ui.windows_model import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from pytestqt.qtbot import QtBot
 
 
@@ -222,8 +223,12 @@ def test_save_button_records_last_seen_and_dirties_page(
     page.view.selectRow(0)
     page._on_save_clicked()
 
-    assert store.get_last_seen("app:firefox") is not None
+    # Held until Apply/OK (PERC-0119), but shown at once.
+    assert store.get_last_seen("app:firefox") is None
     assert page.is_dirty() is True
+    assert page.forget_button.isEnabled()
+    page.commit()
+    assert store.get_last_seen("app:firefox") is not None
 
 
 def test_forget_button_drops_last_seen(
@@ -237,8 +242,12 @@ def test_forget_button_drops_last_seen(
     page.view.selectRow(0)
     page._on_forget_clicked()
 
-    assert store.get_last_seen("app:firefox") is None
+    # Held until Apply/OK (PERC-0119), but shown at once.
+    assert store.get_last_seen("app:firefox") is not None
     assert page.is_dirty() is True
+    assert not page.forget_button.isEnabled()
+    page.commit()
+    assert store.get_last_seen("app:firefox") is None
 
 
 def test_forget_button_disabled_when_no_last_seen(
@@ -294,9 +303,12 @@ def test_apply_preset_keeps_its_task_and_moves_the_window(
 
     async def run() -> None:
         page._on_apply_preset()
-        task = page._apply_task
-        assert task is not None
-        await task
+        page._on_apply_preset()
+        # A second click must not drop the first task (PERC-0125).
+        tasks = set(page._apply_tasks)
+        assert len(tasks) == 2
+        await asyncio.gather(*tasks)
+        assert page._apply_tasks == set()
 
     asyncio.run(run())
     assert "set_geometry" in backend.commands.names()
@@ -316,3 +328,67 @@ def test_page_columns_fit_their_text(
         assert page.view.columnWidth(column) >= page.view.sizeHintForColumn(
             column
         ), f"column {column} cuts its text off"
+
+
+def _dialog(
+    tmp_path: Path, backend: MockBackend, store: StateStore
+) -> tuple[ConfigDialog, list[object]]:
+    path = tmp_path / "config.toml"
+    path.write_text('schema_version = 1\n\n[general]\ntheme = "auto"\n')
+    saves: list[object] = []
+    dialog = ConfigDialog(
+        load_or_create(path),
+        path,
+        backend=backend,
+        state_store=store,
+        save_callback=lambda _p, doc: saves.append(doc),
+        load_document_callback=load_document,
+    )
+    return dialog, saves
+
+
+def test_cancel_drops_a_held_save_as_last_seen(
+    qtbot: QtBot, tmp_path: Path, backend: MockBackend, store: StateStore
+) -> None:
+    """PERC-0119: Save as last-seen used to reach state.json before OK."""
+    dialog, _saves = _dialog(tmp_path, backend, store)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_WINDOWS]
+    assert isinstance(page, WindowsPage)
+    backend._spawn_window(_window("1", "firefox", "t"))
+    assert page.view is not None
+    page.view.selectRow(0)
+    page._on_save_clicked()
+    dialog.reject()
+    assert store.get_last_seen("app:firefox") is None
+    assert store.is_dirty() is False
+
+
+def test_ok_with_only_windows_changes_leaves_config_toml_alone(
+    qtbot: QtBot, tmp_path: Path, backend: MockBackend, store: StateStore
+) -> None:
+    """PERC-0125: a Windows-only save used to rewrite config.toml."""
+    dialog, saves = _dialog(tmp_path, backend, store)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_WINDOWS]
+    assert isinstance(page, WindowsPage)
+    backend._spawn_window(_window("1", "firefox", "t"))
+    assert page.view is not None
+    page.view.selectRow(0)
+    page._on_save_clicked()
+    with qtbot.waitSignal(dialog.saved, timeout=1000):
+        dialog._on_ok()
+    assert saves == []
+    assert store.get_last_seen("app:firefox") is not None
+    assert page.is_dirty() is False
+
+
+def test_title_tooltip_shows_markup_as_written() -> None:
+    """PERC-0125: a title holding markup rendered as formatting."""
+    from PySide6.QtCore import Qt
+
+    model = WindowsTableModel(has_last_seen=lambda _i: False)
+    model.set_windows([_window("1", "firefox", "<b>bold</b>")])
+    tip = model.data(model.index(0, COL_TITLE), Qt.ItemDataRole.ToolTipRole)
+    assert tip != "<b>bold</b>"
+    assert "&lt;b&gt;" in str(tip)

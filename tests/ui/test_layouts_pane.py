@@ -185,3 +185,32 @@ def test_summarise_helpers_produce_non_empty_strings() -> None:
     assert "preset:maximize" in summarise_apply(action)
     assert "monitor=DP-1" in summarise_apply(action)
     assert "desktop=1" in summarise_apply(action)
+
+
+def test_swapping_two_layout_names_saves(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PERC-0118: coding<->media in one session used to fail "already exists"."""
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    dialog.select_section(SECTION_LAYOUTS)
+    page = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(page, LayoutsPage)
+    errors: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda _p, _t, text, *a, **k: errors.append(text)
+    )
+
+    for old, new in (("coding", "spare"), ("media", "coding"), ("spare", "media")):
+        monkeypatch.setattr(
+            QInputDialog, "getText", lambda *a, _n=new, **k: (_n, True)
+        )
+        _select(page, old)
+        page._on_rename_layout()
+
+    saved = _saved(xdg_env, dialog)
+    assert errors == []
+    document = tomlkit.parse(saved)
+    assert document["layouts"]["media"]["description"] == "Coding layout"
+    assert document["layouts"]["coding"]["description"] == "Media layout"
+    assert len(document["layouts"]["media"]["windows"]) == 1
