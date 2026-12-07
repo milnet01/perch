@@ -125,7 +125,7 @@ def test_catch_all_with_another_field_is_refused(qtbot: QtBot) -> None:
     qtbot.addWidget(editor)
     editor.catch_all_checkbox.setChecked(True)
     editor.app_id_edit.setText("firefox")
-    with pytest.raises(ValueError, match="catch-all"):
+    with pytest.raises(ValueError, match="Match every window"):
         editor.value()
 
 

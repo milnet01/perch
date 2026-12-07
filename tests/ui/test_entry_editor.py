@@ -16,8 +16,8 @@ def _editor(qtbot: QtBot, *, monitor: str = "", desktop: str = "") -> EntryEdito
     editor = EntryEditorDialog()
     qtbot.addWidget(editor)
     editor.match_editor.app_id_edit.setText("code")
-    editor.monitor_edit.setText(monitor)
-    editor.desktop_edit.setText(desktop)
+    editor.apply_editor.monitor_edit.setText(monitor)
+    editor.apply_editor.desktop_edit.setText(desktop)
     return editor
 
 
@@ -59,3 +59,18 @@ def test_app_id_and_wm_class_are_stripped(qtbot: QtBot) -> None:
     editor.match_editor.wm_class_edit.setText(" Code\t")
     pattern = editor.value().match
     assert (pattern.app_id, pattern.wm_class) == ("code", "Code")
+
+
+
+def test_ok_on_a_bad_entry_focuses_the_bad_field(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review U14: the rule editor moved focus and the entry editor did not."""
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    editor = _editor(qtbot, monitor="all")
+    editor.show()
+    qtbot.waitExposed(editor)
+    editor._on_accept()
+    assert editor.focusWidget() is editor.apply_editor.monitor_edit

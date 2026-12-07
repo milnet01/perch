@@ -22,10 +22,18 @@ from perch import app as perch_app
 from perch import autostart, hostenv
 from perch.backend import BackendError
 from perch.backend.mock import MockBackend
+from perch.backend.types import Geometry, WindowInfo, WindowState, WindowType
 from perch.config import Config, load_or_create
 from perch.core.layouts import Layout
 from perch.core.reducer import Reducer
-from perch.ui.intents import ActivateLayout, OpenConfigFolder, TogglePause
+from perch.ui.intents import (
+    ActivateLayout,
+    ExcludeWindow,
+    ForgetWindow,
+    OpenConfigFolder,
+    ShowWindowInSettings,
+    TogglePause,
+)
 from perch.ui.tray import TrayController
 
 if TYPE_CHECKING:
@@ -47,10 +55,14 @@ def _intent_connected(controller: TrayController) -> bool:
 
 
 async def _wait_for(predicate: Callable[[], bool], timeout_s: float = 3.0) -> bool:
+    # The loop here is asyncio's, not Qt's: Qt timers (the tray's debounced
+    # Windows menu) fire only when Qt's events are processed.
     for _ in range(int(timeout_s / 0.02)):
+        _qapp().processEvents()
         if predicate():
             return True
         await asyncio.sleep(0.02)
+    _qapp().processEvents()
     return predicate()
 
 
@@ -434,3 +446,220 @@ def test_an_unhandled_intent_raises() -> None:
             close_event=asyncio.Event(),
             reducer=None,  # type: ignore[arg-type]
         )
+
+
+
+# ── PERC-0043: the tray's Windows menu ─────────────────────────────────────
+
+
+def _app_window(wid: str, app_id: str) -> WindowInfo:
+    return WindowInfo(
+        id=wid,
+        app_id=app_id,
+        wm_class=app_id,
+        title=f"{app_id} window",
+        pid=1,
+        type=WindowType.NORMAL,
+        state=WindowState.NORMAL,
+        geometry=Geometry(0, 0, 400, 300),
+        monitor="DP-1",
+        desktop=0,
+    )
+
+
+async def test_the_tray_lists_the_windows_perch_manages(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    del qtbot, xdg_env
+    backend = MockBackend()
+    backend._spawn_window(_app_window("w1", "kate"))
+
+    async def drive(controller: TrayController) -> None:
+        assert await _wait_for(
+            lambda: [w.id for w in controller.state.windows] == ["w1"]
+        )
+        backend._spawn_window(_app_window("w2", "konsole"))
+        assert await _wait_for(lambda: len(controller.state.windows) == 2)
+        backend._fire_close("w1")
+        assert await _wait_for(
+            lambda: [w.id for w in controller.state.windows] == ["w2"]
+        )
+
+    await _run_main(monkeypatch, controllers, drive, config=_config(), backend=backend)
+
+
+async def test_excluding_a_window_saves_the_pattern_and_applies_it(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    del qtbot, xdg_env
+    from perch import paths
+
+    config_path = paths.config_file()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("# mine\nschema_version = 1\n", encoding="utf-8")
+    backend = MockBackend()
+    dolphin = _app_window("w1", "org.kde.dolphin")
+    backend._spawn_window(dolphin)
+
+    async def drive(controller: TrayController) -> None:
+        assert await _wait_for(lambda: len(controller.state.windows) == 1)
+        controller.emit_intent(ExcludeWindow(dolphin))
+        # Applied at once: the reducer no longer manages it, so the menu drops it.
+        assert await _wait_for(lambda: controller.state.windows == ())
+
+    await _run_main(monkeypatch, controllers, drive, config=_config(), backend=backend)
+    text = config_path.read_text(encoding="utf-8")
+    assert text.startswith("# mine")
+    assert load_or_create(config_path).exclusions[-1].app_id == "org.kde.dolphin"
+
+
+async def test_forget_this_window_drops_its_last_seen(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from perch.core.state_store import StateStore
+
+    store = StateStore(tmp_path / "state.json")
+    store.load()
+    store.record_window("app:kate", Geometry(1, 2, 3, 4), "DP-1", 0)
+    perch_app._handle_intent(
+        ForgetWindow("app:kate"),
+        close_event=asyncio.Event(),
+        reducer=SimpleNamespace(state_store=store),  # type: ignore[arg-type]
+    )
+    assert store.get_last_seen("app:kate") is None
+    assert store.is_dirty()
+    await store.close()
+
+
+async def test_show_in_settings_opens_the_dialog_on_that_window(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    del qtbot, xdg_env
+
+    class Dialog(_FakeDialog):
+        made: ClassVar[list[Dialog]] = []
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.kwargs = kwargs
+            self.selected: list[str] = []
+            Dialog.made.append(self)
+
+        def select_window(self, window_id: str) -> None:
+            self.selected.append(window_id)
+
+    monkeypatch.setattr(perch_app, "ConfigDialog", Dialog)
+
+    async def drive(controller: TrayController) -> None:
+        controller.emit_intent(ShowWindowInSettings("w9"))
+        assert await _wait_for(lambda: bool(Dialog.made))
+
+    await _run_main(monkeypatch, controllers, drive, config=_config())
+    assert Dialog.made[0].selected == ["w9"]
+    # The dialog gets the reducer for its dry-run toggle and Rules trace.
+    assert isinstance(Dialog.made[0].kwargs["rules_trace"], Reducer)
+
+
+
+def test_window_list_changes_are_coalesced_into_one_rebuild(qtbot: QtBot) -> None:
+    """Review C2: a terminal retitling itself many times a second must not
+    rebuild the tray menu each time."""
+    from types import SimpleNamespace
+
+    from perch.ui.tray import TrayState
+
+    controller = TrayController(
+        TrayState(active_profile=None, active_layout=None, available_layouts=())
+    )
+    rebuilds: list[int] = []
+    controller.state_changed.connect(lambda: rebuilds.append(1))
+    window = _app_window("w1", "konsole")
+    reducer = SimpleNamespace(managed_windows=lambda: (window,))
+    feed = perch_app._tray_windows_feed(controller, delay_ms=50)
+    for _ in range(5):
+        feed(reducer)  # type: ignore[arg-type]
+    assert controller.state.windows == ()
+    qtbot.waitUntil(lambda: controller.state.windows == (window,), timeout=1000)
+    qtbot.wait(100)
+    assert rebuilds == [1]
+
+
+def _excluder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Callable[[WindowInfo], None], list[str], list[Config]]:
+    told: list[str] = []
+    applied: list[Config] = []
+    monkeypatch.setattr(
+        perch_app, "_apply_saved_config", lambda config, **_k: applied.append(config)
+    )
+    exclude = perch_app._window_excluder(
+        app=_qapp(),
+        controller=None,  # type: ignore[arg-type]
+        reducer=None,  # type: ignore[arg-type]
+        hotkeys=None,
+        notify=told.append,
+    )
+    return exclude, told, applied
+
+
+def _config_file(text: str) -> Path:
+    from perch import paths
+
+    path = paths.config_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "schema_version = 1\n[general\n",  # does not parse
+        "schema_version = 1\n[general]\ntheme = 'purple'\n",  # loader refuses
+        "schema_version = 1\nexclusions = 3\n",  # not a table
+    ],
+)
+def test_an_exclude_that_fails_tells_the_user_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, xdg_env: Path, text: str
+) -> None:
+    """Review C3: a failed Exclude was only logged."""
+    del xdg_env
+    path = _config_file(text)
+    exclude, told, applied = _excluder(monkeypatch)
+    exclude(_app_window("w1", "kate"))
+    assert len(told) == 1 and "kate" in told[0]
+    assert applied == []
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_excluding_an_already_excluded_app_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, xdg_env: Path
+) -> None:
+    del xdg_env
+    text = 'schema_version = 1\n[exclusions]\npatterns = [{ app_id = "kate" }]\n'
+    path = _config_file(text)
+    exclude, told, applied = _excluder(monkeypatch)
+    exclude(_app_window("w1", "kate"))
+    assert applied == [] and told == []
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_excluding_a_nameless_window_tells_the_user(
+    monkeypatch: pytest.MonkeyPatch, xdg_env: Path
+) -> None:
+    del xdg_env
+    text = "schema_version = 1\n"
+    path = _config_file(text)
+    exclude, told, applied = _excluder(monkeypatch)
+    exclude(replace(_app_window("w1", ""), wm_class=""))
+    assert len(told) == 1 and applied == []
+    assert path.read_text(encoding="utf-8") == text

@@ -91,7 +91,7 @@ def test_dialog_tab_chain_is_sidebar_then_stack_then_buttons(
     from PySide6.QtWidgets import QWidget
     chain: list[object] = []
     w: QWidget = dialog._sidebar
-    for _ in range(200):
+    for _ in range(1000):
         nxt = w.nextInFocusChain()
         if nxt is None:
             break

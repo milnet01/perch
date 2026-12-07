@@ -12,6 +12,10 @@ backend.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from perch.backend.types import WindowId, WindowInfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +56,29 @@ class OpenConfigDialog:
 
 
 @dataclass(frozen=True, slots=True)
+class ForgetWindow:
+    """Drop the remembered position of the window's application
+    (its last-seen entry in ``state.json``, keyed by identity)."""
+
+    identity: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExcludeWindow:
+    """Add an exclusion for the window's application to ``config.toml``
+    (by ``app_id``, or ``wm_class`` when it has none) and apply it at once."""
+
+    window: WindowInfo
+
+
+@dataclass(frozen=True, slots=True)
+class ShowWindowInSettings:
+    """Open the config dialog on the Windows section with this window selected."""
+
+    window_id: WindowId
+
+
+@dataclass(frozen=True, slots=True)
 class OpenConfigFolder:
     """Reveal the XDG config directory in the user's file manager."""
 
@@ -83,6 +110,9 @@ Intent = (
     | TogglePause
     | ReapplyRules
     | OpenConfigDialog
+    | ForgetWindow
+    | ExcludeWindow
+    | ShowWindowInSettings
     | OpenConfigFolder
     | OpenUrl
     | ShowAbout

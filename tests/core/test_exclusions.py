@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from perch.backend.types import Geometry, WindowInfo, WindowState, WindowType
 from perch.core.exclusions import (
     BUILTIN_EXCLUDED_TYPES,
     ExclusionValidationError,
+    exclusion_for_window,
     is_builtin_excluded,
     is_user_excluded,
     parse_user_exclusions,
 )
+from perch.core.matching import MatchPattern
 
 
 def _w(type_: WindowType) -> WindowInfo:
@@ -85,3 +89,31 @@ def test_is_user_excluded_no_match() -> None:
     patterns = parse_user_exclusions([{"app_id": "konsole"}])
     window = _w(WindowType.NORMAL)
     assert not is_user_excluded(window, patterns)
+
+
+# ── exclusion_for_window (PERC-0043) ──────────────────────────────────────
+def _named(app_id: str, wm_class: str) -> WindowInfo:
+    return replace(_w(WindowType.NORMAL), app_id=app_id, wm_class=wm_class)
+
+
+def test_exclusion_for_window_prefers_app_id() -> None:
+    window = _named("org.kde.dolphin", "dolphin")
+    pattern = exclusion_for_window(window)
+    assert pattern == MatchPattern(app_id="org.kde.dolphin")
+    assert is_user_excluded(window, [pattern])
+
+
+def test_exclusion_for_window_falls_back_to_wm_class() -> None:
+    assert exclusion_for_window(_named("", "Gimp")) == MatchPattern(wm_class="Gimp")
+
+
+def test_exclusion_for_window_without_a_name_is_none() -> None:
+    assert exclusion_for_window(_named("", "")) is None
+
+
+def test_exclusion_for_window_matches_glob_characters_literally() -> None:
+    window = _named("weird[1]*?", "")
+    pattern = exclusion_for_window(window)
+    assert pattern is not None
+    assert is_user_excluded(window, [pattern])
+    assert not is_user_excluded(_named("weird1xx", ""), [pattern])

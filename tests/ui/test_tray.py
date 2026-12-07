@@ -8,26 +8,32 @@ controller's intent emission is the testable contract.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QMenu
 
+from perch.backend.types import Geometry, WindowInfo, WindowState, WindowType
 from perch.core.actions import AbsoluteGeometry
 from perch.core.snaps import SnapPreset
 from perch.ui.intents import (
     ActivateLayout,
+    ExcludeWindow,
+    ForgetWindow,
     OpenConfigDialog,
     OpenConfigFolder,
     OpenUrl,
     Quit,
     ReapplyRules,
     ShowAbout,
+    ShowWindowInSettings,
     SnapFocused,
     TogglePause,
 )
 from perch.ui.links import FUNDING_LINKS, ISSUES_URL
 from perch.ui.tray import (
     BUILTIN_SNAP_MENU_ITEMS,
+    MAX_WINDOW_ITEMS,
     TrayController,
     TrayState,
     build_tray_menu,
@@ -79,6 +85,7 @@ def test_build_menu_has_documented_top_level_entries(qtbot: QtBot) -> None:
         "Perch — idle / no layout",
         "Layouts",
         "Snap focused window",
+        "Windows",
         "Pause Perch",
         "Reapply rules now",
         "Configure Perch…",
@@ -451,3 +458,119 @@ def test_ampersands_in_names_are_shown_literally(qtbot: QtBot) -> None:
         for a in sub.actions()
     ]
     assert "A&&B" in snap_texts
+
+
+# ── Windows submenu (PERC-0043) ─────────────────────────────────────────
+
+
+def _win(wid: str, app_id: str, title: str, wm_class: str = "") -> WindowInfo:
+    return WindowInfo(
+        id=wid,
+        app_id=app_id,
+        wm_class=wm_class or app_id,
+        title=title,
+        pid=1,
+        type=WindowType.NORMAL,
+        state=WindowState.NORMAL,
+        geometry=Geometry(0, 0, 100, 100),
+        monitor="DP-1",
+        desktop=0,
+    )
+
+
+def _windows_menu(
+    qtbot: QtBot, *windows: WindowInfo
+) -> tuple[QMenu, TrayController, QMenu]:
+    """The Windows submenu, its controller, and the whole menu — which the
+    caller must hold, or Qt deletes the submenu with it."""
+    controller = TrayController(replace(_empty_state(), windows=windows))
+    menu = build_tray_menu(controller.state, controller)
+    qtbot.addWidget(menu)
+    return _submenu(menu, "Windows"), controller, menu
+
+
+def _window_menus(windows: QMenu) -> list[QMenu]:
+    """The per-window submenus, in menu order."""
+    return [m for a in windows.actions() if isinstance(m := a.menu(), QMenu)]
+
+
+def test_windows_submenu_without_windows_says_so(qtbot: QtBot) -> None:
+    windows, _, _menu = _windows_menu(qtbot)
+    actions = windows.actions()
+    assert [a.text() for a in actions] == ["(no windows)"]
+    assert not actions[0].isEnabled()
+
+
+def test_windows_submenu_lists_windows_sorted_and_named_as_written(
+    qtbot: QtBot,
+) -> None:
+    windows, _, _menu = _windows_menu(
+        qtbot,
+        _win("w1", "konsole", "~/perch"),
+        _win("w2", "", "Tom & Jerry", wm_class="Gimp"),
+        _win("w3", "firefox", "Mozilla Firefox"),
+    )
+    titles = [m.title() for m in _window_menus(windows)]
+    assert titles == [
+        'firefox — "Mozilla Firefox"',
+        'Gimp — "Tom && Jerry"',
+        'konsole — "~/perch"',
+    ]
+
+
+def test_each_window_has_three_actions_emitting_its_intents(
+    qtbot: QtBot,
+) -> None:
+    info = _win("w1", "org.kde.dolphin", "Home", wm_class="dolphin")
+    windows, controller, _menu = _windows_menu(qtbot, info)
+    window_menu = _window_menus(windows)[0]
+    actions = window_menu.actions()
+    assert [a.text() for a in actions] == [
+        "Forget this window",
+        "Exclude this window from Perch",
+        "Show in settings",
+    ]
+    emitted: list[object] = []
+    controller.intent.connect(emitted.append)
+    for action in actions:
+        action.trigger()
+    assert emitted == [
+        ForgetWindow("app:org.kde.dolphin"),
+        ExcludeWindow(info),
+        ShowWindowInSettings("w1"),
+    ]
+
+
+def test_a_long_window_list_is_cut_with_a_way_to_see_the_rest(
+    qtbot: QtBot,
+) -> None:
+    many = [_win(f"w{i:02}", f"app{i:02}", "t") for i in range(MAX_WINDOW_ITEMS + 5)]
+    windows, controller, _menu = _windows_menu(qtbot, *many)
+    assert len(_window_menus(windows)) == MAX_WINDOW_ITEMS
+    last = windows.actions()[-1]
+    assert last.menu() is None and last.isEnabled()
+    emitted: list[object] = []
+    controller.intent.connect(emitted.append)
+    last.trigger()
+    assert emitted == [OpenConfigDialog("windows")]
+
+
+def test_a_long_title_is_shortened(qtbot: QtBot) -> None:
+    windows, _, _menu = _windows_menu(qtbot, _win("w1", "app", "x" * 200))
+    title = _window_menus(windows)[0].title()
+    assert len(title) < 100
+    assert title.endswith('…"')
+
+
+
+def test_a_nameless_window_offers_only_show_in_settings(qtbot: QtBot) -> None:
+    """Review C4: Forget and Exclude need an app_id or wm_class to act on."""
+    windows, _, _menu = _windows_menu(qtbot, _win("w1", "", "Untitled"))
+    actions = _window_menus(windows)[0].actions()
+    assert [a.text() for a in actions] == ["Show in settings"]
+
+
+def test_control_characters_in_names_become_spaces(qtbot: QtBot) -> None:
+    """Review C7: a tab or newline in a title must not reach a menu label."""
+    windows, _, _menu = _windows_menu(qtbot, _win("w1", "app\x07", "a\tb\nc\r"))
+    assert _window_menus(windows)[0].title() == 'app  — "a b c "'

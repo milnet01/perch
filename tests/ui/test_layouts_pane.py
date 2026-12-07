@@ -214,3 +214,33 @@ def test_swapping_two_layout_names_saves(
     assert document["layouts"]["media"]["description"] == "Coding layout"
     assert document["layouts"]["coding"]["description"] == "Media layout"
     assert len(document["layouts"]["media"]["windows"]) == 1
+
+
+
+def test_the_entries_table_refits_after_an_edit(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    """Review U2: the columns were fitted before the model was set, so a
+    later change never re-fitted them."""
+    from perch.core.layouts import LayoutEntry
+
+    dialog = _open_dialog(
+        tmp_path,
+        xdg_env,
+        '[layouts.a]\n[[layouts.a.windows]]\nmatch = { app_id = "x" }\n'
+        'geometry = "maximize"\n',
+    )
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.select_section(SECTION_LAYOUTS)
+    page = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(page, LayoutsPage)
+    _select(page, "a")
+    long = LayoutEntry(
+        match=MatchPattern(app_id="org.example.AVeryLongApplicationIdentifierIndeed"),
+        apply=ApplyAction(geometry=PresetGeometry("maximize")),
+    )
+    page._write_entries([long, long])
+    view = page.entries_view
+    assert view.columnWidth(0) >= view.sizeHintForColumn(0)

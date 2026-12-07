@@ -183,11 +183,11 @@ def test_match_editor_row_labels_are_translated(qtbot: QtBot, xx: None) -> None:
         if item is not None and isinstance(item.widget(), QLabel):
             labels.append(item.widget().text())  # type: ignore[union-attr]
     assert labels == [
-        PREFIX + "app_id",
-        PREFIX + "wm_class",
-        PREFIX + "title regex",
-        PREFIX + "pid",
-        PREFIX + "type",
+        PREFIX + "App ID:",
+        PREFIX + "Window class:",
+        PREFIX + "Title matches:",
+        PREFIX + "Process ID:",
+        PREFIX + "Window type:",
     ]
 
 

@@ -392,3 +392,85 @@ def test_title_tooltip_shows_markup_as_written() -> None:
     tip = model.data(model.index(0, COL_TITLE), Qt.ItemDataRole.ToolTipRole)
     assert tip != "<b>bold</b>"
     assert "&lt;b&gt;" in str(tip)
+
+
+# ── Show in settings: select one window (PERC-0043) ─────────────────────
+
+
+def _selected_id(page: WindowsPage) -> str | None:
+    info = page._current_window()
+    return info.id if info is not None else None
+
+
+def test_select_window_selects_a_listed_window(
+    qtbot: QtBot, backend: MockBackend, store: StateStore
+) -> None:
+    page = WindowsPage(backend=backend, state_store=store)
+    qtbot.addWidget(page)
+    backend._spawn_window(_window("1", "firefox", "a"))
+    backend._spawn_window(_window("2", "konsole", "b"))
+    page.select_window("2")
+    assert _selected_id(page) == "2"
+
+
+def test_select_window_waits_for_a_window_not_listed_yet(
+    qtbot: QtBot, backend: MockBackend, store: StateStore
+) -> None:
+    page = WindowsPage(backend=backend, state_store=store)
+    qtbot.addWidget(page)
+    page.select_window("5")
+    backend._spawn_window(_window("4", "firefox", "a"))
+    assert _selected_id(page) is None
+    backend._spawn_window(_window("5", "konsole", "b"))
+    assert _selected_id(page) == "5"
+
+
+async def test_select_window_after_the_first_listing(
+    qtbot: QtBot, backend: MockBackend, store: StateStore
+) -> None:
+    import asyncio
+
+    backend._spawn_window(_window("1", "firefox", "a"))
+    backend._spawn_window(_window("2", "konsole", "b"))
+    page = WindowsPage(backend=backend, state_store=store)
+    qtbot.addWidget(page)
+    page.select_window("2")
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert _selected_id(page) == "2"
+
+
+def test_the_dialog_opens_the_windows_section_on_a_window(
+    qtbot: QtBot, backend: MockBackend, store: StateStore, tmp_path: Path
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("schema_version = 1\n", encoding="utf-8")
+    dialog = ConfigDialog(
+        load_or_create(path),
+        path,
+        backend=backend,
+        state_store=store,
+        load_document_callback=load_document,
+    )
+    qtbot.addWidget(dialog)
+    backend._spawn_window(_window("7", "kate", "notes"))
+    dialog.select_window("7")
+    page = dialog._pages[SECTION_WINDOWS]
+    assert isinstance(page, WindowsPage)
+    assert dialog._stack.currentWidget() is page
+    assert _selected_id(page) == "7"
+
+
+
+def test_a_pending_selection_gives_way_to_the_users_own(
+    qtbot: QtBot, backend: MockBackend, store: StateStore
+) -> None:
+    """Review U5: a late window must not take the selection back."""
+    page = WindowsPage(backend=backend, state_store=store)
+    qtbot.addWidget(page)
+    page.select_window("5")
+    backend._spawn_window(_window("4", "firefox", "a"))
+    assert page.view is not None
+    page.view.selectRow(0)
+    backend._spawn_window(_window("5", "konsole", "b"))
+    assert _selected_id(page) == "4"

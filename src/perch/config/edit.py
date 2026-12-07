@@ -10,8 +10,10 @@ formatting choice the user made by hand — the round-trip fixture in
 Mutators cover every section the dialog can edit:
 
 * ``apply_general(...)`` — the ``[general]`` toggles / combo.
-* ``reorder_rules(...)`` / ``delete_rule(...)`` — rules reorder + delete.
-* ``delete_exclusion(...)`` / ``reorder_exclusions(...)`` — exclusions.
+* ``add_rule(...)`` / ``update_rule(...)`` / ``reorder_rules(...)`` /
+  ``delete_rule(...)`` — rules.
+* ``add_exclusion(...)`` / ``delete_exclusion(...)`` /
+  ``reorder_exclusions(...)`` — exclusions.
 * ``add_layout(...)`` / ``rename_layout(...)`` / ``delete_layout(...)``
   / ``set_layout_description(...)`` and the per-layout entry mutators.
 * ``add_profile(...)`` / ``delete_profile(...)`` / ``set_profile_field(...)``
@@ -26,6 +28,7 @@ content survive the edit.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import tomlkit
@@ -35,12 +38,14 @@ from tomlkit.items import AoT, Array, InlineTable, Table
 from perch.core.actions import (
     BUILTIN_PRESETS,
     AbsoluteGeometry,
+    ApplyAction,
     PercentGeometry,
     PresetGeometry,
 )
 from perch.core.layouts import LayoutEntry
 from perch.core.matching import MatchPattern
 from perch.core.profiles import ProfileValidationError, validate_topology_key
+from perch.core.rules import Rule, parse_rules
 
 from .schema import VALID_THEMES
 
@@ -131,6 +136,93 @@ def _reorder_in_place(
         items.append(entry)
 
 
+def _rule_fields(rule: Rule) -> dict[str, Any]:
+    """The keys of a ``[[rules]]`` table for ``rule``, in the usual order."""
+    fields: dict[str, Any] = {}
+    if rule.name is not None:
+        fields["name"] = rule.name
+    fields["match"] = _match_to_toml(rule.match)
+    apply = tomlkit.inline_table()
+    apply.update(_action_fields(rule.apply))
+    fields["apply"] = apply
+    ctx = rule.context
+    if not ctx.is_any():
+        context = tomlkit.inline_table()
+        if ctx.profile is not None:
+            context["profile"] = ctx.profile
+        if ctx.layout is not None:
+            context["layout"] = ctx.layout
+        if ctx.desktop is not None:
+            context["desktop"] = ctx.desktop
+        fields["context"] = context
+    return fields
+
+
+def check_rule(rule: Rule, *, caller: str | None = None) -> dict[str, Any]:
+    """Return ``rule``'s TOML keys, or raise if the loader would refuse them.
+
+    Runs the loader's own parser over exactly what would be written, so the
+    dialog cannot save a rule the next start rejects (docs/07 §Validation).
+    The message is the parser's, without its ``[[rules]][0]`` position (the
+    rule is not in the file yet); ``caller``, when given, is put in front.
+    """
+    fields = _rule_fields(rule)
+    plain = tomlkit.table()
+    plain.update(fields)
+    warnings: list[str] = []
+    try:
+        parse_rules([plain.unwrap()], warnings)
+    except ValueError as exc:
+        raise ConfigEditError(_rule_message(str(exc), caller)) from exc
+    if warnings:
+        raise ConfigEditError(_rule_message(warnings[0], caller))
+    return fields
+
+
+_RULE_POSITION = re.compile(r"\[\[rules\]\]\[0\][.:]?\s*")
+
+
+def _rule_message(message: str, caller: str | None) -> str:
+    plain = _RULE_POSITION.sub("", message)
+    return f"{caller}: {plain}" if caller else plain
+
+
+def add_rule(document: TOMLDocument, rule: Rule) -> None:
+    """Append ``rule`` to ``[[rules]]``, creating the array when absent."""
+    fields = check_rule(rule, caller="add_rule")
+    aot = _rules_aot(document)
+    if aot is None:
+        aot = tomlkit.aot()
+        document["rules"] = aot
+    if not isinstance(aot, (AoT, Array)):
+        raise ConfigEditError(
+            f"add_rule: rules must be an array of tables (found {type(aot).__name__})"
+        )
+    table: Table | InlineTable = (
+        tomlkit.table() if isinstance(aot, AoT) else tomlkit.inline_table()
+    )
+    table.update(fields)
+    aot.append(table)
+
+
+def update_rule(document: TOMLDocument, index: int, rule: Rule) -> None:
+    """Rewrite the rule at ``index`` key by key, in place.
+
+    The table itself stays, so comments above and inside it survive; a key
+    the new rule does not set (a cleared name or context) is removed.
+    """
+    fields = check_rule(rule, caller="update_rule")
+    aot = _rules_aot(document)
+    if aot is None or not 0 <= index < len(aot):
+        raise ConfigEditError(f"update_rule: index {index} out of range")
+    table = aot[index]
+    for key in ("name", "match", "apply", "context"):
+        if key in fields:
+            table[key] = fields[key]
+        elif key in table:
+            del table[key]
+
+
 def delete_rule(document: TOMLDocument, index: int) -> None:
     """Drop the rule at ``index`` from ``[[rules]]`` in place."""
     aot = _rules_aot(document)
@@ -162,6 +254,49 @@ def reorder_exclusions(document: TOMLDocument, new_order: list[int]) -> None:
     _reorder_in_place(
         _exclusion_array(document), new_order, "reorder_exclusions", "patterns"
     )
+
+
+def add_exclusion(document: TOMLDocument, pattern: MatchPattern) -> bool:
+    """Append ``pattern`` to ``[exclusions].patterns``; False if already there.
+
+    Creates the section and the array when absent. The patterns may be an
+    inline array or an array of tables (``[[exclusions.patterns]]``), as
+    the loader accepts both; anything else is refused, as is an empty
+    pattern, which would exclude every window.
+    """
+    if pattern.is_unscoped():
+        raise ConfigEditError("add_exclusion: the pattern is empty")
+    exclusions = document.get("exclusions")
+    if exclusions is None:
+        exclusions = tomlkit.table()
+        document["exclusions"] = exclusions
+    if not isinstance(exclusions, (Table, InlineTable)):
+        raise ConfigEditError(
+            f"add_exclusion: [exclusions] must be a table "
+            f"(found {type(exclusions).__name__})"
+        )
+    patterns = exclusions.get("patterns")
+    if patterns is None:
+        patterns = tomlkit.array()
+        exclusions["patterns"] = patterns
+    if not isinstance(patterns, (AoT, Array)):
+        raise ConfigEditError(
+            f"add_exclusion: [exclusions].patterns must be an array "
+            f"(found {type(patterns).__name__})"
+        )
+    new = _match_to_toml(pattern)
+    if any(
+        isinstance(existing, dict) and dict(existing) == dict(new)
+        for existing in patterns
+    ):
+        return False
+    if isinstance(patterns, AoT):
+        table = tomlkit.table()
+        table.update(new)
+        patterns.append(table)
+    else:
+        patterns.append(new)
+    return True
 
 
 def delete_exclusion(document: TOMLDocument, index: int) -> None:
@@ -288,20 +423,26 @@ def _entry_to_toml_table(entry: LayoutEntry) -> Table:
     """
     table: Table = tomlkit.table()
     table["match"] = _match_to_toml(entry.match)
-    action = entry.apply
+    table.update(_action_fields(entry.apply))
+    return table
+
+
+def _action_fields(action: ApplyAction) -> dict[str, Any]:
+    """The TOML keys of an apply action: a layout entry's or a rule's ``apply``."""
+    fields: dict[str, Any] = {}
     if action.geometry is not None:
-        table["geometry"] = _geometry_to_toml(action.geometry)
+        fields["geometry"] = _geometry_to_toml(action.geometry)
     if action.snap is not None:
-        table["snap"] = action.snap
+        fields["snap"] = action.snap
     if action.monitor is not None:
         # ``monitor`` can be a str or int (MonitorSpec); tomlkit handles
         # both scalar types natively.
-        table["monitor"] = action.monitor
+        fields["monitor"] = action.monitor
     if action.desktop is not None:
-        table["desktop"] = action.desktop
+        fields["desktop"] = action.desktop
     if action.maximized is not None:
-        table["maximized"] = action.maximized
-    return table
+        fields["maximized"] = action.maximized
+    return fields
 
 
 def _match_to_toml(match: MatchPattern) -> Any:

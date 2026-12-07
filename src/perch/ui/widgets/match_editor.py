@@ -6,9 +6,9 @@ set of ``type`` flags, and the ``catch_all`` escape hatch. See
 ``docs/07-rules-engine.md`` §Matching for the semantics.
 
 Invalid regex / non-integer ``pid`` values are surfaced inline on the
-offending field. The widget exposes :meth:`value` to return a fresh
-``MatchPattern`` once validation passes — callers should check
-:meth:`is_valid` before committing.
+offending field. :meth:`value` returns a fresh ``MatchPattern`` or raises
+:class:`~perch.ui.widgets.validation.FieldError` naming the bad field;
+:meth:`scoped_value` also refuses an empty match, as the loader does.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 
 from perch.backend.types import WindowType
 from perch.core.matching import MatchPattern, MatchValidationError, compile_title
+
+from .validation import FieldError, mark_field
 
 
 class MatchEditor(QWidget):
@@ -80,17 +82,22 @@ class MatchEditor(QWidget):
         types_container = QWidget(self)
         types_container.setLayout(types_grid)
 
-        self.catch_all_checkbox = QCheckBox(
-            self.tr("Match every window (catch_all)"), self
-        )
+        self.catch_all_checkbox = QCheckBox(self.tr("Match every window"), self)
 
+        # Plain labels; the config.toml key each field writes is in the
+        # comment beside it (docs/02-state-format.md).
         form = QFormLayout(self)
-        form.addRow(self.tr("app_id"), self.app_id_edit)
-        form.addRow(self.tr("wm_class"), self.wm_class_edit)
-        form.addRow(self.tr("title regex"), self.title_edit)
-        form.addRow(self.tr("pid"), self.pid_edit)
-        form.addRow(self.tr("type"), types_container)
-        form.addRow(self.catch_all_checkbox)
+        rows: tuple[tuple[str, QWidget], ...] = (
+            (self.tr("App ID:"), self.app_id_edit),  # app_id
+            (self.tr("Window class:"), self.wm_class_edit),  # wm_class
+            (self.tr("Title matches:"), self.title_edit),  # title (a regex)
+            (self.tr("Process ID:"), self.pid_edit),  # pid
+            (self.tr("Window type:"), types_container),  # type
+        )
+        for label, field in rows:
+            form.addRow(label, field)
+            field.setAccessibleName(label.rstrip(":"))
+        form.addRow(self.catch_all_checkbox)  # catch_all
 
         for edit in (
             self.app_id_edit,
@@ -138,10 +145,14 @@ class MatchEditor(QWidget):
         """
         err = self._title_regex_error()
         if err is not None:
-            raise ValueError(self.tr("title regex: {err}").format(err=err))
+            raise FieldError(
+                self.tr("Title matches: {err}").format(err=err), self.title_edit
+            )
         err = self._pid_error()
         if err is not None:
-            raise ValueError(self.tr("pid: {err}").format(err=err))
+            raise FieldError(
+                self.tr("Process ID: {err}").format(err=err), self.pid_edit
+            )
 
         title_text = self.title_edit.text()
         title = compile_title(title_text) if title_text else None
@@ -165,10 +176,27 @@ class MatchEditor(QWidget):
         # guard is not on this path — without the mirror here the dialog
         # would write a config it then refuses to load.
         if pattern.catch_all and not pattern.is_empty():
-            raise ValueError(
+            raise FieldError(
                 self.tr(
-                    "catch-all already matches every window — clear the other "
-                    "fields, or turn catch-all off"
+                    "\"Match every window\" cannot be combined with other "
+                    "fields — clear them, or untick it"
+                ),
+                self.catch_all_checkbox,
+            )
+        return pattern
+
+    def scoped_value(self) -> MatchPattern:
+        """:meth:`value`, refusing an empty match as the loader does.
+
+        An empty match would match every window; the loader accepts that
+        only as an explicit catch-all (docs/07-rules-engine.md §Validation).
+        """
+        pattern = self.value()
+        if pattern.is_unscoped():
+            raise FieldError(
+                self.tr(
+                    "The match is empty — fill in at least one field, or tick "
+                    "Match every window."
                 )
             )
         return pattern
@@ -209,25 +237,14 @@ class MatchEditor(QWidget):
         description carry the same message as text, so the error is not
         signalled by colour alone and a screen reader announces it.
         """
-        _mark(self.title_edit, self._title_regex_error())
-        _mark(self.pid_edit, self._pid_error())
+        mark_field(self.title_edit, self._title_regex_error())
+        mark_field(self.pid_edit, self._pid_error())
 
     def _emit_validity_change(self) -> None:
         new_validity = self.is_valid()
         if new_validity != self._last_validity:
             self._last_validity = new_validity
             self.validityChanged.emit(new_validity)
-
-
-#: Outline drawn round an invalid field. Red on purpose: it is the one
-#: colour here that means "error", and it is never the only signal.
-_INVALID_STYLE = "QLineEdit { border: 2px solid #da4453; }"
-
-
-def _mark(edit: QLineEdit, error: str | None) -> None:
-    edit.setStyleSheet(_INVALID_STYLE if error else "")
-    edit.setToolTip(error or "")
-    edit.setAccessibleDescription(error or "")
 
 
 class _block:

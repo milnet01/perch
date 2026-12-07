@@ -14,6 +14,7 @@ Two layers, per ``docs/07-rules-engine.md`` §Evaluation order:
 
 from __future__ import annotations
 
+import glob
 from typing import Any
 
 from perch.backend.types import WindowInfo, WindowType
@@ -59,6 +60,23 @@ def is_user_excluded(
 ) -> bool:
     """True if any user exclusion matches the window."""
     return any(match_window(p, window) for p in patterns)
+
+
+def exclusion_for_window(window: WindowInfo) -> MatchPattern | None:
+    """A user exclusion that matches ``window``'s application, or ``None``.
+
+    Keyed on ``app_id``, or on ``wm_class`` when there is no ``app_id``, so
+    every window of that application is excluded. The fields are
+    ``fnmatchcase`` globs, so :func:`glob.escape` brackets ``*``, ``?`` and ``[``
+    to match themselves (on Linux it splits off no drive). ``None`` when
+    the window has neither name, since an empty pattern would match every
+    window (docs/07-rules-engine.md §Validation).
+    """
+    if window.app_id:
+        return MatchPattern(app_id=glob.escape(window.app_id))
+    if window.wm_class:
+        return MatchPattern(wm_class=glob.escape(window.wm_class))
+    return None
 
 
 def parse_user_exclusions(raw: list[dict[str, Any]]) -> list[MatchPattern]:

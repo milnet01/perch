@@ -6,7 +6,8 @@ Layout per ``docs/08-ui.md`` §Config dialog. Pages:
 * Windows — live table of currently-open windows the active backend
   reports, with "Save as last-seen" / "Forget last-seen" actions that
   mutate :class:`~perch.core.state_store.StateStore`.
-* Rules — drag-reorder + delete over :class:`RulesModel`.
+* Rules — add, edit, delete and reorder over :class:`RulesModel`, with the
+  rule editor, the dry-run toggle and the Rules trace.
 * Layouts — per-layout entry editor using ``MatchEditor`` +
   ``GeometryEditor``.
 * Profiles — per-profile topology + overrides editor reusing the
@@ -30,15 +31,17 @@ import asyncio
 import contextlib
 import copy
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import shiboken6
 from PySide6.QtCore import (
+    QAbstractItemModel,
     QAbstractTableModel,
     QCoreApplication,
+    QItemSelection,
     QModelIndex,
     QPersistentModelIndex,
     Qt,
@@ -63,7 +66,10 @@ from PySide6.QtWidgets import (
     QPushButton,
     QStackedWidget,
     QTableView,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -81,6 +87,7 @@ from perch.config.edit import (
     ConfigEditError,
     add_layout,
     add_layout_entry,
+    add_rule,
     apply_general,
     delete_exclusion,
     delete_layout,
@@ -90,18 +97,22 @@ from perch.config.edit import (
     reorder_exclusions,
     reorder_rules,
     set_layout_description,
+    update_rule,
 )
 from perch.config.schema import VALID_THEMES, GeneralSettings
 from perch.config.writer import document_digest, load_document, write_document
+from perch.core.engine import ApplyActionDecision, RestoreLastSeen
 from perch.core.identity import compute_identity
 from perch.core.layouts import Layout, LayoutEntry
 from perch.core.profiles import Profile, ProfileOverride
+from perch.core.reducer import TRACE_LENGTH, TraceEntry
 from perch.core.rules import Rule
 from perch.core.state_store import StateStore
 
 from .entry_editor import EntryEditorDialog
 from .onboarding import run_setup_wizard
 from .plain_text import as_plain
+from .rule_editor import RuleEditorDialog
 from .rules_model import RulesModel, summarise_apply, summarise_match
 from .sni_probe import is_gnome_wayland, sni_host_available
 from .tray import BUILTIN_SNAP_MENU_ITEMS
@@ -158,9 +169,49 @@ def _fit_columns_to_text(view: QTableView) -> None:
     Qt's default leaves each column 100 px wide, which cut identities,
     rule names and geometries off at any ordinary font size (PERC-0087).
     """
-    header = view.horizontalHeader()
+    header = _FittingHeader(view)
+    view.setHorizontalHeader(header)  # takes the view's model, if it has one
     header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     header.setStretchLastSection(True)
+
+
+class _FittingHeader(QHeaderView):
+    """A horizontal header that re-fits its columns when the model changes.
+
+    Qt sizes ResizeToContents columns when the header lays out, not when the
+    model changes: a rule added or edited later kept the old, narrower
+    widths. The view calls :meth:`setModel` on its header whenever it gets a
+    model, so the signals follow every model the view is given, before or
+    after this header is installed. Connections to a header method end when
+    the header is deleted.
+    """
+
+    def __init__(self, view: QTableView) -> None:
+        super().__init__(Qt.Orientation.Horizontal, view)
+        self._watched: QAbstractItemModel | None = None
+
+    def setModel(self, model: QAbstractItemModel | None) -> None:
+        old = self._watched
+        if old is not None:
+            for signal in _refit_signals(old):
+                signal.disconnect(self.refit)
+        super().setModel(model)
+        self._watched = model
+        if model is not None:
+            for signal in _refit_signals(model):
+                signal.connect(self.refit)
+
+    def refit(self, *_: object) -> None:
+        self.resizeSections()
+
+
+def _refit_signals(model: QAbstractItemModel) -> tuple[Any, ...]:
+    return (
+        model.rowsInserted,
+        model.rowsRemoved,
+        model.dataChanged,
+        model.modelReset,
+    )
 
 
 # ── Working state held across edits ─────────────────────────────────────
@@ -171,8 +222,8 @@ class _DialogState:
 
     config: Config
     document: Any  # tomlkit TOMLDocument; Any to keep this module test-importable
-    # Tuple of the rules as they exist at open time. Committed pages
-    # diff against it to compute deletes + reorders.
+    # Tuple of the rules as they exist at open time (re-based after each
+    # save). The Rules page diffs against it to find what changed.
     original_rules: tuple[Rule, ...] = ()
 
     def __post_init__(self) -> None:
@@ -353,6 +404,9 @@ class WindowsPage(QWidget):
             str, tuple[Geometry, OutputName, DesktopIndex] | None
         ] = {}
         self._apply_tasks: set[asyncio.Task[None]] = set()
+        # A window to select once it is listed (select_window before the
+        # first listing has arrived).
+        self._wanted: WindowId | None = None
 
         layout = QVBoxLayout(self)
 
@@ -434,6 +488,7 @@ class WindowsPage(QWidget):
         self.view.selectionModel().selectionChanged.connect(
             lambda *_: self._update_button_state()
         )
+        self.view.selectionModel().selectionChanged.connect(self._drop_wanted)
 
         buttons_row = QHBoxLayout()
         buttons_row.addWidget(self.save_button)
@@ -484,6 +539,7 @@ class WindowsPage(QWidget):
                 log.exception("WindowsPage: list_windows() failed")
                 return
             self.model.set_windows(windows)
+            self._select_wanted()
 
         self._seed_task: asyncio.Task[None] = loop.create_task(_seed())
 
@@ -491,6 +547,30 @@ class WindowsPage(QWidget):
     def _on_window_opened(self, info: WindowInfo) -> None:
         if self.model is not None:
             self.model.upsert(info)
+            self._select_wanted()
+
+    def select_window(self, window_id: WindowId) -> None:
+        """Select ``window_id``'s row, now or as soon as it is listed."""
+        self._wanted = window_id
+        self._select_wanted()
+
+    def _select_wanted(self) -> None:
+        if self._wanted is None or self.model is None or self.view is None:
+            return
+        for row in range(self.model.rowCount()):
+            info = self.model.window_at(row)
+            if info is not None and info.id == self._wanted:
+                self._wanted = None
+                self.view.selectRow(row)
+                self.view.scrollTo(self.model.index(row, 0))
+                return
+
+    def _drop_wanted(self, selected: QItemSelection, *_: object) -> None:
+        """The user selected a row: a window still to come must not take the
+        selection back. _select_wanted clears the wish before it selects, so
+        only the user's own selection reaches this with a wish pending."""
+        if not selected.isEmpty():
+            self._wanted = None
 
     def _on_window_changed(self, info: WindowInfo) -> None:
         if self.model is not None:
@@ -732,7 +812,9 @@ class _DeleteKeyTableView(QTableView):
     consistent with :class:`_DeleteKeyListWidget`.
 
     Ctrl+Up / Ctrl+Down call ``on_move`` with -1 / +1, so a list that
-    reorders by drag can be reordered from the keyboard too.
+    reorders by drag can be reordered from the keyboard too. Return / Enter
+    call ``on_enter`` when given: the view's ``activated`` signal fires on a
+    single click on some styles, so it cannot stand for "open the editor".
     """
 
     def __init__(
@@ -740,13 +822,26 @@ class _DeleteKeyTableView(QTableView):
         on_delete: Callable[[], None],
         parent: QWidget | None = None,
         on_move: Callable[[int], None] | None = None,
+        on_enter: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._on_delete = on_delete
         self._on_move = on_move
+        self._on_enter = on_enter
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if _handle_list_key(event, self._on_delete, self._on_move):
+            return
+        if (
+            self._on_enter is not None
+            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and event.modifiers() in (
+                Qt.KeyboardModifier.NoModifier,
+                Qt.KeyboardModifier.KeypadModifier,
+            )
+        ):
+            self._on_enter()
+            event.accept()
             return
         super().keyPressEvent(event)
 
@@ -804,25 +899,57 @@ def _move_buttons(
     return up, down
 
 
+class RulesTrace(Protocol):
+    """What the Rules page needs from the running reducer.
+
+    :class:`~perch.core.reducer.Reducer` provides it; the page is given
+    one only when Perch is running (not in tests or UI-only mode).
+    """
+
+    dry_run: bool
+
+    @property
+    def trace(self) -> Iterable[TraceEntry]: ...
+
+    @property
+    def trace_listeners(self) -> list[Callable[[TraceEntry], None]]: ...
+
+
 class RulesPage(QWidget):
-    """Rules table — drag-reorder + delete. Per-cell editing lands in M3.c."""
+    """Rules table: add, edit, delete and reorder; dry run and the Rules trace.
+
+    Per ``docs/08-ui.md`` §Sections, Rules. Add and Edit (or a double-click)
+    open :class:`RuleEditorDialog`. The dry-run toggle and the trace panel
+    talk to the running reducer through :class:`RulesTrace`; without one
+    they are disabled with a note.
+    """
 
     def __init__(
-        self, state: _DialogState, parent: QWidget | None = None
+        self,
+        state: _DialogState,
+        parent: QWidget | None = None,
+        *,
+        rules_trace: RulesTrace | None = None,
     ) -> None:
         super().__init__(parent)
         self._state = state
+        self._trace_source = rules_trace
 
         self.model = RulesModel(state.config.rules, self)
 
         self.view = _DeleteKeyTableView(
-            self._on_delete_clicked, self, on_move=self._on_move
+            self._on_delete_clicked,
+            self,
+            on_move=self._on_move,
+            on_enter=self._on_edit_clicked,
         )
         self.view.setAccessibleName(self.tr("Rules table"))
         self.view.setAccessibleDescription(
             self.tr(
-                "Rules in evaluation order. Use Delete or Backspace to remove "
-                "the selected rule, and Ctrl+Up or Ctrl+Down to move it."
+                "Rules in evaluation order. Press Enter or double-click a "
+                "rule, or use Edit, to change it. Use Delete or Backspace to "
+                "remove the "
+                "selected rule, and Ctrl+Up or Ctrl+Down to move it."
             )
         )
         self.view.setModel(self.model)
@@ -837,9 +964,15 @@ class RulesPage(QWidget):
         self.view.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
+        self.view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.view.verticalHeader().setSectionsMovable(False)
         _fit_columns_to_text(self.view)
+        self.view.doubleClicked.connect(lambda index: self._edit_row(index.row()))
 
+        self.add_button = QPushButton(self.tr("Add rule…"))
+        self.add_button.clicked.connect(self._on_add_clicked)
+        self.edit_button = QPushButton(self.tr("Edit…"))
+        self.edit_button.clicked.connect(self._on_edit_clicked)
         self.delete_button = QPushButton(self.tr("Delete rule"))
         self.delete_button.clicked.connect(self._on_delete_clicked)
         self.up_button, self.down_button = _move_buttons(self, self._on_move)
@@ -851,10 +984,60 @@ class RulesPage(QWidget):
         self._update_buttons()
 
         buttons = QHBoxLayout()
+        buttons.addWidget(self.add_button)
+        buttons.addWidget(self.edit_button)
         buttons.addWidget(self.delete_button)
         buttons.addWidget(self.up_button)
         buttons.addWidget(self.down_button)
         buttons.addStretch(1)
+
+        # ── Dry run and the Rules trace ────────────────────────────────
+        self.dry_run_check = QCheckBox(
+            self.tr("Dry run: show what rules would do, without moving windows")
+        )
+        self.trace_toggle = QToolButton(self)
+        self.trace_toggle.setText(self.tr("Rules trace"))
+        self.trace_toggle.setCheckable(True)
+        self.trace_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.trace_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.trace_toggle.toggled.connect(self._show_trace)
+
+        self.trace_table = QTableWidget(0, 4, self)
+        self.trace_table.setHorizontalHeaderLabels(
+            [self.tr("Time"), self.tr("Window"), self.tr("Chosen by"), self.tr("Decision")]
+        )
+        self.trace_table.setAccessibleName(self.tr("Rules trace table"))
+        self.trace_table.setAccessibleDescription(
+            self.tr(
+                "The last {count} times Perch checked a window against the "
+                "rules, newest first."
+            ).format(count=TRACE_LENGTH)
+        )
+        self.trace_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.trace_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.trace_table.verticalHeader().setVisible(False)
+        _fit_columns_to_text(self.trace_table)
+        self._show_trace(False)  # hidden; the toggle's text and name say so
+
+        self.trace_note = QLabel(
+            self.tr("Dry run and the Rules trace work only while Perch is running.")
+        )
+        self.trace_note.setWordWrap(True)
+
+        if rules_trace is None:
+            self.dry_run_check.setEnabled(False)
+            self.trace_toggle.setEnabled(False)
+        else:
+            self.trace_note.setVisible(False)
+            self.dry_run_check.setChecked(rules_trace.dry_run)
+            for entry in rules_trace.trace:
+                self._add_trace_row(entry)
+            rules_trace.trace_listeners.append(self._add_trace_row)
+        self.dry_run_check.toggled.connect(self._on_dry_run_toggled)
 
         layout = QVBoxLayout(self)
         hint = QLabel(
@@ -865,8 +1048,12 @@ class RulesPage(QWidget):
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        layout.addWidget(self.view, 1)
+        layout.addWidget(self.view, 2)
         layout.addLayout(buttons)
+        layout.addWidget(self.dry_run_check)
+        layout.addWidget(self.trace_toggle)
+        layout.addWidget(self.trace_table, 1)
+        layout.addWidget(self.trace_note)
 
     def _selected_row(self) -> int | None:
         rows = [i.row() for i in self.view.selectionModel().selectedRows()]
@@ -874,11 +1061,50 @@ class RulesPage(QWidget):
 
     def _update_buttons(self) -> None:
         row = self._selected_row()
+        self.edit_button.setEnabled(row is not None)
         self.delete_button.setEnabled(row is not None)
         self.up_button.setEnabled(row is not None and row > 0)
         self.down_button.setEnabled(
             row is not None and row < self.model.rowCount() - 1
         )
+
+    # ── Add / edit ──────────────────────────────────────────────────────
+    def _run_editor(self, rule: Rule | None) -> Rule | None:
+        """Open the rule editor on ``rule`` (None: a new rule).
+
+        Returns the accepted rule, or None when the user cancelled.
+        """
+        config = self._state.config
+        dialog = RuleEditorDialog(
+            rule,
+            profiles=[p.name for p in config.profiles],
+            layouts=list(config.layouts),
+            user_snaps=tuple(config.snaps),
+            parent=self,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return dialog.value()
+        return None
+
+    def _on_add_clicked(self) -> None:
+        rule = self._run_editor(None)
+        if rule is None:
+            return
+        row = self.model.add_rule(rule)
+        self.view.selectRow(row)
+        self._update_buttons()
+
+    def _on_edit_clicked(self) -> None:
+        row = self._selected_row()
+        if row is not None:
+            self._edit_row(row)
+
+    def _edit_row(self, row: int) -> None:
+        if not 0 <= row < self.model.rowCount():
+            return
+        rule = self._run_editor(self.model.rules()[row])
+        if rule is not None:
+            self.model.replace_rule(row, rule)
 
     def _on_delete_clicked(self) -> None:
         rows = [i.row() for i in self.view.selectionModel().selectedRows()]
@@ -901,54 +1127,164 @@ class RulesPage(QWidget):
         self.view.selectRow(row + delta)
         self._update_buttons()
 
+    # ── Dry run and the Rules trace ─────────────────────────────────────
+    def _on_dry_run_toggled(self, checked: bool) -> None:
+        if self._trace_source is None:
+            return
+        self._trace_source.dry_run = checked
+        if checked:
+            # Show the trace, where dry run's effect is visible.
+            self.trace_toggle.setChecked(True)
+
+    def _show_trace(self, shown: bool) -> None:
+        self.trace_table.setVisible(shown)
+        self.trace_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
+        )
+        # The text says what a press does, so a screen reader announces
+        # the state with the name.
+        text = self.tr("Hide rules trace") if shown else self.tr("Show rules trace")
+        self.trace_toggle.setText(text)
+        self.trace_toggle.setAccessibleName(text)
+
+    def _add_trace_row(self, entry: TraceEntry) -> None:
+        """Put ``entry`` at the top of the trace, keeping the last TRACE_LENGTH."""
+        table = self.trace_table
+        table.insertRow(0)
+        for column, text in enumerate(self._trace_texts(entry)):
+            table.setItem(0, column, QTableWidgetItem(text))
+        while table.rowCount() > TRACE_LENGTH:
+            table.removeRow(table.rowCount() - 1)
+
+    def _trace_texts(self, entry: TraceEntry) -> tuple[str, str, str, str]:
+        """Time, window, chosen-by and decision text for one trace row."""
+        when = entry.when.astimezone().strftime("%H:%M:%S")
+        window = (
+            self.tr('{identity} — "{title}"').format(
+                identity=entry.identity, title=entry.title
+            )
+            if entry.title
+            else entry.identity
+        )
+        decision = entry.decision
+        if isinstance(decision, ApplyActionDecision):
+            chosen = self._source_text(decision.source)
+            action = summarise_apply(decision.action)
+            # Pause wins: a paused Perch applies nothing, dry run or not.
+            if entry.paused:
+                outcome = self.tr("Not applied: Perch is paused")
+            elif entry.dry_run:
+                outcome = self.tr("Would apply {action} (dry run)").format(
+                    action=action
+                )
+            else:
+                outcome = self.tr("Apply {action}").format(action=action)
+        elif isinstance(decision, RestoreLastSeen):
+            chosen = self.tr("Last position")
+            outcome = (
+                self.tr("Not restored: Perch is paused")
+                if entry.paused
+                else self.tr("Restore last position")
+            )
+        else:
+            chosen = self._source_text(decision.source)
+            outcome = self.tr("Leave alone")
+        return when, window, chosen, outcome
+
+    def _source_text(self, source: str) -> str:
+        """A decision source (engine.py) in words."""
+        kind, _, name = source.partition(":")
+        if kind == "rule":
+            if name.startswith("[") and name.endswith("]") and name[1:-1].isdigit():
+                # The running config's position, which can differ from the
+                # table's rows while edits are unsaved.
+                return self.tr("Unnamed rule {number} in the saved file").format(
+                    number=int(name[1:-1]) + 1
+                )
+            return self.tr("Rule: {name}").format(name=name)
+        if kind == "layout":
+            return self.tr("Layout: {name}").format(name=name)
+        return {
+            "builtin-exclusion": self.tr("Never managed (system window)"),
+            "user-exclusion": self.tr("Excluded"),
+            "no-match": self.tr("Nothing matched"),
+        }.get(source, source)
+
+    def release_trace(self) -> None:
+        """Turn dry run off and stop listening (the dialog is closing).
+
+        Dry run is never left on behind a closed dialog: Perch would go on
+        not placing windows with nothing on screen saying why.
+        """
+        source = self._trace_source
+        if source is None:
+            return
+        source.dry_run = False
+        with contextlib.suppress(ValueError):
+            source.trace_listeners.remove(self._add_trace_row)
+        self._trace_source = None
+        self.dry_run_check.blockSignals(True)
+        self.dry_run_check.setChecked(False)
+        self.dry_run_check.blockSignals(False)
+        self.dry_run_check.setEnabled(False)
+
+    # ── _Page protocol ──────────────────────────────────────────────────
     def is_dirty(self) -> bool:
         return tuple(self.model.rules()) != self._state.original_rules
 
     def commit(self) -> None:
-        """Apply reorder-and-delete to the tomlkit document.
+        """Replay edits, deletes, adds and the final order onto the document.
 
-        Strategy:
-        1. Compare the current working rules against the original by
-           identity. Each remaining rule maps back to its original
-           TOML-array index via that identity.
-        2. Rebuild the new TOML array of tables by picking the original
-           entries in the new order. Deletes drop indices that no longer
-           appear.
+        Each row knows the file entry it came from (:meth:`RulesModel.origins`),
+        so a rule the user did not touch is never rewritten and keeps its
+        comments:
+
+        1. An edited rule is rewritten in place, at its original index.
+        2. Deleted rules are dropped, highest index first.
+        3. Added rules are appended, in row order.
+        4. The array is put in the table's order.
         """
         current = self.model.rules()
         originals = self._state.original_rules
         if current == originals:
             return
+        document = self._state.document
+        origins = self.model.origins()
 
-        # Identity-based, so duplicate-but-equal rules don't alias.
-        survivors = self.model.original_indices(originals)
+        for rule, origin in zip(current, origins, strict=True):
+            if origin is not None and rule != originals[origin]:
+                update_rule(document, origin, rule)
 
-        # Apply deletes first (highest-index first to preserve earlier indices),
-        # then reorder the survivors.
-        deleted = sorted(
-            set(range(len(originals))) - set(survivors), reverse=True
-        )
-        for idx in deleted:
-            delete_rule(self._state.document, idx)
+        kept = {origin for origin in origins if origin is not None}
+        for index in sorted(set(range(len(originals))) - kept, reverse=True):
+            delete_rule(document, index)
 
-        # After deletion, indices compact. Rewrite survivors' positions
-        # relative to the compacted array.
-        remaining_originals = [i for i in range(len(originals)) if i not in set(deleted)]
-        remap = {orig_idx: new_idx for new_idx, orig_idx in enumerate(remaining_originals)}
-        new_order = [remap[i] for i in survivors]
-        if new_order and new_order != list(range(len(new_order))):
-            reorder_rules(self._state.document, new_order)
+        # Where each kept rule sits once the deletes have compacted the array.
+        compacted = {
+            origin: i for i, origin in enumerate(sorted(kept))
+        }
+        order: list[int] = []
+        appended = len(kept)
+        for rule, origin in zip(current, origins, strict=True):
+            if origin is None:
+                add_rule(document, rule)
+                order.append(appended)
+                appended += 1
+            else:
+                order.append(compacted[origin])
+        if order != list(range(len(order))):
+            reorder_rules(document, order)
 
     def mark_committed(self) -> None:
         """Freeze the committed rules as the next baseline.
 
         Without this the page stays dirty after a successful Apply, and the
-        next commit re-derives ``deleted`` from the pre-commit originals — so
-        it deletes the ORIGINAL index a second time, which now addresses a
-        rule the user never touched. The five sibling pages all do this; two
-        did not.
+        next commit replays the same edits against the new file: an added
+        rule is added twice, and a delete addresses a rule the user never
+        touched. The rows' origins re-base with it.
         """
         self._state.original_rules = tuple(self.model.rules())
+        self.model.rebase()
 
 
 class ExclusionsPage(QWidget):
@@ -2823,6 +3159,9 @@ class ConfigDialog(QDialog):
         *,
         backend: WindowBackend | None = None,
         state_store: StateStore | None = None,
+        # The running reducer, for the Rules page's dry run and trace. None
+        # (tests, or no Perch running) disables both with a note.
+        rules_trace: RulesTrace | None = None,
         # Injected for tests so the "save" side-effect can be observed
         # without touching a real path; production callers leave it as
         # None and the dialog writes via ``writer.write_document``.
@@ -2836,6 +3175,7 @@ class ConfigDialog(QDialog):
         self._config_path = config_path
         self._backend = backend
         self._state_store = state_store
+        self._rules_trace = rules_trace
         self._load_doc = load_document_callback or load_document
         # Pages edit rules, exclusions and profiles by position, so they are
         # built from the file they will write, not from ``config``: when
@@ -2937,6 +3277,10 @@ class ConfigDialog(QDialog):
         self.setTabOrder(self._stack, buttons)
         self._sidebar.setFocus()
 
+        # OK, Cancel and the window's close button all end in done(), which
+        # emits finished: dry run must not outlive the dialog.
+        self.finished.connect(self._on_finished)
+
     # ── Page factory ────────────────────────────────────────────────────
     def _build_page(self, section: str) -> _Page:
         if section == SECTION_GENERAL:
@@ -2946,7 +3290,7 @@ class ConfigDialog(QDialog):
                 self._backend, self._state_store, self._state.config
             )
         if section == SECTION_RULES:
-            return RulesPage(self._state)
+            return RulesPage(self._state, rules_trace=self._rules_trace)
         if section == SECTION_LAYOUTS:
             return LayoutsPage(self._state)
         if section == SECTION_PROFILES:
@@ -2981,6 +3325,19 @@ class ConfigDialog(QDialog):
         if section not in SECTION_ORDER:
             raise ValueError(f"unknown section: {section!r}")
         self._sidebar.setCurrentRow(SECTION_ORDER.index(section))
+
+    def select_window(self, window_id: WindowId) -> None:
+        """Show the Windows section with ``window_id`` selected (the tray's
+        "Show in settings")."""
+        self.select_section(SECTION_WINDOWS)
+        page = self._pages[SECTION_WINDOWS]
+        if isinstance(page, WindowsPage):
+            page.select_window(window_id)
+
+    def _on_finished(self, _result: int) -> None:
+        page = self._pages.get(SECTION_RULES)
+        if isinstance(page, RulesPage):
+            page.release_trace()
 
     def _on_apply(self) -> None:
         self._commit_and_save()

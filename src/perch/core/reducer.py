@@ -23,7 +23,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections import deque
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from perch.backend.base import (
     BackendError,
@@ -68,6 +71,28 @@ log = logging.getLogger(__name__)
 
 TOPOLOGY_DEBOUNCE_SECONDS = 0.3
 
+#: How many evaluations the Rules trace keeps (docs/08-ui.md §Sections, Rules).
+TRACE_LENGTH = 50
+
+
+@dataclass(frozen=True, slots=True)
+class TraceEntry:
+    """One rule evaluation, as the Settings dialog's Rules trace shows it.
+
+    ``dry_run`` is True when dry run held back a ``[[rules]]`` decision, so
+    it was logged and not carried out; ``paused`` when Pause Perch was on.
+    The title is kept in memory for the dialog only and is never logged
+    (docs/08-ui.md §Logging and privacy).
+    """
+
+    when: datetime
+    identity: str
+    title: str
+    trigger: TriggerEvent
+    decision: Decision
+    dry_run: bool
+    paused: bool
+
 
 class Reducer:
     """Event-driven glue between backend + engine + state.
@@ -87,6 +112,7 @@ class Reducer:
         topology_debounce_seconds: float = TOPOLOGY_DEBOUNCE_SECONDS,
         notify_skipped: Callable[[list[str]], None] | None = None,
         on_active_changed: Callable[[Reducer], None] | None = None,
+        on_windows_changed: Callable[[Reducer], None] | None = None,
     ) -> None:
         self.backend = backend
         self.config = config
@@ -114,6 +140,17 @@ class Reducer:
         # snap bypasses the reducer and is unaffected. See docs/08-ui.md
         # §Menu structure.
         self.paused: bool = False
+
+        # Dry run (docs/07-rules-engine.md §Dry-run mode): a decision from a
+        # [[rules]] entry is traced and logged but not carried out. Layouts
+        # and last-seen restore are unaffected. Set by the Settings dialog
+        # only, and switched off when it closes; never saved.
+        self.dry_run: bool = False
+        # The last TRACE_LENGTH evaluations, oldest first, and the callables
+        # told of each new one (the dialog's Rules trace). Plain callables,
+        # so the core needs no Qt.
+        self.trace: deque[TraceEntry] = deque(maxlen=TRACE_LENGTH)
+        self.trace_listeners: list[Callable[[TraceEntry], None]] = []
 
         # The reducer caches the most recent :class:`WindowInfo` per window so
         # ``geometry_changed`` (which carries only wid/geom/monitor/desktop)
@@ -147,6 +184,9 @@ class Reducer:
         # changed, so the tray header and ticks follow the reducer. Like
         # notify_skipped, it keeps Qt out of the core.
         self.on_active_changed = on_active_changed
+        # Called when the set of managed windows, or a name or title the tray
+        # shows for one, may have changed, so the tray's Windows menu follows.
+        self.on_windows_changed = on_windows_changed
 
     # ── Startup ────────────────────────────────────────────────────────────
     async def start(self) -> None:
@@ -175,7 +215,7 @@ class Reducer:
     async def handle_window_opened(
         self, info: WindowInfo, *, trigger: TriggerEvent = TriggerEvent.OPENED
     ) -> None:
-        self._windows[info.id] = info
+        self._track(info)
         decision = self._decide(info, trigger)
         # docs/07 §Reactive evaluation: a window_changed re-applies only when
         # a different rule or layout now matches, so a tab switch does not
@@ -187,7 +227,9 @@ class Reducer:
             and self._applied_source.get(info.id) == decision.source
         ):
             log.debug("same decision on change, not re-applied: %s", info.id)
+            self._record(info, trigger, decision, acted=False)
             return
+        self._record(info, trigger, decision, acted=True)
         await self._execute(info, compute_identity(info), decision)
         self._note_applied(info.id, decision)
 
@@ -197,8 +239,49 @@ class Reducer:
         Not while paused: nothing was placed then, and remembering the
         source would stop the next change after resuming from placing it.
         """
-        if isinstance(decision, ApplyActionDecision) and not self.paused:
+        if (
+            isinstance(decision, ApplyActionDecision)
+            and not self.paused
+            and not self._held_by_dry_run(decision)
+        ):
             self._applied_source[wid] = decision.source
+
+    def _held_by_dry_run(self, decision: Decision) -> bool:
+        """True when dry run keeps ``decision`` from being carried out."""
+        return (
+            self.dry_run
+            and isinstance(decision, ApplyActionDecision)
+            and not decision.from_layout
+        )
+
+    # ── Managed windows (the tray's Windows menu) ──────────────────────────
+    def managed_windows(self) -> tuple[WindowInfo, ...]:
+        """The open windows Perch manages: every one no exclusion covers."""
+        return tuple(
+            w
+            for w in self._windows.values()
+            if not is_builtin_excluded(w)
+            and not is_user_excluded(w, self.config.exclusions)
+        )
+
+    def _track(self, info: WindowInfo, *, notify: bool = True) -> bool:
+        """Cache ``info``. Return whether anything the tray shows changed,
+        and with ``notify`` tell it so."""
+        old = self._windows.get(info.id)
+        self._windows[info.id] = info
+        changed = old is None or (old.app_id, old.wm_class, old.title, old.type) != (
+            info.app_id,
+            info.wm_class,
+            info.title,
+            info.type,
+        )
+        if changed and notify:
+            self._windows_changed()
+        return changed
+
+    def _windows_changed(self) -> None:
+        if self.on_windows_changed is not None:
+            self.on_windows_changed(self)
 
     def _decide(self, info: WindowInfo, trigger: TriggerEvent) -> Decision:
         identity = compute_identity(info)
@@ -226,6 +309,39 @@ class Reducer:
             "evaluate(%s, %s) → %r", identity, trigger.value, decision
         )
         return decision
+
+    def _record(
+        self,
+        info: WindowInfo,
+        trigger: TriggerEvent,
+        decision: Decision,
+        *,
+        acted: bool,
+    ) -> None:
+        """Add an evaluation to the Rules trace and tell its listeners.
+
+        ``acted`` is False when the reducer itself left the decision alone (the
+        same rule already placed the window, another window took the layout
+        entry, or the pass applies only one source): dry run held nothing
+        back then. Pause wins over dry run, so a paused entry is never
+        flagged as dry run.
+        """
+        entry = TraceEntry(
+            when=datetime.now(UTC),
+            identity=compute_identity(info),
+            title=info.title,
+            trigger=trigger,
+            decision=decision,
+            dry_run=acted and not self.paused and self._held_by_dry_run(decision),
+            paused=self.paused,
+        )
+        self.trace.append(entry)
+        for listener in list(self.trace_listeners):
+            # A display must never stop a window being placed.
+            try:
+                listener(entry)
+            except Exception:
+                log.exception("rules trace listener failed")
 
     def _is_first_of_app(self, info: WindowInfo) -> bool:
         """True unless an earlier-opened main window shares ``info``'s identity.
@@ -259,8 +375,10 @@ class Reducer:
         if self._closed_in_pass is not None:
             self._closed_in_pass.add(wid)
         self._expected_geometry.pop(wid, None)
-        self._windows.pop(wid, None)
+        known = self._windows.pop(wid, None) is not None
         self._applied_source.pop(wid, None)
+        if known:
+            self._windows_changed()
 
     def handle_geometry_changed(
         self,
@@ -394,8 +512,10 @@ class Reducer:
         self, only_source: str | None, skipped: list[str], closed: set[WindowId]
     ) -> None:
         windows = [w for w in await self.backend.list_windows() if w.id not in closed]
-        for window in windows:
-            self._windows[window.id] = window
+        # One tray update for the whole list, not one per window.
+        changed = [self._track(window, notify=False) for window in windows]
+        if any(changed):
+            self._windows_changed()
         self._pass_first_of_app = _first_of_app(windows)
         decisions = {w.id: self._decide(w, TriggerEvent.USER_TRIGGER) for w in windows}
         left_alone = await self._layout_entry_losers(windows, decisions)
@@ -408,7 +528,16 @@ class Reducer:
                     and decision.source == only_source
                 )
             ):
+                self._record(
+                    window, TriggerEvent.USER_TRIGGER, decision, acted=False
+                )
                 continue
+            self._record(
+                window,
+                TriggerEvent.USER_TRIGGER,
+                decision,
+                acted=window.id not in left_alone,
+            )
             if window.id in left_alone:
                 # Noted as placed by the layout, so a title change does not
                 # hand the entry to this window on top of the winner.
@@ -514,6 +643,8 @@ class Reducer:
             self.active_layout = config.layouts.get(self.active_layout.name)
         self._recompute_effective_layout()
         self._save_active()
+        # New exclusions change which windows the tray lists.
+        self._windows_changed()
 
     def _save_active(self) -> None:
         """Record the active profile and layout in state.json (a write is
@@ -555,6 +686,10 @@ class Reducer:
             # moved automatically. Manual snap bypasses the reducer, so it
             # stays live. See docs/08-ui.md §Menu structure.
             log.debug("placement suppressed (paused): %s", identity)
+            return
+        if self._held_by_dry_run(decision):
+            assert isinstance(decision, ApplyActionDecision)
+            log.info("dry run: %s would apply to %s", decision.source, identity)
             return
         if isinstance(decision, Ignore):
             return

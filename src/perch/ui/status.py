@@ -142,3 +142,24 @@ def make_skipped_entries_notifier(
         )
 
     return notify
+
+
+def make_warning_notifier(tray: TrayIcon | None = None) -> Callable[[str], None]:
+    """Return a callback that shows a message as a tray warning balloon.
+
+    For a tray action that failed (the Windows menu's Exclude): the tray has
+    no window of its own to show an error in. The caller logs; with no
+    :class:`TrayIcon` (tests) nothing is shown.
+    """
+
+    def notify(message: str) -> None:
+        if tray is None:
+            return
+        tray.showMessage(
+            QCoreApplication.translate("perch.ui.status", "Perch"),
+            message,
+            QSystemTrayIcon.MessageIcon.Warning,
+            _NOTIFICATION_TIMEOUT_MS,
+        )
+
+    return notify

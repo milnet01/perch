@@ -174,31 +174,40 @@ def test_remove_rule_drops_row(qtbot: QtBot) -> None:
     assert model.rules() == (a, c)
 
 
-# ── original_indices ────────────────────────────────────────────────────
+# ── origins ─────────────────────────────────────────────────────────────
 
 
-def test_original_indices_after_move(qtbot: QtBot) -> None:
+def test_origins_after_move(qtbot: QtBot) -> None:
     a, b, c = _rule("a"), _rule("b"), _rule("c")
-    originals = [a, b, c]
-    model = RulesModel(originals)
+    model = RulesModel([a, b, c])
     model.moveRows(QModelIndex(), 0, 1, QModelIndex(), 2)
     # Working copy is now [b, a, c]: the original indices in that order.
-    assert model.original_indices(originals) == [1, 0, 2]
+    assert model.origins() == [1, 0, 2]
 
 
-def test_original_indices_on_untouched_model_is_identity() -> None:
-    originals = [_rule("a"), _rule("b")]
-    model = RulesModel(originals)
-    assert model.original_indices(originals) == [0, 1]
+def test_origins_on_untouched_model_is_identity() -> None:
+    model = RulesModel([_rule("a"), _rule("b")])
+    assert model.origins() == [0, 1]
 
 
-def test_original_indices_omit_a_deleted_rule() -> None:
-    """RulesPage.commit open-coded this mapping because the old
-    permutation() refused deletions; one method now serves both."""
+def test_origins_omit_a_deleted_rule() -> None:
     a, b, c = _rule("a"), _rule("b"), _rule("c")
     model = RulesModel([a, b, c])
     model.remove_rule(1)
-    assert model.original_indices([a, b, c]) == [0, 2]
+    assert model.origins() == [0, 2]
+
+
+def test_origins_of_added_and_replaced_rules(qtbot: QtBot) -> None:
+    """PERC-0043: an added row has no origin; an edited one keeps its own."""
+    model = RulesModel([_rule("a"), _rule("b")])
+    with qtbot.waitSignal(model.rowsInserted, timeout=500):
+        assert model.add_rule(_rule("c")) == 2
+    with qtbot.waitSignal(model.dataChanged, timeout=500):
+        model.replace_rule(0, _rule("A"))
+    assert model.origins() == [0, 1, None]
+    assert [r.name for r in model.rules()] == ["A", "b", "c"]
+    model.rebase()
+    assert model.origins() == [0, 1, 2]
 
 
 def test_apply_column_summarises_center_keep_size() -> None:

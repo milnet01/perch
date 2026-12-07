@@ -28,11 +28,14 @@ from PySide6.QtCore import QT_TRANSLATE_NOOP, QCoreApplication, QObject, Signal
 from PySide6.QtGui import QActionGroup, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon, QWidget
 
+from perch.core.identity import compute_identity
 from perch.core.snaps import SnapPreset
 
 from .icons import TrayIcons
 from .intents import (
     ActivateLayout,
+    ExcludeWindow,
+    ForgetWindow,
     Intent,
     OpenConfigDialog,
     OpenConfigFolder,
@@ -40,6 +43,7 @@ from .intents import (
     Quit,
     ReapplyRules,
     ShowAbout,
+    ShowWindowInSettings,
     SnapFocused,
     TogglePause,
 )
@@ -154,6 +158,101 @@ def _menu_text(name: str) -> str:
     return name.replace("&", "&&")
 
 
+#: The most windows the Windows submenu lists; the rest are a click away in
+#: Settings → Windows. A menu taller than the screen scrolls awkwardly.
+MAX_WINDOW_ITEMS = 20
+#: Longer titles are cut, so one browser tab cannot make the menu screen-wide.
+_TITLE_CHARS = 50
+
+
+def _window_app(info: WindowInfo) -> str:
+    return info.app_id or info.wm_class or QCoreApplication.translate(
+        "perch.ui.tray", "unknown app"
+    )
+
+
+def _printable(text: str) -> str:
+    """``text`` with each control character (tab, newline, …) as a space: a
+    menu label shows them as boxes or breaks the line."""
+    return "".join(" " if not c.isprintable() else c for c in text)
+
+
+def _window_label(info: WindowInfo) -> str:
+    """'app — "title"', the title cut to _TITLE_CHARS."""
+    title = _printable(info.title)
+    if len(title) > _TITLE_CHARS:
+        title = title[: _TITLE_CHARS - 1] + "…"
+    return QCoreApplication.translate("perch.ui.tray", '{app} — "{title}"').format(
+        app=_printable(_window_app(info)), title=title
+    )
+
+
+def _add_forget_and_exclude(
+    window_menu: QMenu, info: WindowInfo, controller: TrayController
+) -> None:
+    """Forget and Exclude, for a window with an app_id or wm_class: both act
+    on the application's name, so a nameless window gets neither."""
+    forget = window_menu.addAction(
+        QCoreApplication.translate("perch.ui.tray", "Forget this window")
+    )
+    identity = compute_identity(info)
+    forget.triggered.connect(
+        lambda _checked=False, _id=identity: controller.emit_intent(
+            ForgetWindow(_id)
+        )
+    )
+    exclude = window_menu.addAction(
+        QCoreApplication.translate("perch.ui.tray", "Exclude this window from Perch")
+    )
+    exclude.triggered.connect(
+        lambda _checked=False, _w=info: controller.emit_intent(ExcludeWindow(_w))
+    )
+
+
+def _add_windows_menu(
+    menu: QMenu, state: TrayState, controller: TrayController
+) -> None:
+    """The Windows submenu: one submenu per managed window, sorted by
+    application then title, each with Forget / Exclude / Show in settings."""
+    windows_menu = menu.addMenu(
+        QCoreApplication.translate("perch.ui.tray", "Windows")
+    )
+    ordered = sorted(
+        state.windows,
+        key=lambda w: (_window_app(w).casefold(), w.title.casefold(), w.id),
+    )
+    if not ordered:
+        empty = windows_menu.addAction(
+            QCoreApplication.translate("perch.ui.tray", "(no windows)")
+        )
+        empty.setEnabled(False)
+        return
+    for info in ordered[:MAX_WINDOW_ITEMS]:
+        window_menu = windows_menu.addMenu(_menu_text(_window_label(info)))
+        if info.app_id or info.wm_class:
+            _add_forget_and_exclude(window_menu, info, controller)
+        show = window_menu.addAction(
+            QCoreApplication.translate("perch.ui.tray", "Show in settings")
+        )
+        show.triggered.connect(
+            lambda _checked=False, _wid=info.id: controller.emit_intent(
+                ShowWindowInSettings(_wid)
+            )
+        )
+    hidden = len(ordered) - MAX_WINDOW_ITEMS
+    if hidden > 0:
+        windows_menu.addSeparator()
+        more = windows_menu.addAction(
+            QCoreApplication.translate(
+                "perch.ui.tray", "{count} more — show all in settings…"
+            ).format(count=hidden)
+        )
+        # "windows" is dialog.SECTION_WINDOWS; the dialog imports this module.
+        more.triggered.connect(
+            lambda _checked=False: controller.emit_intent(OpenConfigDialog("windows"))
+        )
+
+
 class TrayController(QObject):
     """State owner + intent emitter for the tray.
 
@@ -262,6 +361,8 @@ def build_tray_menu(
                     SnapFocused(_p)
                 )
             )
+
+    _add_windows_menu(menu, state, controller)
 
     menu.addSeparator()
 

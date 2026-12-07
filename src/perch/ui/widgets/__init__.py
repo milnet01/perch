@@ -2,6 +2,9 @@
 
 Each widget round-trips through a typed core dataclass:
 
+* :class:`~perch.ui.widgets.apply_editor.ApplyEditor` —
+  :class:`~perch.core.actions.ApplyAction` (placement, monitor, desktop,
+  maximized)
 * :class:`~perch.ui.widgets.match_editor.MatchEditor` —
   :class:`~perch.core.matching.MatchPattern`
 * :class:`~perch.ui.widgets.geometry_editor.GeometryEditor` —
@@ -17,12 +20,17 @@ hosting dialogs can dirty-track. See ``docs/08-ui.md`` §Rules,
 
 from __future__ import annotations
 
+from .apply_editor import ApplyEditor
 from .geometry_editor import GeometryEditor
 from .key_capture import HotkeyEdit
 from .match_editor import MatchEditor
+from .validation import FieldError, mark_field
 
 __all__ = [
+    "ApplyEditor",
+    "FieldError",
     "GeometryEditor",
     "HotkeyEdit",
     "MatchEditor",
+    "mark_field",
 ]

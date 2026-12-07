@@ -24,11 +24,13 @@ import subprocess
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, assert_never
+from typing import Any, Protocol, assert_never
 
-from PySide6.QtCore import QCoreApplication, Qt, QUrl
+import tomlkit
+from PySide6.QtCore import QCoreApplication, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+from tomlkit.exceptions import TOMLKitError
 
 from . import __version__, autostart, hostenv, paths
 from .backend import (
@@ -40,8 +42,13 @@ from .backend import (
 )
 from .backend.base import BackendUnsupported
 from .backend.mock import MockBackend
+from .backend.types import WindowId, WindowInfo
 from .config import Config, load_or_create
+from .config.edit import add_exclusion
+from .config.loader import ConfigError, validate_text
+from .config.writer import load_document, write_document
 from .core.actions import ApplyAction, PresetGeometry
+from .core.exclusions import exclusion_for_window
 from .core.hotkeys import SnapHotkeys
 from .core.reducer import Reducer
 from .core.resolver import ResolveError, resolve_action
@@ -49,10 +56,12 @@ from .core.state_store import StateStore
 from .i18n import install_translators
 from .instance import InstanceChannel
 from .tasks import spawn
-from .ui.dialog import ConfigDialog
+from .ui.dialog import SECTION_WINDOWS, ConfigDialog
 from .ui.icons import load_tray_icons
 from .ui.intents import (
     ActivateLayout,
+    ExcludeWindow,
+    ForgetWindow,
     Intent,
     OpenConfigDialog,
     OpenConfigFolder,
@@ -60,6 +69,7 @@ from .ui.intents import (
     Quit,
     ReapplyRules,
     ShowAbout,
+    ShowWindowInSettings,
     SnapFocused,
     TogglePause,
 )
@@ -70,7 +80,11 @@ from .ui.onboarding import (
     run_setup_wizard_async,
 )
 from .ui.sni_probe import is_gnome_wayland, sni_host_available
-from .ui.status import make_skipped_entries_notifier, wire_backend_status
+from .ui.status import (
+    make_skipped_entries_notifier,
+    make_warning_notifier,
+    wire_backend_status,
+)
 from .ui.theming import apply_theme
 from .ui.tray import TrayController, TrayIcon, TrayState
 
@@ -224,12 +238,22 @@ async def _cancel_remaining_tasks() -> None:
         log.warning("background tasks still running at shutdown: %s", left)
 
 
+class DialogOpener(Protocol):
+    """Opens the config dialog on a section, or on one window of the
+    Windows section (the tray's "Show in settings")."""
+
+    def __call__(
+        self, section: str | None, window_id: WindowId | None = None
+    ) -> None: ...
+
+
 def _handle_intent(
     intent: Intent,
     *,
     close_event: asyncio.Event,
     reducer: Reducer,
-    open_dialog: Callable[[str | None], None] | None = None,
+    open_dialog: DialogOpener | None = None,
+    exclude_window: Callable[[WindowInfo], None] | None = None,
 ) -> None:
     """Translate a UI intent into core work.
 
@@ -260,6 +284,20 @@ def _handle_intent(
                 open_dialog(section)
             else:
                 log.info("open config dialog: section=%r (no dialog wired)", section)
+        case ForgetWindow(identity):
+            reducer.state_store.forget_window(identity)
+            reducer.state_store.mark_dirty()
+            log.info("forgot the last position of %s", identity)
+        case ExcludeWindow(window):
+            if exclude_window is not None:
+                exclude_window(window)
+            else:
+                log.info("exclude window %s (no config wired)", window.id)
+        case ShowWindowInSettings(window_id):
+            if open_dialog is not None:
+                open_dialog(SECTION_WINDOWS, window_id)
+            else:
+                log.info("show window %s (no dialog wired)", window_id)
         case OpenConfigFolder():
             _open_in_file_manager(paths.config_dir())
         case OpenUrl(url):
@@ -538,6 +576,99 @@ def _tray_feed(controller: TrayController) -> Callable[[Reducer], None]:
     return update
 
 
+#: Quiet period before the tray's Windows menu is rebuilt. A terminal or a
+#: browser can retitle itself many times a second; one rebuild per burst.
+_WINDOWS_MENU_DELAY_MS = 500
+
+
+def _tray_windows_feed(
+    controller: TrayController, *, delay_ms: int = _WINDOWS_MENU_DELAY_MS
+) -> Callable[[Reducer], None]:
+    """The reducer's ``on_windows_changed``: copy the windows it manages into
+    the tray state, so the Windows menu is rebuilt (docs/08 §Menu structure).
+
+    Calls within ``delay_ms`` of each other make one rebuild, from the list as
+    it stands when the burst ends. The timer is a child of ``controller``, so
+    it cannot fire into a deleted tray.
+    """
+    timer = QTimer(controller)
+    timer.setSingleShot(True)
+    timer.setInterval(delay_ms)
+    latest: list[Reducer] = []
+
+    def flush() -> None:
+        if latest:
+            controller.set_state(
+                replace(controller.state, windows=latest[-1].managed_windows())
+            )
+            latest.clear()
+
+    timer.timeout.connect(flush)
+
+    def update(reducer: Reducer) -> None:
+        latest[:] = [reducer]
+        timer.start()  # restarts the quiet period
+
+    return update
+
+
+def _window_excluder(
+    *,
+    app: QApplication,
+    controller: TrayController,
+    reducer: Reducer,
+    hotkeys: SnapHotkeys | None,
+    notify: Callable[[str], None],
+) -> Callable[[WindowInfo], None]:
+    """Return ``exclude(window)`` for the tray's "Exclude this window from Perch".
+
+    Adds a pattern for the window's application to ``[exclusions]`` in
+    config.toml, keeping the user's comments, and applies the whole file as a
+    dialog save does. A file the loader would refuse is not written. A
+    failure (no name to exclude by, a config.toml that does not parse or
+    that the loader refuses, a malformed ``[exclusions]``, a failed write) is
+    logged and passed to ``notify``, which tells the user.
+    """
+
+    def exclude(window: WindowInfo) -> None:
+        pattern = exclusion_for_window(window)
+        if pattern is None:
+            log.warning("cannot exclude window %s: it has no app_id or wm_class", window.id)
+            notify(
+                QCoreApplication.translate(
+                    "perch.app",
+                    "This window has no application name, so Perch cannot "
+                    "exclude it.",
+                )
+            )
+            return
+        name = pattern.app_id or pattern.wm_class or ""
+        path = paths.config_file()
+        try:
+            document = load_document(path)
+            if not add_exclusion(document, pattern):
+                log.info("window %s: its application is already excluded", window.id)
+                return
+            config = validate_text(tomlkit.dumps(document), str(path))
+            write_document(path, document)
+        except (OSError, ValueError, ConfigError, TOMLKitError) as exc:
+            log.warning("could not exclude %s: %s", name, exc)
+            notify(
+                QCoreApplication.translate(
+                    "perch.app",
+                    "Could not exclude {app}: {reason}\n"
+                    "Fix config.toml, or use Settings → Exclusions.",
+                ).format(app=name, reason=exc)
+            )
+            return
+        log.info("excluded %s from Perch", name)
+        _apply_saved_config(
+            config, controller=controller, reducer=reducer, app=app, hotkeys=hotkeys
+        )
+
+    return exclude
+
+
 def _dialog_opener(
     *,
     app: QApplication,
@@ -546,7 +677,7 @@ def _dialog_opener(
     controller: TrayController,
     reducer: Reducer,
     hotkeys: SnapHotkeys,
-) -> Callable[[str | None], None]:
+) -> DialogOpener:
     """Return ``open_dialog(section)`` for the tray and ``perch --settings``.
 
     Each call closes the open dialog, if any, and builds a fresh one from
@@ -564,7 +695,7 @@ def _dialog_opener(
             hotkeys=hotkeys,
         )
 
-    def open_dialog(section: str | None) -> None:
+    def open_dialog(section: str | None, window_id: WindowId | None = None) -> None:
         current = dialog_ref[0]
         if current is not None:
             current.close()
@@ -574,8 +705,11 @@ def _dialog_opener(
             paths.config_file(),
             backend=backend,
             state_store=state_store,
+            rules_trace=reducer,
         )
-        if section is not None:
+        if window_id is not None:
+            dialog.select_window(window_id)
+        elif section is not None:
             dialog.select_section(section)
         dialog.saved.connect(on_saved)
         dialog_ref[0] = dialog
@@ -590,7 +724,8 @@ def _intent_slot(
     *,
     close_event: asyncio.Event,
     reducer: Reducer,
-    open_dialog: Callable[[str | None], None],
+    open_dialog: DialogOpener,
+    exclude_window: Callable[[WindowInfo], None] | None = None,
 ) -> Callable[[Intent], None]:
     """The slot for ``TrayController.intent``.
 
@@ -611,6 +746,7 @@ def _intent_slot(
                 close_event=close_event,
                 reducer=reducer,
                 open_dialog=open_dialog,
+                exclude_window=exclude_window,
             )
         except Exception:
             log.exception("tray action %r failed", intent)
@@ -748,6 +884,7 @@ async def main(
             state_store=state_store,
             notify_skipped=make_skipped_entries_notifier(tray),
             on_active_changed=_tray_feed(controller),
+            on_windows_changed=_tray_windows_feed(controller),
         )
         reducer.bind_signals()
         await reducer.start()
@@ -772,7 +909,16 @@ async def main(
         settings.deliver_to(open_dialog, already_open=open_now)
         controller.intent.connect(
             _intent_slot(
-                close_event=close_event, reducer=reducer, open_dialog=open_dialog
+                close_event=close_event,
+                reducer=reducer,
+                open_dialog=open_dialog,
+                exclude_window=_window_excluder(
+                    app=app,
+                    controller=controller,
+                    reducer=reducer,
+                    hotkeys=hotkeys,
+                    notify=make_warning_notifier(tray),
+                ),
             )
         )
 

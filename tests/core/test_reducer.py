@@ -1572,3 +1572,180 @@ async def test_an_apply_pass_computes_each_identity_a_bounded_number_of_times(
 
     assert len(_placed(backend)) == count
     assert calls <= 6 * count
+
+
+# ── Rules trace and dry run (PERC-0043) ────────────────────────────────────
+async def test_every_evaluation_is_traced_and_listeners_hear_it(
+    tmp_path: Path,
+) -> None:
+    from perch.core.engine import ApplyActionDecision, Ignore
+
+    _, reducer, _ = await _make(
+        {
+            "rules": [
+                {
+                    "name": "FF",
+                    "match": {"app_id": "firefox"},
+                    "apply": {"geometry": "maximize"},
+                }
+            ]
+        },
+        tmp_path,
+    )
+    heard: list[object] = []
+    reducer.trace_listeners.append(heard.append)
+
+    await reducer.handle_window_opened(_window("w1"))
+    await reducer.handle_window_opened(_window("w2", app_id="konsole"))
+
+    assert len(reducer.trace) == 2
+    assert list(reducer.trace) == heard
+    first, second = reducer.trace
+    assert first.identity == "app:firefox"
+    assert first.title == "Mozilla Firefox"
+    assert isinstance(first.decision, ApplyActionDecision)
+    assert first.decision.source == "rule:FF"
+    assert not first.dry_run
+    assert first.when.tzinfo is not None
+    assert isinstance(second.decision, Ignore)
+
+
+async def test_the_trace_keeps_the_last_fifty(tmp_path: Path) -> None:
+    _, reducer, _ = await _make({}, tmp_path)
+    for i in range(60):
+        await reducer.handle_window_opened(_window(f"w{i}", app_id=f"app{i}"))
+    assert len(reducer.trace) == 50
+    assert reducer.trace[0].identity == "app:app10"
+
+
+async def test_dry_run_traces_a_rule_but_does_not_apply_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend, reducer, _ = await _make(
+        {
+            "rules": [
+                {
+                    "name": "FF",
+                    "match": {"app_id": "firefox"},
+                    "apply": {"geometry": "maximize", "maximized": False},
+                }
+            ]
+        },
+        tmp_path,
+    )
+    await reducer.start()
+    reducer.dry_run = True
+    window = _window()
+    backend._spawn_window(window)
+    backend.commands.clear()
+
+    with caplog.at_level("INFO", logger="perch.core.reducer"):
+        await reducer.handle_window_opened(window)
+
+    assert backend.commands.entries == []
+    assert reducer.trace[-1].dry_run
+    assert "would apply" in caplog.text
+
+    # Nothing was placed, so after dry run the same rule still applies on
+    # the window's next change.
+    reducer.dry_run = False
+    await reducer.handle_window_changed(replace(window, title="New tab"))
+    assert "set_geometry" in backend.commands.names()
+
+
+async def test_dry_run_leaves_layouts_and_last_seen_working(
+    tmp_path: Path,
+) -> None:
+    backend, reducer, store = await _make(
+        {
+            "layouts": {
+                "coding": {
+                    "windows": [
+                        {"match": {"app_id": "code"}, "geometry": "left-half"}
+                    ],
+                }
+            }
+        },
+        tmp_path,
+    )
+    await reducer.start()
+    await reducer.activate_layout("coding")
+    store.record_window("app:firefox", Geometry(500, 300, 1200, 800), "DP-1", 0)
+    reducer.dry_run = True
+    backend.commands.clear()
+
+    code = _window("w1", app_id="code")
+    firefox = _window("w2")
+    backend._spawn_window(code)
+    backend._spawn_window(firefox)
+    await reducer.handle_window_opened(code)
+    await reducer.handle_window_opened(firefox)
+
+    moved = [
+        args[0] for name, args in backend.commands.entries if name == "set_geometry"
+    ]
+    assert moved == ["w1", "w2"]
+    assert not any(entry.dry_run for entry in reducer.trace)
+
+
+# ── Managed windows for the tray (PERC-0043) ──────────────────────────────
+async def test_managed_windows_skip_excluded_ones_and_report_changes(
+    tmp_path: Path,
+) -> None:
+    _, reducer, _ = await _make(
+        {"exclusions": {"patterns": [{"app_id": "plasmashell"}]}}, tmp_path
+    )
+    calls: list[int] = []
+    reducer.on_windows_changed = lambda r: calls.append(len(r.managed_windows()))
+
+    await reducer.handle_window_opened(_window("w1"))
+    await reducer.handle_window_opened(_window("w2", app_id="plasmashell"))
+    await reducer.handle_window_opened(
+        _window("w3", app_id="panel", type_=WindowType.DOCK)
+    )
+    assert [w.id for w in reducer.managed_windows()] == ["w1"]
+
+    # A title change is news; a re-evaluation with nothing new is not.
+    before = len(calls)
+    await reducer.handle_window_changed(_window("w1"))
+    assert len(calls) == before
+    await reducer.handle_window_changed(_window("w1", title="Other"))
+    assert len(calls) == before + 1
+
+    reducer.handle_window_closed("w1")
+    assert reducer.managed_windows() == ()
+    assert calls[-1] == 0
+
+
+async def test_a_repeat_left_alone_is_not_flagged_as_dry_run(tmp_path: Path) -> None:
+    """Review C6: nothing would have been applied, so dry run held nothing."""
+    _, reducer, _ = await _make(
+        {
+            "rules": [
+                {"name": "FF", "match": {"app_id": "firefox"}, "apply": {"maximized": True}}
+            ]
+        },
+        tmp_path,
+    )
+    window = _window()
+    await reducer.handle_window_opened(window)
+    reducer.dry_run = True
+    await reducer.handle_window_changed(replace(window, title="Other tab"))
+    assert not reducer.trace[-1].dry_run
+
+
+async def test_pause_wins_over_dry_run_in_the_trace(tmp_path: Path) -> None:
+    _, reducer, _ = await _make(
+        {
+            "rules": [
+                {"name": "FF", "match": {"app_id": "firefox"}, "apply": {"maximized": True}}
+            ]
+        },
+        tmp_path,
+    )
+    reducer.dry_run = True
+    reducer.paused = True
+    await reducer.handle_window_opened(_window())
+    entry = reducer.trace[-1]
+    assert entry.paused
+    assert not entry.dry_run

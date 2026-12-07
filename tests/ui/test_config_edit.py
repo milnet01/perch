@@ -10,10 +10,13 @@ import tomlkit
 
 from perch.config.edit import (
     ConfigEditError,
+    add_exclusion,
     add_layout,
     add_layout_entry,
+    add_rule,
     apply_general,
     apply_snap_hotkey,
+    check_rule,
     delete_exclusion,
     delete_layout,
     delete_layout_entry,
@@ -24,7 +27,9 @@ from perch.config.edit import (
     reorder_rules,
     set_layout_description,
     update_layout_entry,
+    update_rule,
 )
+from perch.config.loader import validate_text
 from perch.core.actions import (
     AbsoluteGeometry,
     ApplyAction,
@@ -33,6 +38,7 @@ from perch.core.actions import (
 )
 from perch.core.layouts import LayoutEntry
 from perch.core.matching import MatchPattern
+from perch.core.rules import Context, Rule
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 COMMENTED_CONFIG = FIXTURES / "commented_config.toml"
@@ -646,3 +652,185 @@ def test_layout_entry_mutators_reject_a_non_array_windows_value() -> None:
     doc = tomlkit.parse('[layouts.coding]\nwindows = "oops"\n')
     with pytest.raises(ConfigEditError):
         add_layout_entry(doc, "coding", _entry("c", "maximized"))
+
+
+# ── add_rule / update_rule (PERC-0043) ─────────────────────────────────
+
+
+def _new_rule(
+    name: str | None = "third", app_id: str = "code", **context: Any
+) -> Rule:
+    return Rule(
+        name=name,
+        match=MatchPattern(app_id=app_id),
+        apply=ApplyAction(
+            geometry=PercentGeometry(0.125, 0.0, 0.5, 1.0),
+            monitor="primary",
+            desktop=2,
+            maximized=False,
+        ),
+        context=Context(**context),
+    )
+
+
+def _rules_as_loaded(doc: tomlkit.TOMLDocument) -> list[Rule]:
+    return validate_text(tomlkit.dumps(doc), "test").rules
+
+
+def test_add_rule_appends_a_rule_the_loader_reads_back() -> None:
+    doc = _two_rule_doc()
+    rule = _new_rule(profile="Laptop only", layout="coding", desktop=1)
+    add_rule(doc, rule)
+    loaded = _rules_as_loaded(doc)
+    assert [r.name for r in loaded] == ["first", "second", "third"]
+    assert loaded[2] == rule
+    assert tomlkit.dumps(doc).startswith("# top comment\n")
+
+
+def test_add_rule_creates_the_rules_array_when_absent() -> None:
+    doc = tomlkit.parse("schema_version = 1\n")
+    add_rule(doc, _new_rule(name=None))
+    loaded = _rules_as_loaded(doc)
+    assert len(loaded) == 1
+    assert loaded[0].name is None
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        Rule(name="x", match=MatchPattern(), apply=ApplyAction(snap="maximize")),
+        Rule(name="x", match=MatchPattern(app_id="a"), apply=ApplyAction()),
+        Rule(
+            name="x",
+            match=MatchPattern(app_id="a"),
+            apply=ApplyAction(snap="maximize", maximized=True),
+        ),
+        Rule(
+            name="",
+            match=MatchPattern(app_id="a"),
+            apply=ApplyAction(snap="maximize"),
+        ),
+        Rule(
+            name="x",
+            match=MatchPattern(app_id="a"),
+            apply=ApplyAction(snap="maximize"),
+            context=Context(desktop=-1),
+        ),
+    ],
+)
+def test_add_rule_refuses_what_the_loader_refuses(rule: Rule) -> None:
+    doc = _two_rule_doc()
+    before = tomlkit.dumps(doc)
+    with pytest.raises(ConfigEditError):
+        add_rule(doc, rule)
+    assert tomlkit.dumps(doc) == before
+
+
+def _commented_rules_doc() -> tomlkit.toml_document.TOMLDocument:
+    return tomlkit.parse(
+        "[[rules]]\n"
+        "# keep the first\n"
+        'name = "first"  # first name\n'
+        'match = { app_id = "firefox" }\n'
+        'apply = { geometry = "maximize" }\n'
+        "\n"
+        "[[rules]]\n"
+        "# keep the second\n"
+        'name = "second"\n'
+        'match = { app_id = "konsole" }\n'
+        'apply = { geometry = "left-half" }\n'
+        'context = { profile = "Desk" }\n'
+    )
+
+
+def test_update_rule_rewrites_one_rule_in_place() -> None:
+    doc = _commented_rules_doc()
+    update_rule(doc, 1, _new_rule(name=None, app_id="kate"))
+    text = tomlkit.dumps(doc)
+    assert "# keep the first" in text
+    assert "# first name" in text
+    assert "# keep the second" in text
+    loaded = _rules_as_loaded(doc)
+    assert loaded[0].name == "first"
+    assert loaded[1] == _new_rule(name=None, app_id="kate")
+
+
+def test_update_rule_rejects_out_of_range_and_invalid_rules() -> None:
+    doc = _commented_rules_doc()
+    with pytest.raises(ConfigEditError):
+        update_rule(doc, 2, _new_rule())
+    with pytest.raises(ConfigEditError):
+        update_rule(
+            doc, 0, Rule(name="x", match=MatchPattern(app_id="a"), apply=ApplyAction())
+        )
+    assert _rules_as_loaded(doc)[0].name == "first"
+
+
+# ── add_exclusion (PERC-0043) ──────────────────────────────────────────
+
+
+def test_add_exclusion_appends_and_keeps_comments() -> None:
+    doc = _load_fixture()
+    assert add_exclusion(doc, MatchPattern(app_id="org.kde.dolphin"))
+    text = tomlkit.dumps(doc)
+    assert "# KDE shell, never manage" in text
+    patterns = validate_text(text, "test").exclusions
+    assert patterns[-1] == MatchPattern(app_id="org.kde.dolphin")
+    assert len(patterns) == 3
+
+
+def test_add_exclusion_creates_the_section() -> None:
+    doc = tomlkit.parse("schema_version = 1\n")
+    assert add_exclusion(doc, MatchPattern(wm_class="Foo"))
+    patterns = validate_text(tomlkit.dumps(doc), "test").exclusions
+    assert patterns == [MatchPattern(wm_class="Foo")]
+
+
+def test_add_exclusion_skips_a_pattern_already_there() -> None:
+    doc = _load_fixture()
+    assert not add_exclusion(doc, MatchPattern(app_id="plasmashell"))
+    assert len(validate_text(tomlkit.dumps(doc), "test").exclusions) == 2
+
+
+def test_add_exclusion_refuses_an_empty_pattern() -> None:
+    doc = _load_fixture()
+    with pytest.raises(ConfigEditError):
+        add_exclusion(doc, MatchPattern())
+
+
+def test_add_exclusion_appends_to_an_array_of_tables() -> None:
+    """Review C5: [[exclusions.patterns]] is valid TOML for the same list."""
+    doc = tomlkit.parse('[[exclusions.patterns]]\napp_id = "kate"\n')
+    assert add_exclusion(doc, MatchPattern(app_id="dolphin"))
+    patterns = validate_text(tomlkit.dumps(doc), "test").exclusions
+    assert patterns == [MatchPattern(app_id="kate"), MatchPattern(app_id="dolphin")]
+    assert not add_exclusion(doc, MatchPattern(app_id="kate"))
+
+
+@pytest.mark.parametrize(
+    "text", ["exclusions = 3\n", "[exclusions]\npatterns = 5\n"]
+)
+def test_add_exclusion_refuses_a_malformed_section(text: str) -> None:
+    doc = tomlkit.parse(text)
+    with pytest.raises(ConfigEditError):
+        add_exclusion(doc, MatchPattern(app_id="kate"))
+
+
+def test_update_rule_keeps_the_comment_on_a_key_it_replaces() -> None:
+    """Review C8: the trailing comment on a rewritten key survives."""
+    doc = _commented_rules_doc()
+    update_rule(doc, 0, _new_rule(name="renamed", app_id="firefox"))
+    text = tomlkit.dumps(doc)
+    assert 'name = "renamed"  # first name' in text
+    assert _rules_as_loaded(doc)[0].name == "renamed"
+
+
+def test_check_rule_messages_read_plainly() -> None:
+    """Review C9: no caller prefix or [[rules]][0] index in what a user sees."""
+    rule = Rule(name="x", match=MatchPattern(app_id="a"), apply=ApplyAction())
+    with pytest.raises(ConfigEditError) as exc:
+        check_rule(rule)
+    message = str(exc.value)
+    assert "[[rules]]" not in message
+    assert not message.startswith("rule:")
+    assert "no effect" in message

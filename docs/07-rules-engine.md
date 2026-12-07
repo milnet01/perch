@@ -115,13 +115,14 @@ If a rule applies a geometry that doesn't match what the user wanted, Perch must
 
 ## Dry-run mode
 
-The config dialog has a "Dry run" toggle while editing rules. With dry-run on:
+The config dialog's Rules page has a "Dry run" toggle ([08-ui.md](08-ui.md) §Sections). With dry-run on:
 
 - Rules are evaluated on every event as normal.
-- The resulting decision is *logged* (and shown in a small "Rules trace" panel in the dialog) but not applied.
+- A decision from a `[[rules]]` entry is *logged* at INFO (`dry run: rule:<name> would apply to <identity>`) and shown in the dialog's "Rules trace" panel, but not applied. It is not remembered as applied either, so once dry run is off the same rule applies on the window's next trigger.
+- Layout and last-seen decisions apply as normal: dry run is for checking rules.
 - Lets users see "this window would have been moved to DP-1 by rule X" without actually moving anything.
 
-Dry-run is UI-state only; it does not persist to disk.
+Dry-run is UI-state only: it is the reducer's `dry_run` flag, set from the dialog, never written to disk, and switched off when the dialog closes.
 
 ## Performance model
 
@@ -140,7 +141,7 @@ Budgets in the harness are deliberately 10-20× the measured times so CI runner 
 ## Debugging and observability
 
 - Every rule evaluation logs at `DEBUG` with `(window_identity, chosen_rule, decision)`.
-- The dialog's "Rules trace" panel shows the last N evaluations live.
+- The dialog's "Rules trace" panel shows the last 50 evaluations live. The reducer keeps them (`Reducer.trace`, a bounded deque of `TraceEntry`) and calls each of `Reducer.trace_listeners` as one is added; the core stays free of Qt. An entry is flagged dry run only when dry run held back something that would otherwise have been applied; a paused entry is flagged paused instead.
 - `perch --test-rules <path-to-config.toml>` (post-v1; tracked as PERC-0016 in [`ROADMAP.md`](../ROADMAP.md)) replays a saved event stream against a config for regression testing.
 
 ## Validation
@@ -161,7 +162,7 @@ The config loader rejects a rule with:
 
 An empty name is the one exception: a rule whose `name`, `context.profile` or `context.layout` is `""`, or a profile whose `default_layout` is `""`, does not stop the file loading. That entry alone is skipped, the rest loads, and a warning naming the entry is logged.
 
-Validation errors are shown in the config dialog's problem inspector; Perch does not silently drop bad rules.
+Perch does not silently drop bad rules. The dialog's rule editor refuses a rule the loader would refuse, naming the field ([08-ui.md](08-ui.md) §Sections, Rules). A hand-edited `config.toml` the loader refuses is not used: Perch falls back to its backup copy, and the config dialog opens read-only with the error in a banner (08-ui.md §Validation and error surfacing).
 
 ## Implementation pointers
 
