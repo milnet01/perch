@@ -982,7 +982,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0212] **Pin the GNOME backend's D-Bus method names so it can reach the extension.**
+- ✅ [PERC-0212] **Pin the GNOME backend's D-Bus method names so it can reach the extension.**
   mutter/backend.py proxy: no @dbus_method_async sets method_name=
   (grep: 0), so sdbus calls ListWindows/Ping while extension.js
   exports list_windows/ping; start() always raises
@@ -990,12 +990,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   method_name="<snake>" to all eleven, as kwin/scripting.py does.
   Test: proxy member names match the extension's introspection XML.
   HIGH (calibrated). Part of PERC-0092. Records: review-code 09 C1.
+  Shipped in 294a586: every proxy member has method_name=; a test checks
+  them against the extension XML. Proved live on headless GNOME Shell
+  51.
   **Layman:** On GNOME, Perch can never talk to its own Shell extension, even when it is installed.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: mutter.
 
-- 📋 [PERC-0213] **Port the GNOME extension's maximise calls to GNOME 49.**
+- ✅ [PERC-0213] **Port the GNOME extension's maximise calls to GNOME 49.**
   extension.js _stateString calls w.get_maximized() and maximize/
   unmaximize pass Meta.MaximizeFlags; metadata.json claims 48-50.
   GNOME 49 porting guide (gjs.guide): get_maximized removed (use
@@ -1003,12 +1006,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   branch on Config.PACKAGE_VERSION or narrow shell-version. Also
   check Meta.MonitorManager.get() still exists (unsettled). HIGH.
   Records: review-code 07 H2.
+  Shipped in 294a586: branches on Config.PACKAGE_VERSION (is_maximized,
+  flagless maximise, backend monitor manager, display monitor scale);
+  shell-version 48-51. Tested live on GNOME 51.
   **Layman:** On GNOME 49 and 50, Perch's extension breaks when it reads or changes a maximised window.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: mutter.
 
-- 📋 [PERC-0214] **Fix the GNOME extension's and backend's error handling and monitor names.**
+- ✅ [PERC-0214] **Fix the GNOME extension's and backend's error handling and monitor names.**
   extension.js: monitor name is get_display_name (collides on
   identical monitors; use get_connector) at _describeWindow and
   _describeMonitor; _getSettings outside try (throws, no schema);
@@ -1019,12 +1025,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   backend_disconnected; {ok:false} with no error = success; null
   desktop TypeError aborts list_windows. MEDIUM/LOW. Records:
   review-code 07, 09; readability 07.
+  Shipped in 294a586: connector names; unknown workspace/monitor fails
+  before any change; null request, settings, idle sources, type default,
+  {ok:false}, null desktop and disconnect all fixed, each with a test.
   **Layman:** On GNOME, identical monitors get confused and some failures are reported as success or crash the window list.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: mutter.
 
-- 📋 [PERC-0215] **Map Hyprland client monitor ids to output names.**
+- ✅ [PERC-0215] **Map Hyprland client monitor ids to output names.**
   hyprland/backend.py client decoder sets monitor="" unless the
   field is a string; hyprctl -j clients reports it as an integer id,
   so every window has monitor "" (docs/03 says the output name).
@@ -1037,12 +1046,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   be ignored; `movewindowpixel` / `resizewindowpixel` take a window. The
   Hyprland compliance fake sends monitor as a number, as Hyprland does;
   no compliance test checks the decoded value yet.
+  Shipped in 294a586: monitor id mapped via hyprctl -j monitors;
+  confirmed live (WAYLAND-1 on Hyprland 0.57.2).
   **Layman:** On Hyprland, Perch cannot tell which monitor a window is on.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: hyprland.
 
-- 📋 [PERC-0216] **Fix Hyprland event ordering, background errors and desktop numbering.**
+- ✅ [PERC-0216] **Fix Hyprland event ordering, background errors and desktop numbering.**
   hyprland/backend.py: _spawn_bg tasks' exceptions never collected or
   logged, not cancelled in stop(); _on_window_event diffs overlap
   and share _windows with queries → duplicate/missing window_opened;
@@ -1052,12 +1063,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   invalid-JSON error embeds clients stdout (titles). Fix: lock + done
   callback; translate. MEDIUM/LOW. Records: review-code 09; readability
   §3 (app.py copies).
+  Shipped in 294a586: coalesced refresh with its own announced map;
+  tasks cancelled in stop(), EOF cleanup; version floor enforced;
+  desktop_count highest id; primary lowest id; no stdout in errors.
   **Layman:** On Hyprland, window events can arrive twice or out of order and errors vanish silently.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: hyprland.
 
-- 📋 [PERC-0217] **Make the Sway backend see floating windows and fail cleanly.**
+- ✅ [PERC-0217] **Make the Sway backend see floating windows and fail cleanly.**
   sway/backend.py _prime_tree uses tree.leaves(); i3ipc's leaves()
   keeps only type == "con", and Sway floating views are
   "floating_con" → UnknownWindow. Walk descendants() + _is_managed.
@@ -1065,6 +1079,10 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   workspace/output moves applied (partial; raise BackendUnsupported
   first). IPC loss after start undetected. current_desktop returns a
   list index, windows use num-1. MEDIUM. Records: review-code 09.
+  Shipped in 294a586: descendants(); tiled windows get only
+  workspace/output moves; IPC loss disconnects; desktops by num. Found
+  live too: ";" join, title-bar outer geometry, fresh tree before
+  set_geometry.
   **Layman:** On Sway, the only windows Perch can move are the ones it cannot see.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1158,7 +1176,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: app.
 
-- 📋 [PERC-0236] **Sway list_outputs: read the refresh rate from i3ipc's OutputMode object.**
+- ✅ [PERC-0236] **Sway list_outputs: read the refresh rate from i3ipc's OutputMode object.**
   src/perch/backend/sway/backend.py list_outputs calls
   `current_mode.get("refresh", 0)`, but in i3ipc 2.2.1 current_mode is an
   OutputMode (width/height/refresh, __getitem__, no .get) or None:
@@ -1170,6 +1188,8 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   here (unverified): stop() calls only main_quit(), which in i3ipc 2.2.1
   does not close the socket, so the stop() comment is wrong and the
   connection may leak. Batch 10.
+  Shipped in 294a586: refresh from OutputMode.refresh (mHz); stop()
+  closes both sockets; compliance xfail removed.
   **Layman:** On Sway, Perch crashes when it asks for the list of screens.
   Kind: fix.
   Source: review-test-2026-11-30.
@@ -1602,7 +1622,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0226] **Cut process starts and full refetches in the Hyprland and Sway backends.**
+- ✅ [PERC-0226] **Cut process starts and full refetches in the Hyprland and Sway backends.**
   hyprland/backend.py: a hyprctl -j clients process per socket2
   event incl. activewindow/v2 (not a Perch event); workspace events
   spawn two hyprctl whose result nobody reads; set_geometry runs up
@@ -1611,6 +1631,9 @@ the promise.
   mutter/backend.py _windows grows and is never read. Fix: coalesce,
   drop activewindow, hyprctl --batch, refetch once per batch, drop the
   dict. MEDIUM. Records: review-code Set B p5.
+  Shipped in 294a586: Hyprland coalesces, ignores focus/workspace
+  events, one hyprctl --batch per call, no refetch; Sway drops the
+  re-prime after; mutter _windows dropped.
   **Layman:** On Hyprland and Sway, Perch starts extra helper programs on every focus or workspace change.
   Kind: perf.
   Source: review-codebase-2026-11-30.
@@ -2092,7 +2115,7 @@ the promise.
   Source: review-document-2026-11-30.
   Lanes: docs.
 
-- 📋 [PERC-0229] **Say in docs/06 that Hyprland restores windows on open.**
+- ✅ [PERC-0229] **Say in docs/06 that Hyprland restores windows on open.**
   docs/06-backend-stubs.md intro bullet: autoplacement (restore on
   open) "explicitly unsupported" on all three stubs. Hyprland declares
   can_observe_geometry=True and emits window_opened; the core reads no
@@ -2104,6 +2127,8 @@ the promise.
   the IPC socket as /tmp/hypr/$HIS/; hyprland/backend.py:92-116 uses
   $XDG_RUNTIME_DIR/hypr/$HIS/ (older Hyprland used /tmp). Fix in the
   same edit.
+  Shipped in 294a586: docs/06 intro narrowed (restore on open runs on
+  Hyprland), socket path corrected.
   **Layman:** The manual says restore-on-open never works on the community desktops, but on Hyprland it is built to.
   Kind: doc-fix.
   Source: review-document-2026-11-30.
@@ -2998,7 +3023,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: fix.
   Source: review-code 2026-08-31 (lane backend-iface-stubs).
 
-- 📋 [PERC-0045] **Target the requested window in the Hyprland dispatchers.**
+- ✅ [PERC-0045] **Target the requested window in the Hyprland dispatchers.**
   moveactive, resizeactive, movewindow and fullscreen all act on the active
   window and take no selector; the window-targeted forms are
   movewindowpixel, resizewindowpixel and movetoworkspacesilent. The
@@ -3022,6 +3047,9 @@ Goal: fewer first-run support tickets; the config is safe.
   focused window; FULLSCREEN uses mode 1, which is Hyprland's maximise.
   Map MAXIMIZED→mode 1, FULLSCREEN→mode 0 and fix docs/06 §Hyprland
   Window state with the code.
+  Shipped in 294a586: window-targeted commands, Lua from 0.57 (verified
+  live on 0.57.2), legacy grammar per the 0.54 wiki (not run live);
+  MAXIMIZED supported via fullscreen state 1.
   **Layman:** On Hyprland, Perch moves whichever window has focus instead of the one it meant.
   Kind: fix.
   Source: review-code 2026-08-31 (lane backend-iface-stubs).
@@ -3987,7 +4015,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: security.
   Source: review-code 2026-08-31 (lane core-state), split out of PERC-0050.
 
-- 📋 [PERC-0070] **Let the GNOME Shell extension tell Perch's calls from anyone else's.**
+- ✅ [PERC-0070] **Let the GNOME Shell extension tell Perch's calls from anyone else's.**
   The extension exports set_geometry, set_state and close_window on the
   session bus, so any peer at the same UID can drive them -- including a
   Flatpak holding --socket=session-bus, which is the case that is not
@@ -4006,6 +4034,9 @@ Goal: fewer first-run support tickets; the config is safe.
   the Mutter backend is a community stub.
   Re-found 2026-11-30 (review-code 07 H1, extension.js D-Bus export):
   still open, same remedy.
+  Shipped in 294a586: Perch claims io.github.milnet01.Perch; the
+  extension (*Async handlers see the invocation) answers only that
+  owner, ping excepted. Proved live: gdbus caller gets AccessDenied.
   **Layman:** On GNOME, any other program on your desktop can currently ask Perch's helper to move or close your windows.
   Kind: security.
   Source: review-code 2026-08-31 (lane compositor-scripts), split out of PERC-0050.
@@ -4530,6 +4561,10 @@ Goal: fewer first-run support tickets; the config is safe.
   compatible compositor detected' (tray.py:110-112) and the text is
   absent from src. Build it as part of this item, or correct docs/06 if
   this item is delayed. Found by verify-delivery 2026-11-30.
+  Promise part done in 294a586 (batch 10): a missing extension raises
+  ExtensionMissing, the tray shows the awaiting-extension state and the
+  wizard says the extension is separate. The rest of the feature (window
+  events, hotkeys, packaging) stays planned and needs a spec.
   **Layman:** Perch should work for GNOME users as well as it does for KDE users.
   Kind: feature.
   Source: user-decision-2026-10-02.
