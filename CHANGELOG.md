@@ -137,6 +137,33 @@ Sections under each release are populated on a best-effort basis — empty secti
 - **A failed step in a multi-step window move is reported**
   Moving a window to another desktop and position at once reported
   success even when one step failed.
+- **Classic X11 apps are remembered** (PERC-0205)
+  On X11 desktops, apps such as xterm and xclock that do not say what
+  kind of window they are were never remembered. They are now treated
+  as ordinary windows, or as dialogs when they belong to another window.
+- **Moving a window to another desktop is remembered** (PERC-0206)
+  On X11 and Hyprland, a window moved to another desktop or workspace
+  reopened on the old one. On X11, the size of a window you maximise
+  is now recorded too.
+- **Perch no longer misses window changes on X11** (PERC-0207)
+  A window opening or moving could go unnoticed until something else
+  happened on screen.
+- **Snap presets from the tray work on X11, Sway and Hyprland** (PERC-0208)
+  They did nothing there, because Perch could not tell which window
+  was focused.
+- **Restore works on X11 servers without monitor information** (PERC-0209)
+  Without the RandR extension, Perch now treats the whole screen as one
+  monitor instead of refusing to place windows.
+- **X11 edge cases** (PERC-0211)
+  Restoring a window that was both maximised and minimised now brings
+  it back. A window manager restarting no longer makes Perch think every
+  window closed. A panel appearing or a monitor change is taken into
+  account at once, and a lost X connection is cleaned up.
+- **Snap presets keep the title bar on screen on X11** (PERC-0074)
+  Perch now measures X11 windows including their title bar and border,
+  as it already did on KDE and GNOME. Windows saved before this update
+  may reopen shifted by the title-bar height once; after that they are
+  remembered correctly.
 
 ### Security
 
@@ -150,6 +177,9 @@ Sections under each release are populated on a best-effort basis — empty secti
 - **Less work while you drag windows or switch desktops on Plasma** (PERC-0230)
   A drag no longer makes a new timer for every frame, a burst of title
   changes sends one report, and switching desktops sends nothing.
+- **Less work on X11** (PERC-0225)
+  Moving a window costs about a quarter of the requests to the X server
+  it did, and Perch ignores property changes that do not affect it.
 
 ### Changed
 

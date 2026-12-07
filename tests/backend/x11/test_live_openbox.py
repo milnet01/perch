@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 import pytest
 from PySide6.QtCore import QCoreApplication
 
-from perch.backend.types import Geometry, WindowInfo, WindowState
+from perch.backend.types import Geometry, WindowInfo, WindowState, WindowType
 from perch.backend.x11 import X11Backend
 from perch.backend.x11.hotkeys import (
     HotkeyBusyError,
@@ -351,6 +351,165 @@ def test_set_geometry_with_bogus_monitor_raises_unknown_output(
                     xc.kill()
                     xc.wait()
 
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+# ── Batch 8 (PERC-0205, 0206, 0208, 0074) ──────────────────────────────────
+
+
+def _spawn(display: str, *argv: str) -> subprocess.Popen[bytes]:
+    env = {"DISPLAY": display, "PATH": os.environ.get("PATH", "")}
+    return subprocess.Popen(list(argv), env=env)
+
+
+def _reap(proc: subprocess.Popen[bytes]) -> None:
+    try:
+        proc.terminate()
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.mark.skipif(not _have("xterm"), reason="xterm is required for this test")
+def test_untyped_xterm_is_a_normal_window(openbox_display: str) -> None:
+    """xterm sets no _NET_WM_WINDOW_TYPE; EWMH §5.6 makes it normal."""
+
+    async def run() -> None:
+        b = X11Backend(display_name=openbox_display)
+        opened: list[WindowInfo] = []
+        b.window_opened.connect(opened.append)
+        await b.start()
+        try:
+            proc = _spawn(openbox_display, "xterm")
+            try:
+                await _pump_until(lambda: bool(opened), duration_s=10.0)
+                assert opened, "xterm never opened"
+                assert opened[0].type is WindowType.NORMAL
+            finally:
+                _reap(proc)
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(
+    not (_have("xclock") and _have("wmctrl")), reason="needs xclock and wmctrl"
+)
+def test_desktop_move_is_reported_as_geometry(openbox_display: str) -> None:
+    """A desktop move must reach geometry_changed, the only event Perch
+    records geometry from (docs/03)."""
+
+    async def run() -> None:
+        b = X11Backend(display_name=openbox_display)
+        opened: list[str] = []
+        desktops: list[int] = []
+        b.window_opened.connect(lambda info: opened.append(info.id))
+        b.geometry_changed.connect(lambda _w, _g, _m, desk: desktops.append(desk))
+        await b.start()
+        try:
+            proc = _spawn(openbox_display, "xclock")
+            try:
+                await _pump_until(lambda: bool(opened), duration_s=10.0)
+                wid = opened[0]
+                env = {"DISPLAY": openbox_display, "PATH": os.environ.get("PATH", "")}
+                subprocess.run(
+                    ["wmctrl", "-i", "-r", hex(int(wid)), "-t", "2"],
+                    env=env,
+                    check=True,
+                )
+                await _pump_until(lambda: 2 in desktops, duration_s=10.0)
+                assert 2 in desktops
+            finally:
+                _reap(proc)
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(
+    not (_have("xterm") and _have("xdotool")), reason="needs xterm and xdotool"
+)
+def test_get_active_window_reports_the_focused_window(openbox_display: str) -> None:
+    """The tray's snap presets act on the focused window (PERC-0208).
+
+    xterm rather than xclock: xclock declines input focus, so Openbox never
+    makes it the active window."""
+
+    async def run() -> None:
+        b = X11Backend(display_name=openbox_display)
+        opened: list[str] = []
+        b.window_opened.connect(lambda info: opened.append(info.id))
+        await b.start()
+        try:
+            proc = _spawn(openbox_display, "xterm")
+            try:
+                await _pump_until(lambda: bool(opened), duration_s=10.0)
+                wid = opened[0]
+                env = {"DISPLAY": openbox_display, "PATH": os.environ.get("PATH", "")}
+                subprocess.run(
+                    ["xdotool", "windowactivate", "--sync", wid], env=env, check=True
+                )
+                got = None
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < 10.0:
+                    QCoreApplication.processEvents()
+                    got = await b.get_active_window()
+                    if got is not None and got.id == wid:
+                        break
+                    await asyncio.sleep(0.05)
+                assert got is not None and got.id == wid
+            finally:
+                _reap(proc)
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not _have("xclock"), reason="xclock is required for this test")
+def test_placement_keeps_the_title_bar_on_screen(openbox_display: str) -> None:
+    """PERC-0074: a snap preset gives the whole window's rectangle. Placing
+    it as the client area pushed Openbox's title bar above the screen."""
+    from Xlib import X as _X
+    from Xlib import display as _display
+
+    async def run() -> None:
+        b = X11Backend(display_name=openbox_display)
+        opened: list[str] = []
+        b.window_opened.connect(lambda info: opened.append(info.id))
+        await b.start()
+        try:
+            proc = _spawn(openbox_display, "xclock")
+            try:
+                await _pump_until(lambda: bool(opened), duration_s=10.0)
+                wid = opened[0]
+                target = Geometry(100, 0, 400, 300)
+                await b.set_geometry(wid, target)
+                info = await _poll_window(b, wid, lambda i: i.geometry == target)
+                assert info.geometry == target
+
+                # Measure the frame independently of the backend.
+                d = _display.Display(openbox_display)
+                try:
+                    win = d.create_resource_object("window", int(wid))
+                    root = d.screen().root
+                    client_y = root.translate_coords(win, 0, 0).y
+                    ext = win.get_full_property(
+                        d.intern_atom("_NET_FRAME_EXTENTS"), _X.AnyPropertyType
+                    )
+                    top = int(ext.value[2]) if ext is not None else 0
+                finally:
+                    d.close()
+                assert top > 0, "openbox should decorate xclock"
+                assert client_y - top == 0, "the frame's top edge is the target's"
+            finally:
+                _reap(proc)
         finally:
             await b.stop()
 

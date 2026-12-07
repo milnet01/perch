@@ -15,11 +15,15 @@ without a display.
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Coroutine
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Concatenate
 
 from PySide6.QtCore import QSocketNotifier, Qt, QTimer
 from Xlib import X as _X
+from Xlib import Xatom as _Xatom
 from Xlib import display as _display
 from Xlib import error as _xerror
 
@@ -40,8 +44,10 @@ from perch.backend.types import (
     WindowId,
     WindowInfo,
     WindowState,
+    WindowType,
 )
 
+from . import outputs as _outputs
 from .ewmh import (
     WM_STATE_ADD,
     WM_STATE_REMOVE,
@@ -55,6 +61,7 @@ from .ewmh import (
     desktop_from_wire,
     desktop_to_wire,
 )
+from .geometry import client_area_from_frame, read_frame_extents
 from .hotkeys import (
     HotkeyBusyError,
     HotkeyParseError,
@@ -67,14 +74,55 @@ from .hotkeys import (
     parse_portable_accel,
     ungrab_hotkey,
 )
-from .identity import read_window_info, read_window_state
-from .outputs import apply_workarea, list_outputs
+from .identity import (
+    is_iconified,
+    monitor_for,
+    read_frame_geometry,
+    read_window_info,
+)
 
 if TYPE_CHECKING:
     from Xlib.display import Display
     from Xlib.xobject.drawable import Window
 
 log = logging.getLogger(__name__)
+
+# Window properties read_window_info reads, by name; a PropertyNotify for any
+# other atom (_NET_WM_USER_TIME changes on every key press in some apps)
+# changes nothing Perch reports. WM_NAME, WM_CLASS, WM_TRANSIENT_FOR and
+# WM_NORMAL_HINTS are predefined atoms and are added in _watched_atoms.
+_WATCHED_ATOM_NAMES = (
+    "_NET_WM_NAME",
+    "_NET_WM_PID",
+    "_NET_WM_DESKTOP",
+    "_NET_WM_STATE",
+    "_NET_WM_WINDOW_TYPE",
+    "_NET_FRAME_EXTENTS",
+    "WM_WINDOW_ROLE",
+)
+
+# Focusable windows in _NET_CLIENT_LIST that are not the user's to place.
+_NOT_USER_WINDOWS = frozenset({WindowType.DESKTOP, WindowType.DOCK})
+
+
+def _drains_after[**P, T](
+    method: Callable[Concatenate[X11Backend, P], Coroutine[Any, Any, T]],
+) -> Callable[Concatenate[X11Backend, P], Coroutine[Any, Any, T]]:
+    """Dispatch any events the method's round-trips left in python-xlib's queue.
+
+    python-xlib reads every event that arrives while it waits for a reply
+    into its own queue. The socket is then empty, so QSocketNotifier never
+    wakes for them, and they would sit there until some later event did.
+    """
+
+    async def wrapper(self: X11Backend, /, *args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            self._schedule_drain()
+
+    functools.update_wrapper(wrapper, method)
+    return wrapper
 
 _X11_CAPABILITIES = Capabilities(
     can_set_position=True,
@@ -118,10 +166,15 @@ class X11Backend(WindowBackend):
         # the int X resource cast to str to keep the interface type stable
         # (OutputName/WindowId are both ``str``).
         self._windows: dict[WindowId, Window] = {}
-        # Cached last-seen info per window so PropertyNotify / ConfigureNotify
-        # can decide "was this a *real* change?" without re-querying every
-        # property. Saves about 6 round-trips per ConfigureNotify event.
+        # Last-seen info per window: what each event is diffed against, and
+        # what list_windows and get_active_window answer from once start()
+        # has filled it (_primed).
         self._info_cache: dict[WindowId, WindowInfo] = {}
+        self._primed: bool = False
+        # Interned at first use: see _watched_atoms.
+        self._watched: frozenset[int] | None = None
+        # A drain is queued for events python-xlib read during a reply.
+        self._drain_scheduled: bool = False
         # Cached output snapshot so we can diff on RRScreenChangeNotify.
         self._outputs_cache: dict[OutputName, OutputInfo] = {}
         # The QSocketNotifier that wakes us on readable X11 socket data.
@@ -216,7 +269,9 @@ class X11Backend(WindowBackend):
             raise BackendUnavailable(f"display went away: {exc!s}") from exc
         self._info_cache = {i.id: i for i in infos}
         self._outputs_cache = {o.name: o for o in outs}
+        self._primed = True
         self.backend_connected.emit()
+        self._schedule_drain()
 
     def _connect_handshake(self) -> None:
         """Subscribe to the events we need and wire the socket to Qt.
@@ -228,8 +283,8 @@ class X11Backend(WindowBackend):
         self._atoms = AtomTable(self._d)
         # Subscribe to the root-level changes: SubstructureNotify for window
         # lifecycle (Create/Map/Unmap/Destroy reparented under root),
-        # PropertyChange for _NET_CLIENT_LIST / _NET_CURRENT_DESKTOP /
-        # _NET_NUMBER_OF_DESKTOPS / _NET_WORKAREA updates.
+        # PropertyChange for _NET_CLIENT_LIST (the window list) and
+        # _NET_WORKAREA / _NET_CURRENT_DESKTOP (each output's work area).
         root = self._d.screen().root
         try:
             root.change_attributes(
@@ -297,6 +352,8 @@ class X11Backend(WindowBackend):
                 self._d.close()
             self._d = None
         self._atoms = None
+        self._watched = None
+        self._primed = False
         self._info_cache.clear()
         # The grabs died with the connection; a later start() begins empty.
         self._hotkeys.clear()
@@ -309,10 +366,19 @@ class X11Backend(WindowBackend):
         return _X11_CAPABILITIES
 
     # ── Queries ─────────────────────────────────────────────────────────────
+    @_drains_after
     async def list_windows(self) -> list[WindowInfo]:
+        self._require_connected()
+        if self._primed:
+            # Kept current by the event handlers since start() filled it.
+            return list(self._info_cache.values())
+        return self._read_all_windows()
+
+    def _read_all_windows(self) -> list[WindowInfo]:
+        """Read every window in _NET_CLIENT_LIST and subscribe to its events."""
         d = self._require_connected()
         atoms = self._require_atoms()
-        outputs = await self.list_outputs()
+        outputs = self._snapshot_outputs()
 
         # _NET_CLIENT_LIST is a WINDOW[] CARDINAL/32 on root.
         root = d.screen().root
@@ -326,39 +392,30 @@ class X11Backend(WindowBackend):
             self._windows.clear()
             return []
 
-        seen: set[str] = set()
         infos: list[WindowInfo] = []
         new_table: dict[WindowId, Window] = {}
         for wid_int in prop.value:
             wid_int = int(wid_int)
             win = d.create_resource_object("window", wid_int)
+            # Subscribe before reading, so a change landing between the two
+            # still arrives as an event.
+            self._subscribe(win)
             info = read_window_info(d, atoms, win, outputs)
             if info is None:
                 continue
-            wid_str = str(wid_int)
-            seen.add(wid_str)
-            new_table[wid_str] = win
+            new_table[str(wid_int)] = win
             infos.append(info)
-
-            # Subscribe to property changes so we get updates for this window.
-            catch = _xerror.CatchError(_xerror.BadWindow, _xerror.BadMatch)
-            win.change_attributes(
-                event_mask=_X.PropertyChangeMask | _X.StructureNotifyMask,
-                onerror=catch,
-            )
         d.flush()
 
         self._windows = new_table
         return infos
 
+    @_drains_after
     async def get_window(self, wid: WindowId) -> WindowInfo:
         d = self._require_connected()
         atoms = self._require_atoms()
-        win = self._windows.get(wid)
-        if win is None:
-            raise UnknownWindow(f"no window with id {wid!r}")
-        outputs = await self.list_outputs()
-        info = read_window_info(d, atoms, win, outputs)
+        win = self._require_window(wid)
+        info = read_window_info(d, atoms, win, self._snapshot_outputs())
         if info is None:
             # Window died between list_windows() and get_window(). Drop the
             # stale handle so the next caller gets a clean miss.
@@ -366,14 +423,31 @@ class X11Backend(WindowBackend):
             raise UnknownWindow(f"window {wid!r} no longer exists")
         return info
 
-    async def list_outputs(self) -> list[OutputInfo]:
-        d = self._require_connected()
-        outputs = list_outputs(d)
-        workarea = self._read_workarea()
-        if workarea is not None:
-            outputs = apply_workarea(outputs, workarea)
-        return outputs
+    @_drains_after
+    async def get_active_window(self) -> WindowInfo | None:
+        """The window named by root's ``_NET_ACTIVE_WINDOW``, from the cache.
 
+        A window outside _NET_CLIENT_LIST (the desktop, a panel the WM does
+        not list) is not in the cache and reads as no focus.
+        """
+        d = self._require_connected()
+        atoms = self._require_atoms()
+        prop = d.screen().root.get_full_property(
+            atoms["_NET_ACTIVE_WINDOW"], _X.AnyPropertyType
+        )
+        if prop is None or prop.format != 32 or not prop.value:
+            return None
+        info = self._info_cache.get(str(int(prop.value[0])))
+        if info is None or info.type in _NOT_USER_WINDOWS:
+            return None
+        return info
+
+    @_drains_after
+    async def list_outputs(self) -> list[OutputInfo]:
+        self._require_connected()
+        return self._snapshot_outputs()
+
+    @_drains_after
     async def current_desktop(self) -> DesktopIndex:
         d = self._require_connected()
         atoms = self._require_atoms()
@@ -383,6 +457,7 @@ class X11Backend(WindowBackend):
             return 0
         return desktop_from_wire(int(prop.value[0]))
 
+    @_drains_after
     async def desktop_count(self) -> int:
         d = self._require_connected()
         atoms = self._require_atoms()
@@ -393,6 +468,7 @@ class X11Backend(WindowBackend):
         return int(prop.value[0])
 
     # ── Commands ───────────────────────────────────────────────────────────
+    @_drains_after
     async def set_geometry(
         self,
         wid: WindowId,
@@ -402,9 +478,7 @@ class X11Backend(WindowBackend):
     ) -> None:
         d = self._require_connected()
         atoms = self._require_atoms()
-        win = self._windows.get(wid)
-        if win is None:
-            raise UnknownWindow(f"no window with id {wid!r}")
+        win = self._require_window(wid)
 
         # ``geom`` is already root-absolute (docs/03 §Coordinate system) and
         # ``monitor`` never offsets it: X11 has no "move to output N"
@@ -412,8 +486,14 @@ class X11Backend(WindowBackend):
         # and the monitor is only validated here.
         if monitor is not None and monitor not in self._outputs_cache:
             raise UnknownOutput(f"no output named {monitor!r}")
-        target_x = geom.x
-        target_y = geom.y
+
+        # ``geom`` is the outer frame. _NET_MOVERESIZE_WINDOW with
+        # NorthWestGravity takes the frame's corner but the client's size.
+        try:
+            extents = read_frame_extents(win, atoms["_NET_FRAME_EXTENTS"])
+        except (_xerror.BadWindow, _xerror.BadMatch) as exc:
+            raise UnknownWindow(f"window {wid!r} no longer exists") from exc
+        client = client_area_from_frame(geom.x, geom.y, geom.w, geom.h, extents)
 
         root = d.screen().root
 
@@ -433,10 +513,9 @@ class X11Backend(WindowBackend):
                 | _X.SubstructureNotifyMask,
             )
 
-        # Routed through the WM for correct decoration-aware placement
-        # (StaticGravity → client-area coords).
+        # Routed through the WM, which owns the frame.
         msg = build_moveresize_message(
-            win, atoms, target_x, target_y, geom.w, geom.h
+            win, atoms, geom.x, geom.y, max(1, client.w), max(1, client.h)
         )
         root.send_event(
             msg,
@@ -445,12 +524,11 @@ class X11Backend(WindowBackend):
 
         d.flush()
 
+    @_drains_after
     async def set_state(self, wid: WindowId, state: WindowState) -> None:
         d = self._require_connected()
         atoms = self._require_atoms()
-        win = self._windows.get(wid)
-        if win is None:
-            raise UnknownWindow(f"no window with id {wid!r}")
+        win = self._require_window(wid)
 
         root = d.screen().root
         ev_mask = _X.SubstructureRedirectMask | _X.SubstructureNotifyMask
@@ -504,7 +582,7 @@ class X11Backend(WindowBackend):
             # iconified, because activating also raises and focuses: doing
             # that unconditionally would make applying a layout shuffle the
             # focus across every window it touches.
-            if read_window_state(atoms, win) is WindowState.MINIMIZED:
+            if is_iconified(atoms, win):
                 root.send_event(
                     build_active_window_message(win, atoms), event_mask=ev_mask
                 )
@@ -512,12 +590,11 @@ class X11Backend(WindowBackend):
             raise BackendUnsupported(f"unknown WindowState: {state!r}")
         d.flush()
 
+    @_drains_after
     async def close_window(self, wid: WindowId) -> None:
         d = self._require_connected()
         atoms = self._require_atoms()
-        win = self._windows.get(wid)
-        if win is None:
-            raise UnknownWindow(f"no window with id {wid!r}")
+        win = self._require_window(wid)
 
         # If the window advertises WM_DELETE_WINDOW in WM_PROTOCOLS, the
         # polite path is an ICCCM client message. Otherwise fall back to a
@@ -551,6 +628,7 @@ class X11Backend(WindowBackend):
         return any(int(a) == delete_atom for a in prop.value)
 
     # ── Hotkeys (required; may raise BackendUnsupported) ───────────────────
+    @_drains_after
     async def register_hotkey(self, accel: str, callback_id: str) -> None:
         d = self._require_connected()
         # Check the new key fully before touching the old binding, so a bad
@@ -602,6 +680,7 @@ class X11Backend(WindowBackend):
         self._hotkeys[callback_id] = (keycode, parsed.modifiers, parsed)
         self._hotkey_lookup[(keycode, parsed.modifiers)] = callback_id
 
+    @_drains_after
     async def unregister_hotkey(self, callback_id: str) -> None:
         d = self._require_connected()
         entry = self._hotkeys.pop(callback_id, None)
@@ -653,20 +732,23 @@ class X11Backend(WindowBackend):
                 event = d.next_event()
                 self._dispatch(event)
         except (_xerror.ConnectionClosedError, OSError) as exc:
-            # The X server went away mid-drain — stop the backend cleanly.
-            self._connected = False
+            # The X server went away mid-drain. Release the display, notifier
+            # and timer here: stop() returns early once disconnected, so
+            # nothing else would.
             log.warning("x11 connection lost while draining events: %s", exc)
+            self._teardown()
             self.backend_disconnected.emit(f"x11 disconnected: {exc!s}")
 
     def _dispatch(self, event: Any) -> None:
         """Route an X event to the matching handler."""
         etype = event.type
         # RandR extension events (codes assigned at init time).
-        if etype == self._rr_screen_change:
-            self._on_randr_event()
-            return
-        if etype == self._rr_crtc_change or etype == self._rr_output_change:
-            self._on_randr_event()
+        if etype in (
+            self._rr_screen_change,
+            self._rr_crtc_change,
+            self._rr_output_change,
+        ):
+            self._schedule_output_refresh()
             return
         if etype == _X.PropertyNotify:
             self._on_property_notify(event)
@@ -693,7 +775,10 @@ class X11Backend(WindowBackend):
             # that property), so every later call raised UnknownWindow.
             # Let the client list decide instead: it is the same authority
             # _on_property_notify uses, and it drops only what is really gone.
-            self._reconcile_client_list()
+            # Only for windows Perch tracks: a reparenting WM's frames are
+            # root children too, and their unmaps say nothing new.
+            if str(event.window.id) in self._info_cache:
+                self._reconcile_client_list()
             return
         # MapNotify intentionally not handled — EWMH WMs emit
         # PropertyNotify(_NET_CLIENT_LIST) as soon as a window is fully
@@ -705,24 +790,32 @@ class X11Backend(WindowBackend):
         # Everything else (FocusIn/Out, Visibility, KeyPress when no hotkey
         # is grabbed, …) is not our concern.
 
-    def _on_randr_event(self) -> None:
+    def _schedule_output_refresh(self) -> None:
         if self._randr_debounce is not None:
             self._randr_debounce.start()
+
+    def _refresh_outputs_if_pending(self) -> None:
+        """Run a debounced output refresh now, before a window event.
+
+        A window event resolves its monitor against the output cache, and
+        docs/03 has output events come before window events that name a new
+        output; waiting out the debounce would break both.
+        """
+        timer = self._randr_debounce
+        if timer is not None and timer.isActive():
+            timer.stop()
+            self._on_randr_debounce_fired()
 
     def _on_randr_debounce_fired(self) -> None:
         """Refresh outputs and emit add/remove/change signals for the diff."""
         if not self._connected:
             return
-        # Build a fresh snapshot.
         try:
-            outs = list_outputs(self._d) if self._d is not None else []
+            outs = self._snapshot_outputs()
         except _xerror.XError as exc:
             # RandR request failed mid-run; leave the cache alone.
             log.warning("output refresh failed, keeping the last snapshot: %s", exc)
             return
-        workarea = self._read_workarea()
-        if workarea is not None:
-            outs = apply_workarea(outs, workarea)
         new = {o.name: o for o in outs}
         old = self._outputs_cache
         # Diff.
@@ -735,10 +828,11 @@ class X11Backend(WindowBackend):
             if name not in new:
                 self.output_removed.emit(name)
         self._outputs_cache = new
+        self._schedule_drain()
 
     def _on_property_notify(self, event: Any) -> None:
-        """Handle PropertyNotify: root-level client-list / desktop changes,
-        or per-window title / state / type updates."""
+        """Handle PropertyNotify: root-level client-list / work-area changes,
+        or a change to a property a window's info is read from."""
         d = self._d
         atoms = self._atoms
         if d is None or atoms is None:
@@ -747,34 +841,33 @@ class X11Backend(WindowBackend):
         if event.window.id == root.id:
             self._on_root_property_change(event.atom)
             return
-        # Per-window property changes — re-read identity and emit
-        # window_changed if anything visible has changed.
         wid_str = str(event.window.id)
         win = self._windows.get(wid_str)
-        if win is None:
+        if win is None or event.atom not in self._watched_atoms():
             return
+        self._refresh_outputs_if_pending()
         outputs = list(self._outputs_cache.values())
         info = read_window_info(d, atoms, win, outputs)
         if info is None:
             # Window died; clean up and emit closed.
             self._drop_window(wid_str)
             return
-        cached = self._info_cache.get(wid_str)
-        if cached != info:
-            self._info_cache[wid_str] = info
-            self.window_changed.emit(info)
+        self._update_window(info)
 
     def _on_root_property_change(self, atom: int) -> None:
         atoms = self._atoms
         if atoms is None:
             return
-        # Only reconcile on atoms we care about; ignore others to save work.
         if atom == atoms["_NET_CLIENT_LIST"]:
             # Reconcile is synchronous and fast (one property read + a small
             # diff). Running it inline keeps the event-dispatch ordering
             # deterministic: window_closed fires before any window_opened
             # from the same _NET_CLIENT_LIST update.
             self._reconcile_client_list()
+        elif atom in (atoms["_NET_WORKAREA"], atoms["_NET_CURRENT_DESKTOP"]):
+            # Each output's work area is cut from the current desktop's
+            # _NET_WORKAREA (_read_workarea), so either change can move it.
+            self._schedule_output_refresh()
 
     def _reconcile_client_list(self) -> None:
         """Read _NET_CLIENT_LIST, diff against cached windows, emit signals."""
@@ -792,9 +885,14 @@ class X11Backend(WindowBackend):
             # the window list silently stops updating, so say so.
             log.warning("cannot read _NET_CLIENT_LIST, window list is stale: %s", exc)
             return
-        now_ids = (
-            [int(v) for v in prop.value] if prop is not None and prop.format == 32 else []
-        )
+        if prop is None or prop.format != 32:
+            # The property is gone, as while a WM restarts. That says nothing
+            # about which windows exist, so keep the list until it returns
+            # rather than reporting every window closed.
+            log.warning("_NET_CLIENT_LIST is missing, keeping the window list")
+            return
+        self._refresh_outputs_if_pending()
+        now_ids = [int(v) for v in prop.value]
         now_str = {str(i) for i in now_ids}
         outputs = list(self._outputs_cache.values())
 
@@ -809,41 +907,60 @@ class X11Backend(WindowBackend):
             if wid_str in self._info_cache:
                 continue
             win = d.create_resource_object("window", wid_int)
+            # Subscribe before reading, so a change landing between the two
+            # still arrives as an event.
+            self._subscribe(win)
             info = read_window_info(d, atoms, win, outputs)
             if info is None:
                 continue
             self._windows[wid_str] = win
             self._info_cache[wid_str] = info
-            catch = _xerror.CatchError(_xerror.BadWindow, _xerror.BadMatch)
-            win.change_attributes(
-                event_mask=_X.PropertyChangeMask | _X.StructureNotifyMask,
-                onerror=catch,
-            )
             self.window_opened.emit(info)
         d.flush()
 
     def _on_configure_notify(self, event: Any) -> None:
-        """Geometry change reported by the server."""
+        """Geometry change reported by the server: re-read the geometry only."""
         wid_str = str(event.window.id)
         win = self._windows.get(wid_str)
+        cached = self._info_cache.get(wid_str)
         d = self._d
         atoms = self._atoms
-        if win is None or d is None or atoms is None:
+        if win is None or cached is None or d is None or atoms is None:
             return
-        outputs = list(self._outputs_cache.values())
-        info = read_window_info(d, atoms, win, outputs)
-        if info is None:
+        self._refresh_outputs_if_pending()
+        geom = read_frame_geometry(d, atoms, win)
+        if geom is None:
             self._drop_window(wid_str)
             return
-        cached = self._info_cache.get(wid_str)
-        changed = (
+        outputs = list(self._outputs_cache.values())
+        self._update_window(
+            replace(cached, geometry=geom, monitor=monitor_for(geom, outputs))
+        )
+
+    def _update_window(self, info: WindowInfo) -> None:
+        """Store ``info`` and report what changed since the cached copy.
+
+        Geometry, monitor and desktop go out as geometry_changed, the only
+        event Perch records a placement from (docs/03); every other field as
+        window_changed, first, so a new state (maximised, say) is known
+        before the geometry it brought.
+        """
+        cached = self._info_cache.get(info.id)
+        self._info_cache[info.id] = info
+        placed = (
             cached is None
             or cached.geometry != info.geometry
             or cached.monitor != info.monitor
             or cached.desktop != info.desktop
         )
-        if changed:
-            self._info_cache[wid_str] = info
+        if cached is None or replace(
+            info,
+            geometry=cached.geometry,
+            monitor=cached.monitor,
+            desktop=cached.desktop,
+        ) != cached:
+            self.window_changed.emit(info)
+        if placed:
             self.geometry_changed.emit(
                 info.id, info.geometry, info.monitor, info.desktop
             )
@@ -879,6 +996,66 @@ class X11Backend(WindowBackend):
         self.window_closed.emit(wid)
 
     # ── Internals ──────────────────────────────────────────────────────────
+    def _schedule_drain(self) -> None:
+        """Queue a drain when python-xlib holds events the socket no longer shows."""
+        d = self._d
+        if d is None or self._drain_scheduled:
+            return
+        try:
+            # Non-blocking: reads whatever the socket has, then counts.
+            pending = d.pending_events()
+        except (_xerror.ConnectionClosedError, OSError):
+            # The notifier's drain sees the same loss and reports it.
+            return
+        if pending:
+            self._drain_scheduled = True
+            QTimer.singleShot(0, self._drain_now)
+
+    def _drain_now(self) -> None:
+        self._drain_scheduled = False
+        self._on_socket_readable(-1)
+
+    def _watched_atoms(self) -> frozenset[int]:
+        if self._watched is None:
+            atoms = self._require_atoms()
+            self._watched = frozenset(
+                [atoms[name] for name in _WATCHED_ATOM_NAMES]
+                + [
+                    _Xatom.WM_NAME,
+                    _Xatom.WM_CLASS,
+                    _Xatom.WM_TRANSIENT_FOR,
+                    _Xatom.WM_NORMAL_HINTS,
+                ]
+            )
+        return self._watched
+
+    def _subscribe(self, win: Window) -> None:
+        """Ask for a window's property and structure events.
+
+        A no-reply request: a window already gone fails later, through the
+        error handler, so the CatchError swallows it.
+        """
+        catch = _xerror.CatchError(_xerror.BadWindow, _xerror.BadMatch)
+        win.change_attributes(
+            event_mask=_X.PropertyChangeMask | _X.StructureNotifyMask,
+            onerror=catch,
+        )
+
+    def _snapshot_outputs(self) -> list[OutputInfo]:
+        """Read the outputs now, each with its work area applied."""
+        d = self._require_connected()
+        outs = _outputs.list_outputs(d)
+        workarea = self._read_workarea()
+        if workarea is not None:
+            outs = _outputs.apply_workarea(outs, workarea)
+        return outs
+
+    def _require_window(self, wid: WindowId) -> Window:
+        win = self._windows.get(wid)
+        if win is None:
+            raise UnknownWindow(f"no window with id {wid!r}")
+        return win
+
     def _require_connected(self) -> Display:
         if not self._connected or self._d is None:
             raise BackendDisconnected("X11Backend.start() has not been called")

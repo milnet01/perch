@@ -3,12 +3,12 @@
 Two things live here, deliberately separated from the EWMH protocol layer so
 they can be unit-tested without a display connection:
 
-1. **Frame-extents subtraction** — ``_NET_FRAME_EXTENTS`` reports the
-   decoration thickness around a client window as a ``CARDINAL[4]`` in the
-   order ``(left, right, top, bottom)``. Perch's stored geometry refers to
-   the *client area*, matching what ``_NET_MOVERESIZE_WINDOW`` with
-   ``StaticGravity`` expects to receive, so we subtract extents from the
-   outer (frame) coordinates. See ``docs/04-backend-x11.md``.
+1. **Frame extents** — ``_NET_FRAME_EXTENTS`` reports the decoration
+   thickness around a client window as a ``CARDINAL[4]`` in the order
+   ``(left, right, top, bottom)``. Perch's geometry is the outer frame, as on
+   every backend (``docs/03-backend-interface.md`` §Coordinate system), while
+   X reports the client area and ``_NET_MOVERESIZE_WINDOW`` takes the client
+   size, so reads add the extents and writes take them off the size.
 
 2. **Monitor-of-window resolution** — once the core has a window's
    client-area rect, which :class:`~perch.backend.types.OutputInfo` does it
@@ -17,9 +17,8 @@ they can be unit-tested without a display connection:
    one. Matches KWin's ``Workspace::clientArea`` and Mutter's
    ``meta_screen_get_monitor_index_for_rect``.
 
-Everything here is pure; :class:`Xlib.display.Display` is only touched by
-:func:`read_client_area` which is a thin wrapper around two ``ReplyRequest``
-calls that the caller can mock.
+Everything else is pure; only :func:`translate_to_root` and
+:func:`read_frame_extents` touch the display, one ``ReplyRequest`` each.
 """
 
 from __future__ import annotations
@@ -57,17 +56,28 @@ def client_area_from_frame(
 ) -> Geometry:
     """Subtract decoration thickness to get the client-area :class:`Geometry`.
 
-    Used when we have the outer (WM-frame) rect and need the inner rect
-    Perch stores. Negative results are clamped to ``0`` because a frame
-    cannot be smaller than its extents — a malformed ``_NET_FRAME_EXTENTS``
-    with extents larger than the frame would otherwise surface as nonsense
-    negatives to the rules engine.
+    Used when placing a window: Perch holds the outer (WM-frame) rect and
+    ``_NET_MOVERESIZE_WINDOW`` takes the inner one's size.
+    Negative results are clamped to ``0`` because a frame cannot be smaller
+    than its extents — a malformed ``_NET_FRAME_EXTENTS`` with extents larger
+    than the frame would otherwise surface as nonsense negatives to the rules
+    engine.
     """
     x = frame_x + extents.left
     y = frame_y + extents.top
     w = max(0, frame_w - extents.left - extents.right)
     h = max(0, frame_h - extents.top - extents.bottom)
     return Geometry(x, y, w, h)
+
+
+def frame_from_client(client: Geometry, extents: FrameExtents) -> Geometry:
+    """Add decoration thickness to a client-area rect to get the outer frame."""
+    return Geometry(
+        client.x - extents.left,
+        client.y - extents.top,
+        client.w + extents.left + extents.right,
+        client.h + extents.top + extents.bottom,
+    )
 
 
 def monitor_for_geometry(

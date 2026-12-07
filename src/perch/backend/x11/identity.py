@@ -9,9 +9,8 @@ helper is easy to read in isolation. Everything here touches the display:
 been destroyed since we read ``_NET_CLIENT_LIST``.
 
 The public entry point is :func:`read_window_info`. It returns ``None`` when
-the window is gone, is ``override_redirect=True`` (tooltips, menus — not our
-business), or is not yet fully mapped (``_NET_WM_STATE`` missing — the Steam
-client reparent race documented in ``docs/04-backend-x11.md`` §Edge cases).
+the window is gone or is ``override_redirect=True`` (tooltips, menus — not
+our business).
 """
 
 from __future__ import annotations
@@ -39,7 +38,9 @@ from .ewmh import (
     map_window_type,
 )
 from .geometry import (
+    frame_from_client,
     monitor_for_geometry,
+    read_frame_extents,
     translate_to_root,
 )
 
@@ -96,22 +97,24 @@ def read_window_info(
     # 4. PID — optional.
     pid = _read_pid(atoms, window)
 
-    # 5. Window type and state.
-    wtype = _read_window_type(atoms, window)
-    wstate = read_window_state(atoms, window)
-
-    # 6. Role / parent (role is ICCCM WM_WINDOW_ROLE, parent is WM_TRANSIENT_FOR).
+    # 5. Role / parent (role is ICCCM WM_WINDOW_ROLE, parent is
+    #    WM_TRANSIENT_FOR). The parent is read before the type because an
+    #    untyped window's type depends on it.
     role = _read_role(atoms, window)
     parent = _read_transient_for(window)
     resizable = _read_resizable(window)
 
-    # 7. Geometry — frame coords → client-area Geometry via _NET_FRAME_EXTENTS.
-    geom = _read_client_geometry(display, atoms, window)
+    # 6. Window type and state.
+    wtype = _read_window_type(atoms, window, transient=parent is not None)
+    wstate = read_window_state(atoms, window)
+
+    # 7. Geometry — the outer frame, decorations included.
+    geom = read_frame_geometry(display, atoms, window)
     if geom is None:
         return None
 
     # 8. Monitor-of-window + desktop.
-    monitor = monitor_for_geometry(geom, outputs) or _primary_name(outputs)
+    monitor = monitor_for(geom, outputs)
     desktop = _read_desktop(atoms, window)
 
     return WindowInfo(
@@ -123,7 +126,7 @@ def read_window_info(
         type=wtype,
         state=wstate,
         geometry=geom,
-        monitor=monitor if monitor is not None else "",
+        monitor=monitor,
         desktop=desktop,
         parent=str(parent) if parent is not None else None,
         role=role,
@@ -160,7 +163,14 @@ def _read_pid(atoms: AtomTable, window: Window) -> int | None:
     return pid if pid > 0 else None
 
 
-def _read_window_type(atoms: AtomTable, window: Window) -> WindowType:
+def monitor_for(geom: Geometry, outputs: list[OutputInfo]) -> str:
+    """The output ``geom`` sits on, the primary when it overlaps none, or ``""``."""
+    return monitor_for_geometry(geom, outputs) or _primary_name(outputs) or ""
+
+
+def _read_window_type(
+    atoms: AtomTable, window: Window, *, transient: bool
+) -> WindowType:
     try:
         prop = window.get_full_property(
             atoms["_NET_WM_WINDOW_TYPE"], _X.AnyPropertyType
@@ -168,11 +178,11 @@ def _read_window_type(atoms: AtomTable, window: Window) -> WindowType:
     except _DEAD:
         return WindowType.UNKNOWN
     if prop is None or prop.format != 32 or not prop.value:
-        # EWMH §5.6: no _NET_WM_WINDOW_TYPE on a top-level window with
-        # WM_TRANSIENT_FOR set means "dialog"; otherwise "normal". Perch
-        # collapses the absent case to UNKNOWN and lets the rules engine's
-        # own defaults kick in — the type field is advisory, not load-bearing.
-        return WindowType.UNKNOWN
+        # EWMH §5.6: a managed window without _NET_WM_WINDOW_TYPE is a
+        # dialog when WM_TRANSIENT_FOR is set and normal otherwise. Classic
+        # X clients (xterm, xclock, many Motif and Tk apps) set none, and
+        # only a normal window is remembered.
+        return WindowType.DIALOG if transient else WindowType.NORMAL
     names = atoms.names_for(int(a) for a in prop.value)
     return map_window_type(names)
 
@@ -188,6 +198,22 @@ def read_window_state(atoms: AtomTable, window: Window) -> WindowState:
         return WindowState.NORMAL
     names = atoms.names_for(int(a) for a in prop.value)
     return derive_window_state(names)
+
+
+def is_iconified(atoms: AtomTable, window: Window) -> bool:
+    """True when the WM has hidden ``window`` (``_NET_WM_STATE_HIDDEN``).
+
+    Read directly rather than through :func:`read_window_state`, whose
+    single-state answer ranks maximised above hidden: a maximised window
+    that is also minimised reads as maximised there.
+    """
+    try:
+        prop = window.get_full_property(atoms["_NET_WM_STATE"], _X.AnyPropertyType)
+    except _DEAD:
+        return False
+    if prop is None or prop.format != 32:
+        return False
+    return "_NET_WM_STATE_HIDDEN" in atoms.names_for(int(a) for a in prop.value)
 
 
 def _read_role(atoms: AtomTable, window: Window) -> str:
@@ -227,29 +253,27 @@ def _read_resizable(window: Window) -> bool:
     )
 
 
-def _read_client_geometry(
+def read_frame_geometry(
     display: Display, atoms: AtomTable, window: Window
 ) -> Geometry | None:
-    """Compute the client-area rectangle in root coords or None on BadWindow.
+    """The window's outer frame in root coordinates, or None on BadWindow.
 
-    ``root.translate_coords(window, 0, 0)`` already returns the root-relative
-    position of the *client* window's top-left (reparenting WMs don't fool
-    TranslateCoordinates — it walks the window tree), and ``get_geometry``
-    returns the client's own width / height. ``_NET_FRAME_EXTENTS`` is not
-    subtracted: both inputs are already expressed in client-area terms, and
-    applying extents on top would double-count the decoration offset.
-    Smoke-verified against Openbox 3.6.1 during M4.e.
+    Perch's geometry is the whole window, decorations included, on every
+    backend (``docs/03-backend-interface.md`` §Coordinate system). X reports
+    the client area: ``root.translate_coords(window, 0, 0)`` gives its
+    root-relative top-left (it walks the window tree, so a reparenting WM
+    does not fool it) and ``get_geometry`` its size. Adding
+    ``_NET_FRAME_EXTENTS`` turns that into the frame; a window without the
+    property (undecorated, or not yet framed) reads as zero extents.
     """
-    # atoms is reserved for a future FrameExtents-aware code path (e.g. when
-    # the backend starts consuming the ConfigureNotify payload, whose x/y
-    # fields *are* frame-relative). Silence the unused-arg warning for now.
-    del atoms
     try:
         raw = window.get_geometry()
         root_x, root_y = translate_to_root(display, window)
+        extents = read_frame_extents(window, atoms["_NET_FRAME_EXTENTS"])
     except _DEAD:
         return None
-    return Geometry(root_x, root_y, int(raw.width), int(raw.height))
+    client = Geometry(root_x, root_y, int(raw.width), int(raw.height))
+    return frame_from_client(client, extents)
 
 
 def _read_desktop(atoms: AtomTable, window: Window) -> int:

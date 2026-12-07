@@ -12,8 +12,9 @@ Phase 2.5 research and the M4 follow-up pass (``docs/11-roadmap.md``) pinned
 the following wire-format details, which are implemented here verbatim:
 
 - ``_NET_MOVERESIZE_WINDOW`` — bits 0..7 gravity, 8..11 x/y/w/h presence,
-  12..15 source indication. Perch uses ``StaticGravity (10)`` + ``source = 2``
-  (pager/taskbar — same choice as ``wmctrl`` and ``libwnck``).
+  12..15 source indication. Perch uses ``NorthWestGravity (1)``, so x/y name
+  the frame's top-left corner, + ``source = 2`` (pager/taskbar — same choice
+  as ``wmctrl`` and ``libwnck``).
 - ``_NET_WM_STATE`` — ``l[3]`` is the source indication; ``l[0]`` action is
   one of REMOVE/ADD/TOGGLE.
 - Minimize is *not* ``XIconifyWindow`` (``python-xlib`` 0.33 has no such
@@ -50,7 +51,10 @@ requests on behalf of the user."""
 
 # ── _NET_MOVERESIZE_WINDOW packing ─────────────────────────────────────────
 
-STATIC_GRAVITY = 10
+# x/y place the frame's top-left corner (wm-spec §_NET_MOVERESIZE_WINDOW);
+# w/h stay the client size. Openbox puts a StaticGravity request one border
+# width off in both directions.
+NORTHWEST_GRAVITY = 1
 
 _PRESENCE_X = 1 << 8
 _PRESENCE_Y = 1 << 9
@@ -61,7 +65,7 @@ PRESENCE_ALL = _PRESENCE_X | _PRESENCE_Y | _PRESENCE_W | _PRESENCE_H
 
 def moveresize_flags(
     *,
-    gravity: int = STATIC_GRAVITY,
+    gravity: int = NORTHWEST_GRAVITY,
     source: int = SOURCE_PAGER,
     x: bool = True,
     y: bool = True,

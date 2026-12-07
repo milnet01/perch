@@ -13,9 +13,9 @@
  *     unmaximize-then-move dance documented in docs/06.
  *   - Register hotkeys via Main.wm.addKeybinding.
  *
- * This file is a minimal scaffold. GNOME Shell extension APIs break every
- * major release; the bundled source of truth for wire-level compatibility
- * lives under per-GNOME-version git branches (see STATUS.md).
+ * This file is a minimal scaffold, one source for every GNOME version
+ * metadata.json lists. GNOME Shell extension APIs break every major
+ * release; STATUS.md says how a version that breaks it is handled.
  */
 
 import GLib from 'gi://GLib';
@@ -345,10 +345,8 @@ class PerchMutterService {
 
     _getSettings() {
         // Each extension that calls addKeybinding needs its own settings
-        // schema. The landing commit ships a placeholder that callers
-        // must finish — the schema file lives alongside extension.js
-        // in the per-GNOME branch (GSchema compilation is version-
-        // specific). See STATUS.md §Schema.
+        // schema, and none is shipped yet (STATUS.md §Schema), so this
+        // returns null and register_hotkey answers 'unsupported'.
         return Extension.lookupByUUID('perch@milnet01.github.io')
                         ?.getSettings?.()
              ?? null;

@@ -151,3 +151,84 @@ def test_capabilities_match_docs_06() -> None:
     assert caps.can_preplace_windows is False
     assert caps.can_set_position is True
     assert caps.can_set_desktop is True
+
+
+# ── Batch 8: desktop moves and the focused window (PERC-0206, PERC-0208) ──
+
+
+def _client(**changes: object) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "address": "0x55a001",
+        "at": [120, 80],
+        "size": [1024, 768],
+        "class": "firefox",
+        "title": "Mozilla Firefox",
+        "pid": 12345,
+        "monitor": "DP-1",
+        "workspace": {"id": 1, "name": "1"},
+    }
+    entry.update(changes)
+    return entry
+
+
+def test_a_workspace_move_is_reported_as_geometry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docs/03: window_changed carries no geometry, so a workspace move sent
+    only as window_changed was never recorded."""
+    import asyncio
+
+    b = HyprlandBackend()
+    b._connected = True
+    b._windows = {"0x55a001": _decode_client(_client())}
+    moved = _decode_client(_client(workspace={"id": 3, "name": "3"}))
+
+    async def _list() -> list[object]:
+        b._windows = {moved.id: moved}
+        return [moved]
+
+    monkeypatch.setattr(b, "list_windows", _list)
+    desktops: list[int] = []
+    b.geometry_changed.connect(lambda _w, _g, _m, desk: desktops.append(desk))
+
+    asyncio.run(b._on_window_event("movewindow", ""))
+
+    assert desktops == [2]
+
+
+def test_get_active_window_decodes_hyprctl_activewindow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from perch.backend.base import BackendUnsupported
+
+    b = HyprlandBackend()
+    b._connected = True
+
+    async def _json(query: str) -> object:
+        return _client() if query == "activewindow" else {}
+
+    monkeypatch.setattr(b, "_run_hyprctl_json", _json)
+    try:
+        got = asyncio.run(b.get_active_window())
+    except BackendUnsupported:
+        got = None
+
+    assert got is not None and got.id == "0x55a001"
+
+
+def test_get_active_window_is_none_when_nothing_is_focused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    b = HyprlandBackend()
+    b._connected = True
+
+    async def _json(_query: str) -> object:
+        return {}
+
+    monkeypatch.setattr(b, "_run_hyprctl_json", _json)
+
+    assert asyncio.run(b.get_active_window()) is None

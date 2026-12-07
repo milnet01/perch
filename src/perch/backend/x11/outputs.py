@@ -66,11 +66,11 @@ def list_outputs(display: Display) -> list[OutputInfo]:
         res = root.xrandr_get_screen_resources_current()
     except AttributeError as exc:
         # python-xlib binds the xrandr_* methods only when the server has the
-        # extension, so its absence reads as a missing attribute. An empty
-        # list is the truthful answer and keeps start() alive; the core
-        # already handles a machine reporting no outputs.
-        log.warning("randr unavailable, cannot enumerate outputs: %s", exc)
-        return []
+        # extension, so its absence reads as a missing attribute. The screen
+        # is then the one output there is: with none, every window carried
+        # monitor "" and set_geometry refused to place it.
+        log.warning("randr unavailable, treating the screen as one output: %s", exc)
+        return [_whole_screen(display)]
     config_ts = res.config_timestamp
     modes = {m["id"]: m for m in res.modes}
     primary = root.xrandr_get_output_primary().output
@@ -130,6 +130,25 @@ def list_outputs(display: Display) -> list[OutputInfo]:
             )
         )
     return outputs
+
+
+def _whole_screen(display: Display) -> OutputInfo:
+    """The X screen as a single output, for a server without RandR.
+
+    Named ``screen``, the name Xvfb gives its one RandR output, so a layout
+    saved there matches here too.
+    """
+    screen = display.screen()
+    geom = Geometry(0, 0, int(screen.width_in_pixels), int(screen.height_in_pixels))
+    return OutputInfo(
+        name="screen",
+        geometry=geom,
+        work_area=geom,
+        scale=1.0,
+        refresh_mhz=0,
+        is_primary=True,
+        is_connected=True,
+    )
 
 
 def apply_workarea(outputs: list[OutputInfo], workarea: Geometry) -> list[OutputInfo]:

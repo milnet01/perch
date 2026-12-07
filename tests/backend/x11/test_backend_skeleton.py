@@ -299,23 +299,6 @@ def test_randr_absent_degrades_instead_of_killing_start(
     assert any("randr" in r.message.lower() for r in caplog.records)
 
 
-def test_list_outputs_without_randr_returns_empty(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    import logging
-
-    from perch.backend.x11.outputs import list_outputs
-
-    display = type(
-        "_D", (), {"screen": lambda self: type("_S", (), {"root": _NoRandRRoot()})()}
-    )()
-    with caplog.at_level(logging.WARNING, logger="perch.backend.x11.outputs"):
-        got = list_outputs(display)
-
-    assert got == []
-    assert any("randr" in r.message.lower() for r in caplog.records)
-
-
 # ── PERC-0047: close_window must stay a request ──────────────────────────────
 # docs/03-backend-interface.md: close_window "Requests the window close
 # (WM_DELETE_WINDOW / xdg_toplevel close)". XKillClient is not a request — it
@@ -412,7 +395,9 @@ def _restore_to_normal(
     monkeypatch.setattr(
         x11_backend, "build_wm_state_message", lambda *a, **k: "state-msg"
     )
-    monkeypatch.setattr(x11_backend, "read_window_state", lambda *a: current)
+    monkeypatch.setattr(
+        x11_backend, "is_iconified", lambda *a: current is WindowState.MINIMIZED
+    )
 
     backend = X11Backend()
     display = MagicMock()

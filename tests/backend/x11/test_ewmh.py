@@ -12,10 +12,10 @@ import pytest
 
 from perch.backend.types import WindowState, WindowType
 from perch.backend.x11.ewmh import (
+    NORTHWEST_GRAVITY,
     PRESENCE_ALL,
     SOURCE_APPLICATION,
     SOURCE_PAGER,
-    STATIC_GRAVITY,
     STICKY_WIRE_VALUE,
     WM_STATE_ADD,
     WM_STATE_REMOVE,
@@ -33,7 +33,7 @@ from perch.backend.x11.ewmh import (
 
 def test_moveresize_flags_defaults_pack_gravity_presence_source() -> None:
     flags = moveresize_flags()
-    assert flags & 0xFF == STATIC_GRAVITY
+    assert flags & 0xFF == NORTHWEST_GRAVITY
     assert flags & PRESENCE_ALL == PRESENCE_ALL
     assert (flags >> 12) & 0xF == SOURCE_PAGER
 

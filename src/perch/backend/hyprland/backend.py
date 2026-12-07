@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 from collections.abc import Coroutine
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -286,6 +287,25 @@ class HyprlandBackend(WindowBackend):
             return self._windows[wid]
         except KeyError:
             raise UnknownWindow(f"no Hyprland window with id {wid!r}") from None
+
+    async def get_active_window(self) -> WindowInfo | None:
+        """The focused client from ``hyprctl -j activewindow``, or None.
+
+        Hyprland answers ``{}`` when nothing is focused.
+        """
+        self._require_connected()
+        raw = await self._run_hyprctl_json("activewindow")
+        if not isinstance(raw, dict) or "address" not in raw:
+            return None
+        try:
+            return _decode_client(raw)
+        except (KeyError, TypeError, ValueError) as exc:
+            log.debug(
+                "get_active_window: malformed window (%s): %s",
+                summarize_keys(raw),
+                exc,
+            )
+            return None
 
     async def list_outputs(self) -> list[OutputInfo]:
         self._require_connected_or_priming()
@@ -556,10 +576,17 @@ class HyprlandBackend(WindowBackend):
                 self.window_opened.emit(w)
                 self.geometry_changed.emit(w.id, w.geometry, w.monitor, w.desktop)
             elif prev[w.id] != w:
-                if prev[w.id].geometry != w.geometry or prev[w.id].monitor != w.monitor:
-                    self.geometry_changed.emit(w.id, w.geometry, w.monitor, w.desktop)
-                else:
+                # Placement (geometry, monitor, workspace) goes out as
+                # geometry_changed, the only event Perch records it from
+                # (docs/03); every other field as window_changed, first.
+                old = prev[w.id]
+                unplaced = replace(
+                    w, geometry=old.geometry, monitor=old.monitor, desktop=old.desktop
+                )
+                if unplaced != old:
                     self.window_changed.emit(w)
+                if unplaced != w:
+                    self.geometry_changed.emit(w.id, w.geometry, w.monitor, w.desktop)
         for wid in prev.keys() - fresh_map.keys():
             self.window_closed.emit(wid)
 

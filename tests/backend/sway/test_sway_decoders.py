@@ -176,3 +176,53 @@ def test_capabilities_match_docs_06() -> None:
     assert caps.can_preplace_windows is False
     assert caps.can_set_size is True
     assert caps.can_set_desktop is True
+
+
+# ── Batch 8: the focused window (PERC-0208) ───────────────────────────────
+
+
+class _Tree:
+    def __init__(self, focused: _Con | None) -> None:
+        self._focused = focused
+
+    def find_focused(self) -> _Con | None:
+        return self._focused
+
+
+class _Conn:
+    def __init__(self, tree: _Tree) -> None:
+        self._tree = tree
+
+    async def get_tree(self) -> _Tree:
+        return self._tree
+
+
+def _sway(focused: _Con | None) -> SwayBackend:
+    b = SwayBackend()
+    b._connected = True
+    b._conn = cast(Any, _Conn(_Tree(focused)))
+    return b
+
+
+def test_get_active_window_reports_the_focused_con() -> None:
+    import asyncio
+
+    from perch.backend.base import BackendUnsupported
+
+    ws = _workspace(2, parent=_output("DP-1"))
+    b = _sway(_Con(id=7, app_id="foot", parent=ws))
+    try:
+        got = asyncio.run(b.get_active_window())
+    except BackendUnsupported:
+        got = None
+
+    assert got is not None and got.id == "7"
+
+
+def test_get_active_window_ignores_a_focused_workspace() -> None:
+    """An empty workspace takes focus itself; that is no window."""
+    import asyncio
+
+    b = _sway(_workspace(2))
+
+    assert asyncio.run(b.get_active_window()) is None

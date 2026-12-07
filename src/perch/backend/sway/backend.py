@@ -162,6 +162,19 @@ class SwayBackend(WindowBackend):
         except KeyError:
             raise UnknownWindow(f"no Sway window with id {wid!r}") from None
 
+    async def get_active_window(self) -> WindowInfo | None:
+        """The focused window in Sway's tree, or None.
+
+        An empty workspace holds focus itself, which is no window.
+        """
+        self._require_connected()
+        assert self._conn is not None
+        tree = await self._conn.get_tree()
+        con = tree.find_focused()
+        if con is None or not _is_managed(con):
+            return None
+        return _decode_window(con)
+
     async def list_outputs(self) -> list[OutputInfo]:
         self._require_connected()
         assert self._conn is not None

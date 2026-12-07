@@ -10,8 +10,8 @@ The module is split for testability:
 - :mod:`perch.backend.x11.ewmh` — atom registry, client-message packing, and
   the small enum/property helpers that translate EWMH payloads into the core
   :mod:`perch.backend.types` shapes. Pure module, no ``Display`` required.
-- :mod:`perch.backend.x11.geometry` — coordinate math (root translate, frame
-  extents subtraction, monitor-of-window resolution). Pure module.
+- :mod:`perch.backend.x11.geometry` — coordinate math (root translate,
+  frame and client-area conversion, monitor-of-window resolution).
 
 Public entry point is :class:`X11Backend`.
 """

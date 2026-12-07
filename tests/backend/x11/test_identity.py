@@ -198,8 +198,8 @@ def test_override_redirect_windows_are_ignored() -> None:
 def test_basic_window_info_matches_expected_shape() -> None:
     atoms = _FakeAtoms()
     # root.translate_coords(window, 0, 0) returns the client top-left in
-    # root coords (extents are NOT double-applied — see the comment in
-    # identity._read_client_geometry). So translate_to=(110, 70) + geom
+    # root coords; with no _NET_FRAME_EXTENTS the frame is the client
+    # area (identity.read_frame_geometry). So translate_to=(110, 70) + geom
     # 800x600 → Geometry(110, 70, 800, 600) straight through.
     props = {
         atoms["_NET_WM_PID"]: _Prop(value=[4321], format=32),
@@ -341,3 +341,37 @@ def test_dead_window_at_attributes_read_returns_none() -> None:
 
     got = read_window_info(_FakeDisplay(), _atoms(_FakeAtoms()), _DeadWindow(), _OUTPUTS)
     assert got is None
+
+
+# ── PERC-0205: windows that set no _NET_WM_WINDOW_TYPE ──────────────────────
+
+
+def test_untyped_window_is_normal() -> None:
+    """EWMH §5.6. xterm, xclock and many classic X apps set no type; reading
+    them as UNKNOWN meant Perch never remembered them."""
+    win = _FakeWindow(props={})
+    got = read_window_info(_FakeDisplay(), _atoms(_FakeAtoms()), win, _OUTPUTS)
+    assert got is not None
+    assert got.type is WindowType.NORMAL
+
+
+def test_untyped_transient_window_is_a_dialog() -> None:
+    win = _FakeWindow(props={}, transient_for=0x200033)
+    got = read_window_info(_FakeDisplay(), _atoms(_FakeAtoms()), win, _OUTPUTS)
+    assert got is not None
+    assert got.type is WindowType.DIALOG
+
+
+# ── PERC-0074: geometry is the outer frame ──────────────────────────────────
+
+
+def test_geometry_includes_the_window_frame() -> None:
+    """docs/03 §Coordinate system: the whole window, decorations included,
+    as KWin and Mutter report it."""
+    atoms = _FakeAtoms()
+    # _NET_FRAME_EXTENTS is (left, right, top, bottom).
+    props = {atoms["_NET_FRAME_EXTENTS"]: _Prop(value=[4, 4, 24, 4], format=32)}
+    win = _FakeWindow(props=props, geom=(800, 600), translate_to=(110, 70))
+    got = read_window_info(_FakeDisplay(), _atoms(atoms), win, _OUTPUTS)
+    assert got is not None
+    assert got.geometry == Geometry(106, 46, 808, 628)

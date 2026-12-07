@@ -168,6 +168,11 @@ class WindowBackend(QObject):
     async def list_windows(self) -> list[WindowInfo]: ...
     async def get_window(self, wid: WindowId) -> WindowInfo: ...
         # Raises UnknownWindow.
+    async def get_active_window(self) -> WindowInfo | None: ...
+        # The focused window the user can place, or None (focus on the
+        # desktop, a panel, or nothing). Not abstract: the default raises
+        # BackendUnsupported. KWin, X11, Sway and Hyprland report focus;
+        # Mutter does not yet.
 
     async def list_outputs(self) -> list[OutputInfo]: ...
 
@@ -245,6 +250,7 @@ Identity (see [02-state-format.md](02-state-format.md)) is computed by the *core
 ## Coordinate system
 
 - All geometries are in the compositor's **global logical coordinate space**, pre-scaling.
+- A window's geometry is its **outer frame**: the whole window, title bar and borders included. Backends whose native API speaks in client areas convert both ways, so a snap preset's rectangle keeps the title bar inside the work area on every desktop.
 - `Geometry` numbers are integers. Backends that receive fractional values (Wayland scale) round half-to-even.
 - Output positions are likewise logical, not physical pixels.
 - On X11, "logical" == physical (no per-output scaling in the protocol).

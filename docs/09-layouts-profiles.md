@@ -47,7 +47,7 @@ geometry = { x = "0%",  y = "70%", w = "60%", h = "30%", monitor = "primary" }
 When a layout is selected (tray menu or hotkey):
 
 1. For every entry in the layout, find all currently-open windows matching `match`.
-2. If multiple windows would take the same entry (two Firefox windows), the geometry goes to **the focused one** if it is among them, otherwise to the first of them in the backend's window list. The others are left alone for this pass — not moved, not restored. "Focused" is `WindowBackend.get_active_window()` asked once per pass; a backend that cannot report focus (it raises `BackendUnsupported` — today every backend but KWin) gets the first-match choice. Perch keeps no focus history, so "most recently used" is not an option. A window that a `[[rules]]` entry claims first never competes for a layout entry.
+2. If multiple windows would take the same entry (two Firefox windows), the geometry goes to **the focused one** if it is among them, otherwise to the first of them in the backend's window list. The others are left alone for this pass — not moved, not restored. "Focused" is `WindowBackend.get_active_window()` asked once per pass; a backend that cannot report focus (it raises `BackendUnsupported` — today only Mutter) gets the first-match choice. Perch keeps no focus history, so "most recently used" is not an option. A window that a `[[rules]]` entry claims first never competes for a layout entry.
 3. If no window matches, the entry is skipped silently. (Should Perch *launch* the app if it isn't open? Not in v1. That's session-management territory.)
 4. If an entry's target monitor is not currently present, the entry is skipped and a notification lists the skipped entries.
 
