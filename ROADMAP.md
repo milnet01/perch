@@ -867,7 +867,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: kwin.
 
-- 📋 [PERC-0205] **Restore X11 windows that set no _NET_WM_WINDOW_TYPE.**
+- ✅ [PERC-0205] **Restore X11 windows that set no _NET_WM_WINDOW_TYPE.**
   x11/identity.py _read_window_type returns UNKNOWN when the
   property is absent; core/exclusions.py is_main_window requires
   NORMAL, so reducer logs "not remembering secondary window".
@@ -876,12 +876,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Regression test: an untyped xterm-class window is remembered and
   restored. Severity HIGH. Records: verify-delivery (Restore on reopen
   — X11).
+  Shipped in 70e9fb7. Untyped windows read as normal, or dialog when
+  transient (test_identity, live xterm test).
   **Layman:** On older X11 desktops, classic apps such as xterm are never remembered and always reopen in the default place.
   Kind: review-fix.
   Source: review-document-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0206] **Report X11 desktop moves and post-maximise geometry instead of hiding them in window_changed.**
+- ✅ [PERC-0206] **Report X11 desktop moves and post-maximise geometry instead of hiding them in window_changed.**
   x11/backend.py _on_property_notify compares the whole WindowInfo
   (geometry, desktop) and writes the cache _on_configure_notify
   diffs against. A _NET_WM_DESKTOP change only emits window_changed
@@ -892,12 +894,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   pattern: hyprland/backend.py _on_window_event (desktop-only change
   → window_changed). Test: desktop-only move is recorded. HIGH.
   Records: review-code 08 H2, 09 low; verify-delivery (desktop).
+  Shipped in 70e9fb7. X11 _update_window and Hyprland _on_window_event
+  split placement (geometry_changed) from other fields (window_changed,
+  first); live wmctrl desktop-move test.
   **Layman:** On X11, moving a window to another virtual desktop is forgotten, so it reopens on the first desktop.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0207] **Dispatch X11 events that python-xlib queued during a reply wait.**
+- ✅ [PERC-0207] **Dispatch X11 events that python-xlib queued during a reply wait.**
   x11/backend.py _on_socket_readable drains only when the socket is
   readable. Round-trips outside the drain (list_windows, get_window,
   list_outputs, set_state read, close_window, grab sync, start's
@@ -906,12 +911,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   QSocketNotifier never fires for them. Fix: after each public
   round-trip, schedule a drain (QTimer 0 ms) when the queue is
   non-empty. HIGH. Records: review-code 08 H1.
+  Shipped in 70e9fb7. Public methods schedule a 0 ms drain when
+  python-xlib holds queued events (_drains_after).
   **Layman:** On X11, Perch can miss a window opening or moving until something else happens on screen.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0208] **Make tray snap presets work on X11 by reporting the focused window.**
+- ✅ [PERC-0208] **Make tray snap presets work on X11 by reporting the focused window.**
   X11Backend has no get_active_window, so base.py raises
   BackendUnsupported and app.py _snap_active_window only logs "does
   not report focus". Fix: read root _NET_ACTIVE_WINDOW and return
@@ -919,12 +926,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   (focused con) lack it too; add them. Test: _snap_active_window
   moves the focused window on X11 (none runs it today). HIGH.
   Records: verify-delivery (Snap presets from the tray).
+  Shipped in 70e9fb7. get_active_window on X11 (_NET_ACTIVE_WINDOW),
+  Hyprland (activewindow) and Sway (find_focused); live xterm test.
+  Mutter still raises BackendUnsupported.
   **Layman:** On X11 desktops, choosing a snap preset from the tray does nothing.
   Kind: review-fix.
   Source: review-document-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0209] **Keep X11 restore working when the server has no RandR.**
+- ✅ [PERC-0209] **Keep X11 restore working when the server has no RandR.**
   x11/outputs.py list_outputs returns [] without RandR, so windows
   carry monitor "" and set_geometry raises UnknownOutput("no output
   named ''") (backend.py set_geometry); reducer then skips placement.
@@ -932,6 +942,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Fix: synthesise one screen-sized output when RandR is absent (or
   accept "" when no outputs exist). MEDIUM. Records: verify-delivery
   (X11 without RandR).
+  Shipped in 70e9fb7. Without RandR the screen is one output, "screen".
   **Layman:** On an X11 setup without monitor information, Perch starts but stops putting windows back.
   Kind: review-fix.
   Source: review-document-2026-11-30.
@@ -952,7 +963,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0211] **Harden X11 window-state and connection handling.**
+- ✅ [PERC-0211] **Harden X11 window-state and connection handling.**
   x11/backend.py: (1) set_state(NORMAL) tests read_window_state,
   which ranks MAXIMIZED over HIDDEN, so a maximised+minimised window
   is not de-iconified; test _NET_WM_STATE_HIDDEN directly. (2)
@@ -963,6 +974,9 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   against stale outputs (docs/03 ordering). (5) _NET_WORKAREA changes
   ignored; comment at subscription says otherwise. MEDIUM/LOW.
   Records: review-code 08 M2-M4, lows; Set B p5 PQ1.
+  Shipped in 70e9fb7. All five: HIDDEN read directly, teardown on
+  loss mid-drain, missing client list kept, pending output refresh run
+  before window events, _NET_WORKAREA/_NET_CURRENT_DESKTOP refresh outputs.
   **Layman:** On X11, a few edge cases leave windows minimised, report every window closed, or leak resources.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1566,7 +1580,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0225] **Stop the X11 backend re-reading every window property on each event.**
+- ✅ [PERC-0225] **Stop the X11 backend re-reading every window property on each event.**
   x11/backend.py: _on_property_notify calls read_window_info (~13
   round-trips) for every PropertyNotify with no event.atom filter
   (incl. _NET_WM_USER_TIME); _on_configure_notify re-reads all
@@ -1576,6 +1590,8 @@ the promise.
   only geometry on configure, serve list_windows from _info_cache,
   skip unmaps of unknown windows. Measure first (xtrace/py-spy).
   HIGH. Records: review-code Set B p5.
+  Shipped in 70e9fb7. Measured on Openbox, X requests: 40 moves
+  480 -> 120, 40 title changes 2184 -> 1120, list_windows 22 -> 0.
   **Layman:** On X11, Perch does far more work than needed every time any window changes, costing CPU and battery all day.
   Kind: perf.
   Source: review-codebase-2026-11-30.
@@ -1816,7 +1832,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0227] **Correct stale X11 and GNOME-extension comments and merge duplicated X11 helpers.**
+- ✅ [PERC-0227] **Correct stale X11 and GNOME-extension comments and merge duplicated X11 helpers.**
   x11/backend.py: cache comment claims it saves round-trips (it does
   not); output snapshot built twice (list_outputs vs
   _on_randr_debounce_fired, differing errors); window lookup preamble
@@ -1827,6 +1843,9 @@ the promise.
   times" (up to eight). extension.js header and _getSettings comment
   point at per-GNOME branches/schema that do not exist. LOW-MEDIUM.
   Records: readability 07, 08; review-code 08 low.
+  Shipped in 70e9fb7. Comments fixed; _require_window,
+  _snapshot_outputs and _subscribe merge the duplicates; the outputs
+  module is imported as _outputs; extension.js comments fixed.
   **Layman:** Some code comments in the X11 and GNOME parts describe behaviour that does not exist, misleading whoever fixes them next.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
@@ -4037,7 +4056,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: implement.
   Source: in-session-2026-09-19, split out of PERC-0044.
 
-- 📋 [PERC-0074] **Decide whether X11 placement should compensate for window frames, then use or delete the helpers.**
+- ✅ [PERC-0074] **Decide whether X11 placement should compensate for window frames, then use or delete the helpers.**
   src/perch/backend/x11/geometry.py defines read_frame_extents (reads
   _NET_FRAME_EXTENTS) and client_area_from_frame; nothing outside a test
   calls either. Either X11 placement is missing the frame compensation
@@ -4051,6 +4070,11 @@ Goal: fewer first-run support tickets; the config is safe.
   rectangle, so the 20 px title bar ends at y=-20, unreachable. Restore
   itself shows no offset. Frame helpers still uncalled; geometry.py and
   identity.py comments claim otherwise (filed in readability).
+  Shipped in 70e9fb7. Decided with the user 2026-12-07: geometry is
+  the outer frame on X11 too. Reads add _NET_FRAME_EXTENTS; writes use
+  NorthWestGravity with the client size (Openbox puts StaticGravity one
+  border width off). Live test: a preset at y=0 keeps the title bar on
+  screen.
   **Layman:** Check whether windows land a few pixels off on older (X11) desktops because of their title bars.
   Kind: investigate.
   Source: in-session-2026-09-19, PERC-0061 vulture triage.
