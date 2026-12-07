@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=238 -->
+<!-- ants-roadmap-id-high-water: PERC=239 -->
 
 # Perch — Roadmap
 
@@ -1367,6 +1367,17 @@ the promise.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: x11.
+
+- 📋 [PERC-0239] **Build or drop the promised yellow warning for a monitor that is not connected.**
+  docs/08-ui.md §Validation and error surfacing says typing a monitor
+  that names an output not present (e.g. monitor = "DP-5") shows a
+  yellow warning icon. Nothing builds it (found 2026-12-07 while building
+  PERC-0043). Decide: build it in the apply editor (src/perch/ui/widgets/
+  apply_editor.py) against the backend's outputs, or remove the line.
+  **Layman:** The manual promises a warning sign for a screen name Perch cannot see, but no such sign exists.
+  Kind: doc-fix.
+  Source: perc-0043-build-2026-12-07.
+  Lanes: ui.
 
 ### Tests
 
@@ -2967,7 +2978,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: feature.
   Source: user-request-2026-08-27.
 
-- 📋 [PERC-0043] **Build the two documented features still missing: the tray's Windows submenu and the full Rules page.**
+- ✅ [PERC-0043] **Build the two documented features still missing: the tray's Windows submenu and the full Rules page.**
   Each is promised by a document and has no implementation behind it:
   `perch --settings` (docs/08-ui.md:47, and the only recovery route offered
   to a user whose tray icon is invisible); the tray's Windows submenu
@@ -3025,6 +3036,15 @@ Goal: fewer first-run support tickets; the config is safe.
   HIGH (tray.py:83, TrayState.windows is never set or read; no Windows
   submenu). verify-delivery agrees. Tray "Save current as new layout"
   and "Manage layouts" are filed separately (PERC-0109).
+  Shipped 2026-12-07: the Rules page adds and edits rules
+  (RuleEditorDialog, shared ApplyEditor), with a dry-run toggle and a
+  50-entry Rules trace fed by the reducer; dry run holds back only
+  [[rules]] decisions and switches off when the dialog closes. The
+  tray's Windows submenu lists managed windows with Forget, Exclude and
+  Show in settings, rebuilt after 500 ms of quiet. Two review lanes ran
+  and their findings were fixed. Still to do: re-take
+  docs/screenshots/settings-rules.png and send it to the
+  ants-projects-hub-website session (batch 17 or the next release).
   **Layman:** Four things the manual says Perch can do that it currently cannot do at all.
   Kind: implement.
   Source: review-code 2026-08-31 (lanes app-shell, ui-shell, ui-dialog).
