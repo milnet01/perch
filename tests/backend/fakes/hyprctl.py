@@ -15,10 +15,14 @@ import sys
 
 def main(argv: list[str]) -> int:
     flags = ""
+    batch = False
     args = list(argv)
     while args and args[0].startswith("-"):
-        if args.pop(0) == "-j":
+        flag = args.pop(0)
+        if flag == "-j":
             flags += "j"
+        elif flag == "--batch":
+            batch = True
     if not args:
         print("usage: hyprctl [-j] <command> [args]", file=sys.stderr)
         return 1
@@ -30,7 +34,8 @@ def main(argv: list[str]) -> int:
     )
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.connect(path)
-        sock.sendall(f"{flags}/{' '.join(args)}".encode())
+        request = f"[[BATCH]]{' '.join(args)}" if batch else f"{flags}/{' '.join(args)}"
+        sock.sendall(request.encode())
         sock.shutdown(socket.SHUT_WR)
         chunks = []
         while chunk := sock.recv(65536):

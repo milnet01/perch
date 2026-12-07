@@ -40,6 +40,7 @@ from perch.backend.base import (
     UnknownWindow,
     WindowBackend,
 )
+from perch.backend.session_bus import ReleaseName, claim_session_name
 from perch.backend.types import (
     Capabilities,
     DesktopIndex,
@@ -111,7 +112,9 @@ CLOSED_IDS_KEPT = 256
 
 
 #: Releases what a ``_BusSetup`` claimed.
-_ReleaseName = Callable[[], Awaitable[None]]
+_ReleaseName = ReleaseName
+#: Claims Perch's bus name; tests replace it.
+_default_bus_setup = claim_session_name
 _BusSetup = Callable[[str], Awaitable[_ReleaseName | None]]
 #: The unique bus name of ``org.kde.KWin``'s current owner.
 _KWinOwner = Callable[[], Awaitable[str]]
@@ -806,37 +809,6 @@ class KWinBackend(WindowBackend):
 
 
 # ── Dependency-injection indirection (for tests) ───────────────────────────
-
-
-async def _default_bus_setup(service_name: str) -> _ReleaseName:
-    """Open the session bus, claim ``service_name`` and return its release.
-
-    Each start() opens a fresh connection and stop() releases the name, so
-    a name already held means another process: a second Perch. Swallowing
-    that let this copy believe it owned the service while every command
-    timed out, so it is raised.
-    """
-    from sdbus import (
-        request_default_bus_name_async,
-        sd_bus_open_user,
-        set_default_bus,
-    )
-
-    bus = sd_bus_open_user()
-    set_default_bus(bus)
-    await request_default_bus_name_async(service_name)
-
-    async def release() -> None:
-        msg = bus.new_method_call_message(
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "ReleaseName",
-        )
-        msg.append_data("s", service_name)
-        await bus.call_async(msg)
-
-    return release
 
 
 async def _default_kwin_owner() -> str:

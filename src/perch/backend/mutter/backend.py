@@ -9,8 +9,11 @@ work happens inside ``extension/extension.js``; the Python side just calls
 methods and translates the JSON-shaped returns into our frozen dataclasses.
 
 Until the extension lands in a user's ``~/.local/share/gnome-shell/extensions/``
-and is enabled, ``start()`` raises :class:`BackendUnavailable` — matching
-the "awaiting extension" state documented in docs/06.
+and is enabled, ``start()`` raises :class:`ExtensionMissing` — the
+"awaiting GNOME extension" state documented in docs/06.
+
+The extension answers only the owner of ``io.github.milnet01.Perch``, so
+``start()`` claims that name on the connection it calls through.
 """
 
 from __future__ import annotations
@@ -21,16 +24,23 @@ import os
 from typing import Any
 
 from sdbus import DbusInterfaceCommonAsync, dbus_method_async
+from sdbus.dbus_exceptions import (
+    DbusNameHasNoOwnerError,
+    DbusNoReplyError,
+    DbusServiceUnknownError,
+)
 
 from perch.backend.base import (
     BackendDisconnected,
     BackendError,
     BackendUnavailable,
     BackendUnsupported,
+    ExtensionMissing,
     UnknownOutput,
     UnknownWindow,
     WindowBackend,
 )
+from perch.backend.session_bus import ReleaseName, claim_session_name
 from perch.backend.types import (
     Capabilities,
     DesktopIndex,
@@ -43,9 +53,13 @@ from perch.backend.types import (
     WindowType,
 )
 
-from . import INTERFACE_NAME, OBJECT_PATH, SERVICE_NAME
+from . import CLIENT_NAME, INTERFACE_NAME, OBJECT_PATH, SERVICE_NAME
 
 log = logging.getLogger("perch.backend.mutter")
+
+#: Errors meaning the extension is gone: GNOME Shell restarted or the
+#: extension was disabled.
+_GONE = (DbusServiceUnknownError, DbusNameHasNoOwnerError, DbusNoReplyError)
 
 
 _CAPABILITIES = Capabilities(
@@ -95,7 +109,7 @@ class MutterBackend(WindowBackend):
         super().__init__()
         self._connected: bool = False
         self._proxy: Any = None
-        self._windows: dict[WindowId, WindowInfo] = {}
+        self._release_name: ReleaseName | None = None
         self._outputs: dict[OutputName, OutputInfo] = {}
 
     @classmethod
@@ -110,23 +124,26 @@ class MutterBackend(WindowBackend):
                 "MutterBackend requires a GNOME Wayland session "
                 "(XDG_CURRENT_DESKTOP containing GNOME)"
             )
-        from sdbus import sd_bus_open_user, set_default_bus
-
         try:
-            set_default_bus(sd_bus_open_user())
+            release = await _claim_name(CLIENT_NAME)
         except Exception as exc:
-            raise BackendUnavailable(f"cannot open session bus: {exc}") from exc
+            raise BackendUnavailable(
+                f"cannot claim {CLIENT_NAME} on the session bus "
+                f"(is another Perch running?): {exc}"
+            ) from exc
 
         proxy = _MutterProxy.new_proxy(SERVICE_NAME, OBJECT_PATH)
         try:
             version = await proxy.ping()
         except Exception as exc:
-            raise BackendUnavailable(
+            await _release_quietly(release)
+            raise ExtensionMissing(
                 f"Perch GNOME Shell extension is not reachable on {SERVICE_NAME}: {exc}. "
                 f"Install/enable 'perch@milnet01.github.io' — see STATUS.md."
             ) from exc
 
         log.info("MutterBackend: reached extension, reported version=%r", version)
+        self._release_name = release
         self._proxy = proxy
         self._connected = True
         self.backend_connected.emit()
@@ -136,8 +153,10 @@ class MutterBackend(WindowBackend):
             return
         self._connected = False
         self._proxy = None
-        self._windows.clear()
         self._outputs.clear()
+        if self._release_name is not None:
+            await _release_quietly(self._release_name)
+            self._release_name = None
         self.backend_disconnected.emit("stopped")
 
     @property
@@ -147,36 +166,32 @@ class MutterBackend(WindowBackend):
     # ── Queries ────────────────────────────────────────────────────────────
 
     async def list_windows(self) -> list[WindowInfo]:
-        self._require_connected()
-        payload = await self._proxy.list_windows()
+        payload = await self._call("list_windows")
         return self._decode_windows(payload)
 
     async def get_window(self, wid: WindowId) -> WindowInfo:
-        self._require_connected()
-        payload = await self._proxy.get_window(wid)
-        info = _decode_window(self._parse_json(payload, context="get_window"))
+        parsed = self._parse_json(await self._call("get_window", wid), context="get_window")
+        if isinstance(parsed, dict) and "ok" in parsed:
+            _raise_for_error(parsed, wid=wid)
+        info = _decode_window(parsed)
         if info is None:
             raise UnknownWindow(f"no GNOME window with id {wid!r}")
-        self._windows[info.id] = info
         return info
 
     async def list_outputs(self) -> list[OutputInfo]:
-        self._require_connected()
-        payload = await self._proxy.list_outputs()
+        payload = await self._call("list_outputs")
         outs = self._decode_outputs(payload)
         self._outputs = {o.name: o for o in outs}
         return outs
 
     async def current_desktop(self) -> DesktopIndex:
-        self._require_connected()
-        raw = await self._proxy.current_workspace()
+        raw = await self._call("current_workspace")
         if isinstance(raw, int):
             return raw
         return 0
 
     async def desktop_count(self) -> int:
-        self._require_connected()
-        raw = await self._proxy.workspace_count()
+        raw = await self._call("workspace_count")
         if isinstance(raw, int) and raw > 0:
             return raw
         return 1
@@ -208,35 +223,31 @@ class MutterBackend(WindowBackend):
             "monitor": monitor,
             "desktop": desktop,
         }
-        result = await self._proxy.set_geometry(json.dumps(request))
+        result = await self._call("set_geometry", json.dumps(request))
         parsed = self._parse_json(result, context="set_geometry")
         _raise_for_error(parsed, wid=wid, monitor=monitor)
 
     async def set_state(self, wid: WindowId, state: WindowState) -> None:
-        self._require_connected()
         # Every state forwards to the extension; the extension decides what
         # is supported on the current Mutter version and returns
         # ``{"ok": false, "error": "unsupported", ...}`` if not. We
         # translate that to :class:`BackendUnsupported` via _raise_for_error.
-        result = await self._proxy.set_state(wid, state.value)
+        result = await self._call("set_state", wid, state.value)
         parsed = self._parse_json(result, context="set_state")
         _raise_for_error(parsed, wid=wid)
 
     async def close_window(self, wid: WindowId) -> None:
-        self._require_connected()
-        result = await self._proxy.close_window(wid)
+        result = await self._call("close_window", wid)
         parsed = self._parse_json(result, context="close_window")
         _raise_for_error(parsed, wid=wid)
 
     async def register_hotkey(self, accel: str, callback_id: str) -> None:
-        self._require_connected()
-        result = await self._proxy.register_hotkey(callback_id, accel)
+        result = await self._call("register_hotkey", callback_id, accel)
         parsed = self._parse_json(result, context="register_hotkey")
         _raise_for_error(parsed, wid=callback_id)
 
     async def unregister_hotkey(self, callback_id: str) -> None:
-        self._require_connected()
-        await self._proxy.unregister_hotkey(callback_id)
+        await self._call("unregister_hotkey", callback_id)
 
     # ── Decoding helpers ───────────────────────────────────────────────────
 
@@ -249,7 +260,6 @@ class MutterBackend(WindowBackend):
             info = _decode_window(entry)
             if info is not None:
                 infos.append(info)
-                self._windows[info.id] = info
         return infos
 
     def _decode_outputs(self, payload: Any) -> list[OutputInfo]:
@@ -275,6 +285,25 @@ class MutterBackend(WindowBackend):
                 ) from exc
         return payload
 
+    async def _call(self, method: str, *args: Any) -> Any:
+        """Call the extension; translate losing it to a disconnect.
+
+        A D-Bus error that is not the extension going away (a refusal, an
+        exception inside it) is a :class:`BackendError`.
+        """
+        self._require_connected()
+        try:
+            return await getattr(self._proxy, method)(*args)
+        except _GONE as exc:
+            self._connected = False
+            self._proxy = None
+            self.backend_disconnected.emit(f"GNOME extension went away: {exc}")
+            raise BackendDisconnected(f"GNOME extension went away: {exc}") from exc
+        except BackendError:
+            raise
+        except Exception as exc:
+            raise BackendError(f"GNOME extension {method} failed: {exc}") from exc
+
     def _require_connected(self) -> None:
         if not self._connected or self._proxy is None:
             raise BackendDisconnected(
@@ -296,45 +325,60 @@ class _MutterProxy(
 ):
     """sdbus proxy for ``io.github.milnet01.Perch.Mutter1``.
 
+    Each method names its D-Bus member: sdbus otherwise turns
+    ``list_windows`` into ``ListWindows``, which the extension does not
+    export (PERC-0212).
+
     The ``# type: ignore[empty-body]`` markers are the standard pattern for
     sdbus proxy classes — the decorator supplies the runtime body but
     mypy still sees ``...``.
     """
 
-    @dbus_method_async(result_signature="s")
+    @dbus_method_async(result_signature="s", method_name="ping")
     async def ping(self) -> str: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(result_signature="s")
+    @dbus_method_async(result_signature="s", method_name="list_windows")
     async def list_windows(self) -> str: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(input_signature="s", result_signature="s")
+    @dbus_method_async(input_signature="s", result_signature="s", method_name="get_window")
     async def get_window(self, wid: str) -> str: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(result_signature="s")
+    @dbus_method_async(result_signature="s", method_name="list_outputs")
     async def list_outputs(self) -> str: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(result_signature="i")
+    @dbus_method_async(result_signature="i", method_name="current_workspace")
     async def current_workspace(self) -> int: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(result_signature="i")
+    @dbus_method_async(result_signature="i", method_name="workspace_count")
     async def workspace_count(self) -> int: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(input_signature="s", result_signature="s")
+    @dbus_method_async(input_signature="s", result_signature="s", method_name="set_geometry")
     async def set_geometry(self, request_json: str) -> str: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(input_signature="ss", result_signature="s")
+    @dbus_method_async(input_signature="ss", result_signature="s", method_name="set_state")
     async def set_state(self, wid: str, state: str) -> str: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(input_signature="s", result_signature="s")
+    @dbus_method_async(input_signature="s", result_signature="s", method_name="close_window")
     async def close_window(self, wid: str) -> str: ...  # type: ignore[empty-body]
 
-    @dbus_method_async(input_signature="ss", result_signature="s")
+    @dbus_method_async(input_signature="ss", result_signature="s", method_name="register_hotkey")
     async def register_hotkey(  # type: ignore[empty-body]
         self, callback_id: str, accel: str
     ) -> str: ...
 
-    @dbus_method_async(input_signature="s")
+    @dbus_method_async(input_signature="s", method_name="unregister_hotkey")
     async def unregister_hotkey(self, callback_id: str) -> None: ...
+
+
+#: Claims CLIENT_NAME; a seam the fake transport replaces.
+_claim_name = claim_session_name
+
+
+async def _release_quietly(release: ReleaseName) -> None:
+    try:
+        await release()
+    except Exception as exc:  # tear-down: the bus may already be gone
+        log.debug("releasing %s: %s", CLIENT_NAME, exc)
 
 
 # ── JSON decoders (shape: extension/extension.js emits these exactly) ──────
@@ -357,14 +401,15 @@ def _decode_window(entry: Any) -> WindowInfo | None:
         state = WindowState(state_raw)
     except ValueError:
         state = WindowState.NORMAL
-    type_raw = str(entry.get("type") or "normal").lower()
+    type_raw = str(entry.get("type") or "unknown").lower()
     try:
         wtype = WindowType(type_raw)
     except ValueError:
-        wtype = WindowType.NORMAL
+        wtype = WindowType.UNKNOWN
     pid = entry.get("pid")
     if not isinstance(pid, int) or pid <= 0:
         pid = None
+    desktop = entry.get("desktop")
     return WindowInfo(
         id=str(entry.get("id") or ""),
         app_id=str(entry.get("app_id") or "").lower(),
@@ -375,7 +420,8 @@ def _decode_window(entry: Any) -> WindowInfo | None:
         state=state,
         geometry=geom,
         monitor=str(entry.get("monitor") or ""),
-        desktop=int(entry.get("desktop", 0)),
+        # A window on every workspace has none; it reads as the first.
+        desktop=desktop if isinstance(desktop, int) and desktop >= 0 else 0,
     )
 
 
@@ -426,14 +472,13 @@ def _raise_for_error(
     The extension returns ``{"ok": true}`` on success and
     ``{"ok": false, "error": "<kind>", "message": "..."}`` on failure,
     where ``kind`` is one of ``unknown_window``, ``unknown_output``,
-    ``unsupported``. Plain-truthy or non-dict replies are treated as
-    success (the extension's ``ping()`` returns a version string, not an
-    envelope).
+    ``unknown_desktop``, ``unsupported``. Anything but ``{"ok": true}`` is
+    a failure, an envelope with no kind included.
     """
+    if isinstance(parsed, dict) and parsed.get("ok") is True:
+        return
     if not isinstance(parsed, dict):
-        return
-    if parsed.get("ok"):
-        return
+        raise BackendError(f"GNOME extension sent no reply envelope: {type(parsed).__name__}")
     kind = str(parsed.get("error") or "")
     message = str(parsed.get("message") or "")
     if kind == "unknown_window":
@@ -442,8 +487,7 @@ def _raise_for_error(
         raise UnknownOutput(message or f"no GNOME output named {monitor!r}")
     if kind == "unsupported":
         raise BackendUnsupported(message or "operation unsupported by extension")
-    if kind:
-        raise BackendError(f"GNOME extension error {kind!r}: {message}")
+    raise BackendError(f"GNOME extension error {kind or 'unspecified'!r}: {message}")
 
 
 __all__ = ["MutterBackend"]

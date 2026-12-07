@@ -133,6 +133,9 @@ faulthandler_timeout = 60
 markers = [
     "x11: live integration tests that require Xvfb + openbox; run with 'pytest -m x11' to include, 'pytest -m \"not x11\"' to exclude.",
     "kwin: live integration tests that spawn a private dbus + kwin_wayland --virtual; run with 'pytest -m kwin' to include, 'pytest -m \"not kwin\"' to exclude.",
+    "sway: live integration tests that spawn a headless sway; run with 'pytest -m sway'.",
+    "hyprland: live integration tests that spawn Hyprland nested in a headless GNOME Shell; run with 'pytest -m hyprland'.",
+    "gnome: live integration tests that spawn a headless GNOME Shell with Perch's extension; run with 'pytest -m gnome'.",
 ]
 
 [tool.bandit]

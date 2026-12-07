@@ -103,9 +103,9 @@ assert the mock's driver, not the contract. Adding a backend means making it
 pass this suite unchanged; see [03-backend-interface.md](03-backend-interface.md)
 §Mock backend and §Capability negotiation.
 
-## Live integration tests (`x11` / `kwin` markers)
+## Live integration tests (`x11` / `kwin` / `sway` / `hyprland` / `gnome` markers)
 
-Two markers gate tests that spawn a **real** compositor:
+These markers gate tests that spawn a **real** compositor:
 
 - `@pytest.mark.x11` — launches `Xvfb` + `openbox` (fixture in
   `tests/backend/x11/conftest.py`); self-skips when those binaries are absent.
@@ -115,13 +115,20 @@ Two markers gate tests that spawn a **real** compositor:
   developer's own KWin scripts folder. Each test runs its scenario in a fresh
   Python process, because a second backend start in one process does not
   come up; outcomes are polled against a deadline, not read after a sleep.
+- `@pytest.mark.sway`, `@pytest.mark.hyprland`, `@pytest.mark.gnome` — each
+  starts its compositor headless on a private runtime directory, home and
+  session bus (`tests/backend/live_wayland.py`): Sway on the wlroots headless
+  backend, GNOME Shell with `--headless --virtual-monitor` and Perch's
+  extension installed into the private home, and Hyprland, which has no
+  headless mode, nested inside a headless GNOME Shell. Each self-skips when its
+  binaries are absent.
 
-They are **opt-in**: run with `pytest -m x11` (or `-m kwin`). They are excluded
-by default in `local_CI.sh` (`pytest -m "not x11 and not kwin"`) because a dev
-box may have `openbox` installed and would run them live and flaky. **CI does
-not exclude them** — it runs `pytest -ra` with no marker filter; it installs `xvfb` but no
-`openbox` / `kwin_wayland`, so the live fixtures self-skip and the effect is the
-same. Live tests therefore give
+They are **opt-in**: run with `pytest -m x11` (or another marker). They are
+excluded by default in `local_CI.sh` (`pytest -m "not x11 and not kwin and not
+sway and not hyprland and not gnome"`) because a dev box may have the
+compositors installed and would run them live and flaky. **CI does not exclude
+them** — it runs `pytest -ra` with no marker filter; it installs `xvfb` but no
+compositor, so the live fixtures self-skip and the effect is the same. Live tests therefore give
 coverage only on a machine with the compositor present, never a false green.
 
 ## Regression tests: reproduce-before-fix
@@ -152,7 +159,7 @@ and [contributing-dev-setup.md](contributing-dev-setup.md)). `local_CI.sh` and
   suite runs fully offline. This is a convention, not a flag-enforced gate: keep
   it green by construction. Compositor transports are exercised via
   `MockBackend` or the gated live markers, never a real remote.
-- **No reliance on a real display outside the `x11` / `kwin` markers.** Default
+- **No reliance on a real display outside the live markers.** Default
   tests run under offscreen QPA — a real X server or compositor is neither
   assumed nor required. If a test needs
   one, it carries the appropriate marker and its skip guard — it never assumes

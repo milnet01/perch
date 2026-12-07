@@ -46,14 +46,15 @@ def test_decode_window_builds_full_shape() -> None:
     assert info.desktop == 2
 
 
-def test_decode_window_coerces_unknown_type_to_normal() -> None:
+def test_decode_window_coerces_unknown_type_to_unknown() -> None:
+    """A tooltip or notification read as NORMAL was placed (PERC-0214)."""
     entry = {
         "id": "1", "x": 0, "y": 0, "w": 100, "h": 100,
         "type": "gnome-panel-thing",
     }
     info = _decode_window(entry)
     assert info is not None
-    assert info.type is WindowType.NORMAL
+    assert info.type is WindowType.UNKNOWN
 
 
 def test_decode_window_coerces_unknown_state_to_normal() -> None:
@@ -106,10 +107,13 @@ def test_decode_output_falls_back_when_work_area_missing() -> None:
     assert out.work_area == out.geometry
 
 
-def test_raise_for_error_passes_through_success() -> None:
+def test_raise_for_error_passes_only_ok_true() -> None:
+    """Every command replies with an envelope; anything else is a failure,
+    as is one with no error kind (PERC-0214)."""
     _raise_for_error({"ok": True})
-    _raise_for_error("plain string reply")  # non-dict → no-op
-    _raise_for_error(None)
+    for reply in ("plain string reply", None, {"ok": False}):
+        with pytest.raises(BackendError):
+            _raise_for_error(reply)
 
 
 def test_raise_for_error_unknown_window() -> None:

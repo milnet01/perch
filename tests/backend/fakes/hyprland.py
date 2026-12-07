@@ -91,13 +91,25 @@ REPLIES: dict[str, Any] = {
     "activeworkspace": _WORKSPACE,
 }
 
+#: The window-targeted dispatchers of Hyprland before 0.57 (wiki 0.54.0,
+#: Configuring/Dispatchers) that Perch sends.
 _DISPATCHERS = frozenset(
-    {"movetoworkspacesilent", "movewindow", "moveactive", "resizeactive",
-     "fullscreen", "closewindow"}
+    {"movetoworkspacesilent", "movewindowpixel", "resizewindowpixel",
+     "fullscreenstate", "focuswindow", "closewindow"}
 )
+
+#: Every request the fake received, in order: "j/clients",
+#: "dispatch movewindowpixel exact 1 2,address:0x…", one entry per command
+#: of a batch.
+REQUESTS: list[str] = []
 
 
 def _answer(request: str) -> str:
+    if request.startswith("[[BATCH]]"):
+        # hyprctl --batch: commands split on ";", replies blank-line separated.
+        parts = [p.strip() for p in request.removeprefix("[[BATCH]]").split(";") if p.strip()]
+        return "\n\n\n".join(_answer(f"/{p}") for p in parts)
+    REQUESTS.append(request.lstrip("/"))
     flags, _, command = request.partition("/")
     name, _, args = command.partition(" ")
     if name == "dispatch":
@@ -129,6 +141,7 @@ async def serve(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> AsyncIterator
     ) -> None:
         events.append(writer)
 
+    REQUESTS.clear()
     try:
         base = runtime / "hypr" / SIGNATURE
         base.mkdir(parents=True)

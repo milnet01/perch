@@ -36,6 +36,11 @@ EXTENSION_UUID: str = "perch@milnet01.github.io"
 #: Session-bus name the Shell extension exports.
 SERVICE_NAME: str = "io.github.milnet01.Perch.Mutter"
 
+#: Name the backend claims on its own connection: the extension answers
+#: only this name's owner (docs/security-standards.md). The same name the
+#: KWin backend owns; one backend runs at a time.
+CLIENT_NAME: str = "io.github.milnet01.Perch"
+
 #: Object path exporting the ``Mutter1`` interface.
 OBJECT_PATH: str = "/Mutter"
 
@@ -48,6 +53,7 @@ MIN_GNOME_VERSION: tuple[int, int] = (48, 0)
 
 __all__ = [
     "BUNDLED_EXTENSION_DIR",
+    "CLIENT_NAME",
     "EXTENSION_UUID",
     "INTERFACE_NAME",
     "MIN_GNOME_VERSION",

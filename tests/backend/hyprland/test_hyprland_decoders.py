@@ -40,7 +40,7 @@ def test_decode_client_normal_toplevel() -> None:
         "workspace": {"id": 3, "name": "3"},
         "fullscreen": False,
     }
-    info = _decode_client(entry)
+    info = _decode_client(entry, {})
     assert info.id == "0x55a001"
     assert info.app_id == "firefox"
     assert info.wm_class == "firefox"
@@ -61,8 +61,32 @@ def test_decode_client_special_workspace_maps_to_minimised() -> None:
         "class": "app",
         "workspace": {"id": -99, "name": "special"},
     }
-    info = _decode_client(entry)
+    info = _decode_client(entry, {})
     assert info.state is WindowState.MINIMIZED
+
+
+def test_decode_client_special_workspace_without_an_id_is_minimised() -> None:
+    """Hyprland 0.57 reports a special workspace with no id at all."""
+    entry = {
+        "address": "0x55a002", "at": [0, 0], "size": [100, 100], "class": "app",
+        "workspace": {"address": "special:special", "type": "special", "name": "special:special"},
+    }
+    assert _decode_client(entry, {}).state is WindowState.MINIMIZED
+
+
+def test_decode_client_maps_the_monitor_id_to_its_name() -> None:
+    """Hyprland reports a client's monitor as a number (PERC-0215)."""
+    entry = {"address": "0x1", "at": [0, 0], "size": [1, 1], "monitor": 1}
+    assert _decode_client(entry, {0: "DP-1", 1: "HDMI-A-1"}).monitor == "HDMI-A-1"
+    assert _decode_client(entry, {}).monitor == ""
+
+
+def test_decode_client_fullscreen_levels() -> None:
+    """1 is Hyprland's maximise, 2 fullscreen (PERC-0045)."""
+    base = {"address": "0x1", "at": [0, 0], "size": [1, 1], "workspace": {"id": 1}}
+    assert _decode_client({**base, "fullscreen": 1}, {}).state is WindowState.MAXIMIZED
+    assert _decode_client({**base, "fullscreen": 2}, {}).state is WindowState.FULLSCREEN
+    assert _decode_client({**base, "fullscreen": 0}, {}).state is WindowState.NORMAL
 
 
 def test_decode_client_fullscreen_takes_priority_over_workspace_state() -> None:
@@ -72,9 +96,9 @@ def test_decode_client_fullscreen_takes_priority_over_workspace_state() -> None:
         "size": [100, 100],
         "class": "app",
         "workspace": {"id": 1, "name": "1"},
-        "fullscreen": True,
+        "fullscreen": 2,
     }
-    info = _decode_client(entry)
+    info = _decode_client(entry, {})
     assert info.state is WindowState.FULLSCREEN
 
 
@@ -87,7 +111,7 @@ def test_decode_client_pid_zero_becomes_none() -> None:
         "pid": 0,
         "workspace": {"id": 1, "name": "1"},
     }
-    info = _decode_client(entry)
+    info = _decode_client(entry, {})
     assert info.pid is None
 
 
@@ -103,7 +127,7 @@ def test_decode_monitor_subtracts_reserved_margins_for_work_area() -> None:
         "refreshRate": 144.0,
         "focused": True,
     }
-    out = _decode_monitor(entry)
+    out = _decode_monitor(entry, primary=True)
     assert out.geometry.w == 2560
     assert out.work_area.x == 10
     assert out.work_area.y == 20
@@ -112,6 +136,8 @@ def test_decode_monitor_subtracts_reserved_margins_for_work_area() -> None:
     assert out.scale == 1.5
     assert out.refresh_mhz == 144000
     assert out.is_primary is True
+    # Focus does not decide it: the focused monitor moves with the mouse.
+    assert _decode_monitor(entry).is_primary is False
 
 
 def test_decode_monitor_handles_missing_reserved() -> None:
@@ -180,8 +206,8 @@ def test_a_workspace_move_is_reported_as_geometry(
 
     b = HyprlandBackend()
     b._connected = True
-    b._windows = {"0x55a001": _decode_client(_client())}
-    moved = _decode_client(_client(workspace={"id": 3, "name": "3"}))
+    b._announced = {"0x55a001": _decode_client(_client(), {})}
+    moved = _decode_client(_client(workspace={"id": 3, "name": "3"}), {})
 
     async def _list() -> list[object]:
         b._windows = {moved.id: moved}
@@ -191,7 +217,7 @@ def test_a_workspace_move_is_reported_as_geometry(
     desktops: list[int] = []
     b.geometry_changed.connect(lambda _w, _g, _m, desk: desktops.append(desk))
 
-    asyncio.run(b._on_window_event("movewindow", ""))
+    asyncio.run(b._on_window_event())
 
     assert desktops == [2]
 

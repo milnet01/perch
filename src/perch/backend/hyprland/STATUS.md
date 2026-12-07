@@ -8,11 +8,11 @@ than the X11 / KWin backends. Authoritative design:
 
 | Capability | Value | Notes |
 |---|---|---|
-| `can_set_position` | True | `hyprctl dispatch moveactive exact X Y,address:0x…`. Applies cleanly only to floating windows. |
-| `can_set_size` | True | `resizeactive exact W H,address:0x…`. |
-| `can_set_monitor` | True | `movewindow mon:<NAME>,address:0x…`. |
-| `can_set_desktop` | True | `movetoworkspacesilent N,address:0x…` (1-based). |
-| `can_set_state` | True | `MINIMIZED` → move to `special` workspace; `FULLSCREEN` → `fullscreen 1`; `NORMAL` → `fullscreen 0`. `MAXIMIZED` raises `BackendUnsupported` (rules engine substitutes work-area geometry). |
+| `can_set_position` | True | `hl.dsp.window.move` from 0.57, `movewindowpixel exact X Y,address:0x…` before. Applies cleanly only to floating windows. |
+| `can_set_size` | True | `hl.dsp.window.resize` / `resizewindowpixel exact W H,address:0x…`. |
+| `can_set_monitor` | True | Moves the window to the workspace shown on that monitor. |
+| `can_set_desktop` | True | `hl.dsp.window.move({ workspace = N, follow = false })` / `movetoworkspacesilent N,address:0x…` (1-based). |
+| `can_set_state` | True | `NORMAL` / `MAXIMIZED` / `FULLSCREEN` → fullscreen state 0 / 1 / 2 on the named window, focus unchanged; `MINIMIZED` → the `special` workspace. |
 | `can_enumerate_windows` | True | `hyprctl -j clients`. |
 | `can_observe_geometry` | True | `.socket2.sock` event stream; events trigger re-queries rather than parsing each event's field layout (shifts across minor releases). |
 | `can_observe_outputs` | True | `monitoradded` / `monitorremoved` events trigger re-queries of `hyprctl -j monitors`. |
@@ -31,9 +31,12 @@ than a clean "unsupported" message.
 
 - Enumeration (`list_windows`, `list_outputs`, `current_desktop`,
   `desktop_count`).
-- Commands (`set_geometry`, `set_state`, `close_window`).
+- Commands (`set_geometry`, `set_state`, `close_window`), each naming its
+  window, one `hyprctl --batch` per call. The version read at start picks
+  Lua (0.57 on) or the older dispatcher language.
 - Lifecycle: `start()` opens the event stream and primes window/output
-  caches; `stop()` cancels the reader task.
+  caches; `stop()` cancels the reader and refresh tasks and closes the
+  socket, also after Hyprland has closed it.
 - Event handling: defensive — unknown event names are logged at DEBUG
   and skipped. See `_dispatch_event_line` in `backend.py`.
 
@@ -64,18 +67,19 @@ than a clean "unsupported" message.
   `address` hex string (e.g. `"0x55a..."`). `WindowId` is that string;
   don't confuse it with the X11 `0x…` WID on the KWin-X11 side.
 - **Workspace numbering.** Hyprland workspace IDs are 1-based and sparse
-  (user can jump from 1 to 5 to 9). `desktop_count()` reports the count
-  of *active* workspaces, which may be less than the highest ID.
+  (user can jump from 1 to 5 to 9). Desktop *N* is workspace *N+1*, so
+  `desktop_count()` reports the highest ID.
+- **Monitor ids.** `hyprctl -j clients` gives a client's monitor as a
+  number; it is mapped to the name from `hyprctl -j monitors`.
 - **Socket path.** Hyprland 0.39.x moved the IPC sockets from
   `/tmp/hypr/$HIS/` to `$XDG_RUNTIME_DIR/hypr/$HIS/`. `is_available()`
   checks both.
 
 ## Tested Hyprland versions
 
-None yet — this is the landing commit. Community contributors running
-Hyprland should exercise the backend against their installed Hyprland
-version and report findings (IPC skews, event-format shifts) in an
-issue.
+**Hyprland 0.57.2** (Lua dispatch), nested in a headless GNOME Shell,
+by `pytest -m hyprland` (`tests/backend/hyprland/test_live_hyprland.py`).
+The pre-0.57 commands follow the Hyprland 0.54 wiki and are not run live.
 
 ## Contributing
 

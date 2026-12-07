@@ -31,7 +31,13 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
 from . import __version__, autostart, hostenv, paths
-from .backend import BackendError, BackendUnavailable, WindowBackend, select
+from .backend import (
+    BackendError,
+    BackendUnavailable,
+    ExtensionMissing,
+    WindowBackend,
+    select,
+)
 from .backend.base import BackendUnsupported
 from .backend.mock import MockBackend
 from .config import Config, load_or_create
@@ -98,18 +104,12 @@ def _appindicator_hint_box() -> QMessageBox:
     return box
 
 
-def _initial_tray_state(
-    config: Config,
-    *,
-    backend: WindowBackend,
-    awaiting_extension: bool = False,
-) -> TrayState:
+def _initial_tray_state(config: Config, *, backend: WindowBackend) -> TrayState:
     return TrayState(
         active_profile=None,
         active_layout=None,
         available_layouts=tuple(config.layouts.keys()),
         user_snaps=tuple(config.snaps.values()),
-        awaiting_extension=awaiting_extension,
         # MockBackend is UI-only mode: nothing is managed, and docs/08-ui.md
         # §Icon states gives that the error icon and tooltip.
         compositor_missing=isinstance(backend, MockBackend),
@@ -453,7 +453,7 @@ async def _run_startup_dialogs(
     *,
     have_host: bool,
     gnome: bool,
-    awaiting_extension: bool,
+    needs_appindicator: bool,
     stop: asyncio.Event,
 ) -> tuple[Config, WizardOutcome | None]:
     """First run gets the setup wizard; a later launch on GNOME Wayland
@@ -472,7 +472,7 @@ async def _run_startup_dialogs(
         if outcome is not None:
             config = outcome.config
         return config, outcome
-    if awaiting_extension:
+    if needs_appindicator:
         await show_modal(_appindicator_hint_box(), stop)
     return config, None
 
@@ -490,6 +490,17 @@ async def _start_backend(
     """
     unwire = wire_backend_status(backend, controller, tray)
     try:
+        await backend.start()
+    except ExtensionMissing as exc:
+        # GNOME without Perch's extension: the warning state that says what
+        # to install, not "no compatible compositor" (docs/08 §Icon states).
+        log.error("%s; continuing in UI-only mode", exc)
+        unwire()
+        backend = MockBackend()
+        controller.set_state(
+            replace(controller.state, awaiting_extension=True, compositor_missing=False)
+        )
+        wire_backend_status(backend, controller, tray)
         await backend.start()
     except BackendError as exc:
         log.error(
@@ -682,10 +693,10 @@ async def main(
     # "icon never becomes visible".
     have_host = sni_host_available() if have_sni_host is None else have_sni_host
     gnome = is_gnome_wayland() if gnome_wayland is None else gnome_wayland
-    awaiting_extension = False
+    needs_appindicator = False
     if not have_host:
         if gnome:
-            awaiting_extension = True
+            needs_appindicator = True
         else:
             log.warning(
                 "no StatusNotifierHost detected; tray icon may be invisible"
@@ -700,7 +711,7 @@ async def main(
         backend,
         have_host=have_host,
         gnome=gnome,
-        awaiting_extension=awaiting_extension,
+        needs_appindicator=needs_appindicator,
         stop=close_event,
     )
     if close_event.is_set():
@@ -713,11 +724,7 @@ async def main(
         app.quit()
         return 0
 
-    controller = TrayController(
-        _initial_tray_state(
-            config, backend=backend, awaiting_extension=awaiting_extension
-        )
-    )
+    controller = TrayController(_initial_tray_state(config, backend=backend))
     tray = TrayIcon(controller, icons=load_tray_icons())
     tray.show()
     backend = await _start_backend(backend, controller, tray)

@@ -237,7 +237,7 @@ for ver in "${MATRIX[@]}"; do
   run "pytest ($ver)" timeout --kill-after=10 600 \
     env PATH="$BIN:$PATH" QT_QPA_PLATFORM=offscreen \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/perch-test-bus \
-    pytest -ra -m "not x11 and not kwin"
+    pytest -ra -m "not x11 and not kwin and not sway and not hyprland and not gnome"
 done
 
 # ==== job: packaging (ci.yml) ================================================

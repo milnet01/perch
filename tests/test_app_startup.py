@@ -277,3 +277,28 @@ async def test_a_settings_save_re_registers_snap_hotkeys(
             break
         await asyncio.sleep(0.02)
     assert backend.hotkeys == {callback_id("left"): "Meta+Left"}
+
+
+# ── PERC-0092: GNOME without Perch's extension ─────────────────────────────
+
+
+async def test_missing_gnome_extension_shows_the_awaiting_state(
+    qapp: QApplication,
+) -> None:
+    """It showed "no compatible compositor" (the error state); docs/08
+    §Icon states gives it the warning state that says what to install."""
+    from perch.backend import ExtensionMissing
+    from perch.ui.icons import load_tray_icons
+    from perch.ui.tray import TrayController, TrayIcon, TrayIconState, TrayState
+
+    class _NoExtension(MockBackend):
+        async def start(self) -> None:
+            raise ExtensionMissing("Perch GNOME Shell extension is not reachable")
+
+    controller = TrayController(TrayState(None, None, ()))
+    tray = TrayIcon(controller, icons=load_tray_icons())
+    backend = await perch_app._start_backend(_NoExtension(), controller, tray)
+    assert type(backend) is MockBackend
+    assert controller.state.awaiting_extension is True
+    assert controller.state.compositor_missing is False
+    assert controller.state.icon_state is TrayIconState.WARNING

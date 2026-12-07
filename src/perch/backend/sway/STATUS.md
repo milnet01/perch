@@ -13,7 +13,7 @@ than the X11 / KWin backends. Authoritative design: `docs/06-backend-stubs.md`
 | `can_set_monitor` | True | `move container to output <NAME>`. |
 | `can_set_desktop` | True | `move container to workspace number <N+1>`. |
 | `can_set_state` | True | `MINIMIZED` → `move scratchpad`; `FULLSCREEN` → `fullscreen enable`; `NORMAL` → `fullscreen disable`. `MAXIMIZED` raises `BackendUnsupported` (rules engine substitutes work-area geometry). |
-| `can_enumerate_windows` | True | `get_tree()` + `leaves()` filter. |
+| `can_enumerate_windows` | True | `get_tree()`, every view tiled or floating (`descendants()`; i3ipc's `leaves()` drops floating ones). |
 | `can_observe_geometry` | **False** | Planned: i3-IPC `window` event stream. `start()` does not subscribe yet, so restore-on-open does not run on Sway. |
 | `can_observe_outputs` | **False** | Planned: i3-IPC `output` event stream; not subscribed yet. |
 | `can_register_hotkeys` | **False** | Sway owns hotkeys via its config; no runtime grab API. |
@@ -22,8 +22,13 @@ than the X11 / KWin backends. Authoritative design: `docs/06-backend-stubs.md`
 ## What works
 
 - Enumeration (`list_windows`, `list_outputs`, `current_desktop`, `desktop_count`).
-- Commands (`set_geometry`, `set_state`, `close_window`) against `[con_id=N]`.
-- Lifecycle: `start()` opens the async i3-IPC connection; `stop()` tears it down.
+- Commands (`set_geometry`, `set_state`, `close_window`) against `[con_id=N]`,
+  `;`-separated so each keeps its criteria.
+- Geometry is the outer edge, title bar included, so a restore puts a
+  window back where it was read.
+- Lifecycle: `start()` opens the async i3-IPC connection; `stop()` closes
+  both of its sockets. Sway exiting is reported as a disconnect at the next
+  call.
 
 ## What does not work (by design)
 
@@ -33,9 +38,9 @@ than the X11 / KWin backends. Authoritative design: `docs/06-backend-stubs.md`
 - **Hotkeys.** Users wanting Perch hotkeys on Sway bind keys to
   `swaymsg exec perch ...` (or a future `perch-cli` invocation) in their
   Sway config. `register_hotkey` raises `BackendUnsupported`.
-- **Position writes on tiled windows.** Sway's IPC accepts the `move
-  position` command for any con, but the compositor ignores it for tiled
-  windows. Perch is most useful on Sway for floating windows
+- **Position writes on tiled windows.** Sway refuses `move position` on
+  a tiled window, so `set_geometry` sends a tiled window only its workspace
+  and output moves. Perch is most useful on Sway for floating windows
   (pop-outs, scratchpads, video-call windows), workspace-assignment rules
   (e.g. "Signal always on workspace 9"), and snap-preset-style resize.
 
@@ -45,21 +50,17 @@ than the X11 / KWin backends. Authoritative design: `docs/06-backend-stubs.md`
   `perch[sway]` optional extra; `SwayBackend.is_available()` returns True
   only when `$SWAYSOCK` is set. `start()` raises `BackendUnavailable` if
   the binding is not installed.
-- **Workspace numbering:** Sway allows named-only workspaces (no `num`).
-  We report those as desktop index 0. The i3-IPC `num` field is used for
-  numeric workspaces.
-- **Output `refresh_mhz`:** populated from the `current_mode.refresh`
-  field, which Sway reports in Hz on some versions and mHz on others.
-  Downstream code only uses this for display, so the unit mismatch is
-  cosmetic. Consider normalising if an actual consumer of the field
-  appears.
+- **Workspace numbering:** desktop *N* is workspace number *N+1*, for
+  windows, `current_desktop` and `desktop_count` (the highest number).
+  Sway allows named-only workspaces (no `num`); we report those as
+  desktop index 0.
+- **Output `refresh_mhz`:** `current_mode.refresh`, which Sway reports
+  in mHz.
 
 ## Tested Sway versions
 
-None yet — this is the landing commit. Community contributors running
-Sway should exercise the `pytest -m sway` marker (to be added when the
-first live test lands) and report their Sway + i3ipc versions in an
-issue.
+**Sway 1.12** with i3ipc 2.2.1, headless, by `pytest -m sway`
+(`tests/backend/sway/test_live_sway.py`).
 
 ## Contributing
 

@@ -193,10 +193,20 @@ def check_compositor(backend: WindowBackend | None) -> CheckResult:
                 "on this session.",
             ),
         )
+    detail = label
+    if type(backend).__name__ == "MutterBackend":
+        # The extension cannot be installed from inside Perch (a Flatpak has
+        # no way to); docs/06 §Extension delivery and two-step install.
+        detail = QCoreApplication.translate(
+            "perch.ui.onboarding",
+            "{label} — GNOME needs Perch's GNOME Shell extension "
+            "(perch@milnet01.github.io), installed and enabled separately. "
+            "Until it is, Perch cannot move windows.",
+        ).format(label=label)
     return CheckResult(
         BADGE_OK,
         QCoreApplication.translate("perch.ui.onboarding", "Compositor detected"),
-        label,
+        detail,
     )
 
 

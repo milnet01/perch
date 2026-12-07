@@ -36,7 +36,9 @@ Two halves shipped from the same Python package:
 - Debian 13 "Trixie" (Aug 2025) ships GNOME 48 — the trailing distro.
 - Ubuntu 25.10 ships GNOME 49; 26.04 LTS (Apr 2026) expected on GNOME 50.
 
-`extension/metadata.json` lists `shell-version: ["48", "49", "50"]`.
+`extension/metadata.json` lists `shell-version: ["48", "49", "50", "51"]`.
+Where GNOME 49 changed the API (maximise calls, the monitor manager,
+per-monitor scale), `extension.js` branches on `Config.PACKAGE_VERSION`.
 Unsupported versions must register a separate git branch (see below).
 
 ## Two-step install
@@ -58,7 +60,8 @@ Three user paths (order of preference):
    back in. `--force` replaces an existing install.
 
 Until the extension is enabled, `MutterBackend.start()` raises
-`BackendUnavailable` with the instruction string from `backend.py`.
+`ExtensionMissing` (a `BackendUnavailable`), and the tray shows its
+awaiting-extension state (docs/08 §Icon states).
 
 ## Extension lifecycle across GNOME versions
 
@@ -91,8 +94,14 @@ a follow-up PR or is provided by the per-GNOME packaging.
   `Mutter1` interface documented in `backend.py`.
 - Window enumeration + describe shape matches the decoders in
   `backend.py`.
-- Geometry writes with the unmaximize-then-move dance.
+- Geometry writes with the unmaximize-then-move dance. A workspace or
+  monitor that does not exist fails the request before anything moves.
 - State transitions (normal / maximized / minimized / fullscreen).
+- Monitors are named by connector (`DP-1`), as on the other backends.
+- Callers: only the owner of `io.github.milnet01.Perch` (Perch, which
+  claims it on start) may call anything but `ping`.
+- Losing the extension while Perch runs reports the backend
+  disconnected.
 
 ## What does not work (by design / by deferral)
 
@@ -106,9 +115,9 @@ a follow-up PR or is provided by the per-GNOME packaging.
 
 ## Tested GNOME versions
 
-None yet — this is the landing commit. Community contributors
-running GNOME should install the dev-path scaffold and verify basic
-round-trip with a minimal test.
+**GNOME Shell 51**, headless, by `pytest -m gnome`
+(`tests/backend/mutter/test_live_gnome.py`). 48–50 are claimed from the
+porting guides, not run.
 
 ## Contributing
 

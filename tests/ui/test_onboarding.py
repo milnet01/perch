@@ -108,6 +108,15 @@ def test_compositor_row_names_the_backend() -> None:
     assert result.detail == "KWin / Plasma"
 
 
+def test_compositor_row_on_gnome_says_the_extension_is_separate() -> None:
+    """docs/06 §Extension delivery promises this in the first-run wizard."""
+    stub = cast(WindowBackend, type("MutterBackend", (), {})())
+    result = check_compositor(stub)
+    assert result.badge == BADGE_OK
+    assert result.detail.startswith("Mutter / GNOME — ")
+    assert "perch@milnet01.github.io" in result.detail
+
+
 def test_compositor_row_warns_on_the_mock_backend() -> None:
     assert backend_label(MockBackend()) is None
     result = check_compositor(MockBackend())

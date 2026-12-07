@@ -78,10 +78,11 @@ EQUIVALENT: dict[str, list[str]] = {
 # Differences that are deliberate, with the reason. Recorded here so a
 # reader can tell a considered deviation from an accident.
 KNOWN_DEVIATIONS = """\
-  - pytest: CI runs the whole suite; local_CI.sh excludes the x11/kwin
-    markers. CI installs no compositor so those tests skip there anyway,
-    and this box has openbox, so they would run (live and flaky) and break
-    the "green local implies green CI" implication."""
+  - pytest: CI runs the whole suite; local_CI.sh excludes the live
+    x11/kwin/sway/hyprland/gnome markers. CI installs no compositor so those
+    tests skip there anyway, and this box has the compositors, so they would
+    run (live and flaky) and break the "green local implies green CI"
+    implication."""
 
 RUN_LABEL = re.compile(r'\brun\s+"([^"]+)"')
 # A local label may carry the matrix interpreter it ran under: `pytest (3.14)`.

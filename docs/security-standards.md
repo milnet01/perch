@@ -87,8 +87,9 @@ looks up Perch's unique bus name once at start and sends everything there, so
 a program that takes `io.github.milnet01.Perch` after Perch exits hears
 nothing. The KWin backend keeps window titles out of its error messages and
 log lines (`perch.logging_privacy`). The GNOME extension validates its
-arguments but cannot yet do the same for its caller; `ROADMAP.md` PERC-0070
-carries why and what it would take.
+arguments and answers only the current owner of `io.github.milnet01.Perch`,
+which Perch takes on start; any other caller gets `AccessDenied` (`ping`
+excepted).
 
 - **X11** ([04-backend-x11.md](04-backend-x11.md)): Perch speaks EWMH to the
   running WM via `python-xlib`. X11 offers no inter-client isolation by design;

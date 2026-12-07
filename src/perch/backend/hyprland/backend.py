@@ -13,16 +13,22 @@ Key design points:
   field-order shift around Hyprland 0.40, so defensive parsing is
   mandatory, not optional.
 * **Minimum version:** Hyprland ≥ 0.40. ``start()`` invokes
-  ``hyprctl version -j`` and refuses to proceed below that floor — unknown
-  wire-format events are worse than a clean "unsupported" message.
-* Like Sway: geometry applies cleanly only to floating windows; MAXIMIZED
-  has no equivalent and raises ``BackendUnsupported``; hotkeys live in
-  the user's Hyprland config.
+  ``hyprctl version -j`` and refuses to proceed below that floor, or when
+  the version cannot be read — unknown wire-format events are worse than a
+  clean "unsupported" message.
+* **Commands** name the window they act on. Hyprland 0.57 replaced its
+  dispatcher language with Lua (``hl.dsp.window.move({...})``); older
+  versions take ``movewindowpixel exact X Y,address:0x…``. The version read
+  at start picks the language. All of one call's commands go in one
+  ``hyprctl --batch`` process.
+* Like Sway: geometry applies cleanly only to floating windows; hotkeys
+  live in the user's Hyprland config.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -65,6 +71,18 @@ log = logging.getLogger("perch.backend.hyprland")
 #: dispatched to unknown-shape events.
 MIN_HYPRLAND_VERSION = (0, 40, 0)
 
+#: From this version ``hyprctl dispatch`` takes Lua (``hl.dsp.*``) only.
+LUA_DISPATCH_VERSION = (0, 57, 0)
+
+#: Events that can change a client Perch reports. ``activewindow`` /
+#: ``activewindowv2`` are focus only, which Perch does not track.
+_WINDOW_EVENTS = frozenset({
+    "openwindow", "closewindow", "movewindow", "movewindowv2", "windowtitle",
+    "windowtitlev2", "fullscreen", "changefloatingmode",
+})
+_OUTPUT_EVENTS = frozenset({"monitoradded", "monitoraddedv2", "monitorremoved",
+                            "monitorremovedv2", "configreloaded"})
+
 HYPRLAND_SIGNATURE_ENV = "HYPRLAND_INSTANCE_SIGNATURE"
 HYPRLAND_RUNTIME_DIR_ENV = "XDG_RUNTIME_DIR"
 
@@ -84,10 +102,10 @@ _CAPABILITIES = Capabilities(
         "Hyprland ≥ 0.40 via `hyprctl -j` queries + `.socket2.sock` event "
         "stream. Event parsing is defensive — unknown events are logged "
         "and skipped. Like Sway, geometry applies cleanly only to floating "
-        "windows; MAXIMIZED is unsupported (core substitutes work-area "
-        "geometry). Hotkeys go through the user's Hyprland config."
+        "windows. Hotkeys go through the user's Hyprland config."
     ),
 )
+
 
 
 #: Hyprland's instance signature is used as a path component under
@@ -163,10 +181,22 @@ class HyprlandBackend(WindowBackend):
         # True only while start() primes the caches, so the query methods'
         # connection guard passes for start()'s own calls and nobody else's.
         self._priming: bool = False
+        # _windows is the lookup cache any query refreshes; _announced is
+        # what the event stream has reported, which only the event refresh
+        # changes, so a query landing between two events cannot hide a
+        # window_opened.
         self._windows: dict[WindowId, WindowInfo] = {}
+        self._announced: dict[WindowId, WindowInfo] = {}
         self._outputs: dict[OutputName, OutputInfo] = {}
+        self._monitor_names: dict[int, str] = {}
+        self._monitor_workspace: dict[str, int] = {}
         self._current_workspace: DesktopIndex = 0
         self._desktop_count: int = 1
+        self._lua: bool = False
+        # One event refresh at a time; events arriving during one ask for
+        # one more, however many arrive (PERC-0226).
+        self._refresh_task: asyncio.Task[None] | None = None
+        self._refresh_again: bool = False
         self._event_task: asyncio.Task[None] | None = None
         self._event_reader: asyncio.StreamReader | None = None
         self._event_writer: asyncio.StreamWriter | None = None
@@ -195,19 +225,24 @@ class HyprlandBackend(WindowBackend):
         _, evt_sock = paths  # cmd socket not used by the stub; queries go via hyprctl
 
         version = await self._probe_version()
-        if version is not None and version < MIN_HYPRLAND_VERSION:
+        minv = ".".join(str(x) for x in MIN_HYPRLAND_VERSION)
+        if version is None:
+            raise BackendUnavailable(
+                f"cannot read the Hyprland version; Perch needs {minv} or later"
+            )
+        if version < MIN_HYPRLAND_VERSION:
             v = ".".join(str(x) for x in version)
-            minv = ".".join(str(x) for x in MIN_HYPRLAND_VERSION)
             raise BackendUnavailable(
                 f"Hyprland {v} is below the minimum supported {minv}"
             )
+        self._lua = version >= LUA_DISPATCH_VERSION
 
         # Prime caches. _priming lets the query methods' connection guard pass
         # while start() populates them, without opening the guard to callers.
         self._priming = True
         try:
             await self.list_outputs()
-            await self.list_windows()
+            self._announced = {w.id: w for w in await self.list_windows()}
             await self._refresh_workspaces()
         finally:
             self._priming = False
@@ -227,9 +262,18 @@ class HyprlandBackend(WindowBackend):
         self.backend_connected.emit()
 
     async def stop(self) -> None:
-        if not self._connected:
-            return
+        # After the event socket closed, _connected is already False but the
+        # writer and tasks are still open; they are released all the same.
+        was_connected = self._connected
         self._connected = False
+        for task in (self._refresh_task, *self._bg_tasks):
+            if task is not None:
+                task.cancel()
+        for task in (self._refresh_task, *list(self._bg_tasks)):
+            if task is not None:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+        self._refresh_task = None
         if self._event_task is not None:
             self._event_task.cancel()
             try:
@@ -248,8 +292,10 @@ class HyprlandBackend(WindowBackend):
             self._event_writer = None
         self._event_reader = None
         self._windows.clear()
+        self._announced.clear()
         self._outputs.clear()
-        self.backend_disconnected.emit("stopped")
+        if was_connected:
+            self.backend_disconnected.emit("stopped")
 
     @property
     def capabilities(self) -> Capabilities:
@@ -267,7 +313,7 @@ class HyprlandBackend(WindowBackend):
             if not isinstance(entry, dict):
                 continue
             try:
-                info = _decode_client(entry)
+                info = _decode_client(entry, self._monitor_names)
             except (KeyError, TypeError, ValueError) as exc:
                 log.debug(
                     "list_windows: skipping malformed client (%s): %s",
@@ -298,7 +344,7 @@ class HyprlandBackend(WindowBackend):
         if not isinstance(raw, dict) or "address" not in raw:
             return None
         try:
-            return _decode_client(raw)
+            return _decode_client(raw, self._monitor_names)
         except (KeyError, TypeError, ValueError) as exc:
             log.debug(
                 "get_active_window: malformed window (%s): %s",
@@ -312,12 +358,23 @@ class HyprlandBackend(WindowBackend):
         raw = await self._run_hyprctl_json("monitors")
         if not isinstance(raw, list):
             return []
+        entries = [e for e in raw if isinstance(e, dict)]
+        # Hyprland has no primary output; the lowest id stands in, so the
+        # answer does not move with focus.
+        ids = [e["id"] for e in entries if isinstance(e.get("id"), int)]
+        primary_id = min(ids) if ids else None
         outs: list[OutputInfo] = []
-        for entry in raw:
-            if not isinstance(entry, dict):
-                continue
+        names: dict[int, str] = {}
+        workspaces: dict[str, int] = {}
+        for entry in entries:
             try:
-                outs.append(_decode_monitor(entry))
+                out = _decode_monitor(entry, primary=entry.get("id") == primary_id)
+                outs.append(out)
+                if isinstance(entry.get("id"), int):
+                    names[entry["id"]] = out.name
+                active = entry.get("activeWorkspace")
+                if isinstance(active, dict) and isinstance(active.get("id"), int):
+                    workspaces[out.name] = active["id"]
             except (KeyError, TypeError, ValueError) as exc:
                 log.debug(
                     "list_outputs: skipping malformed monitor (%s): %s",
@@ -326,6 +383,8 @@ class HyprlandBackend(WindowBackend):
                 )
                 continue
         self._outputs = {o.name: o for o in outs}
+        self._monitor_names = names
+        self._monitor_workspace = workspaces
         return outs
 
     async def current_desktop(self) -> DesktopIndex:
@@ -341,11 +400,11 @@ class HyprlandBackend(WindowBackend):
     async def _refresh_workspaces(self) -> None:
         raw = await self._run_hyprctl_json("workspaces")
         if isinstance(raw, list):
-            # Hyprland's workspace ids are 1-based and sparse; our
-            # DesktopIndex is 0-based and dense. We report the count as the
-            # number of active workspaces and translate the active id
-            # (reported by ``hyprctl activeworkspace -j``) separately.
-            self._desktop_count = max(1, len(raw))
+            # Hyprland's workspace ids are 1-based and sparse; desktop N is
+            # workspace N+1 everywhere, so the count is the highest id, not
+            # how many exist (workspaces 1 and 3 make three desktops).
+            ids = [w.get("id") for w in raw if isinstance(w, dict)]
+            self._desktop_count = max([1, *(i for i in ids if isinstance(i, int) and i > 0)])
         active = await self._run_hyprctl_json("activeworkspace")
         if isinstance(active, dict):
             wid = active.get("id")
@@ -373,22 +432,25 @@ class HyprlandBackend(WindowBackend):
             if monitor not in self._outputs:
                 raise UnknownOutput(f"no Hyprland output named {monitor!r}")
 
-        # hyprctl window-address selector: ``address:0x...``.
-        addr = f"address:{wid}"
+        # A window reaches a monitor by joining the workspace shown there;
+        # no dispatcher moves a named window to a monitor directly. An
+        # explicit desktop wins.
+        workspace: int | None = desktop + 1 if desktop is not None else None
+        if workspace is None and monitor is not None:
+            workspace = self._monitor_workspace.get(monitor)
 
-        if desktop is not None:
-            await self._run_hyprctl_dispatch(
-                f"movetoworkspacesilent {desktop + 1},{addr}"
-            )
-        if monitor is not None:
-            await self._run_hyprctl_dispatch(f"movewindow mon:{monitor},{addr}")
-
-        # Absolute movement + resize. Like Sway, these only apply cleanly
-        # on floating windows; tiled windows snap back to their container.
-        await self._run_hyprctl_dispatch(f"moveactive exact {geom.x} {geom.y},{addr}")
-        await self._run_hyprctl_dispatch(f"resizeactive exact {geom.w} {geom.h},{addr}")
-
-        await self.list_windows()
+        cmds: list[str] = []
+        if workspace is not None:
+            cmds.append(self._cmd_workspace(wid, workspace))
+        # Resize first: Hyprland resizes a floating window about its centre,
+        # which would undo a move made before it. Like Sway, these apply
+        # cleanly only to floating windows; tiled ones snap back.
+        cmds.append(self._cmd_resize(wid, geom.w, geom.h))
+        cmds.append(self._cmd_move(wid, geom.x, geom.y))
+        await self._run_hyprctl_batch(cmds)
+        # The next lookup reads it fresh rather than refetching every client
+        # here, once per window of a Reapply (PERC-0226).
+        self._windows.pop(wid, None)
 
     async def set_state(self, wid: WindowId, state: WindowState) -> None:
         self._require_connected()
@@ -397,31 +459,21 @@ class HyprlandBackend(WindowBackend):
         if wid not in self._windows:
             raise UnknownWindow(f"no Hyprland window with id {wid!r}")
 
-        addr = f"address:{wid}"
-
-        if state is WindowState.MAXIMIZED:
-            raise BackendUnsupported(
-                "Hyprland has no MAXIMIZED equivalent; core substitutes work-area geometry"
-            )
-        if state is WindowState.FULLSCREEN:
-            # ``fullscreen 1`` is the "maximize-style" fullscreen (no bar
-            # hidden). The ``fullscreen 2`` variant hides the bar; we pick
-            # 1 because Perch's "fullscreen" concept matches maximized-area.
-            await self._run_hyprctl_dispatch(f"fullscreen 1,{addr}")
-            return
         if state is WindowState.MINIMIZED:
-            # Hyprland doesn't have "minimise"; the closest idiom is to
-            # move the window to the special (scratchpad) workspace.
-            await self._run_hyprctl_dispatch(f"movetoworkspacesilent special,{addr}")
+            # Hyprland has no "minimise"; the closest idiom is the special
+            # (scratchpad) workspace. There is no way back to the previous
+            # workspace from it: callers pair NORMAL with a set_geometry()
+            # naming the target workspace.
+            await self._run_hyprctl_batch([self._cmd_workspace(wid, "special")])
             return
-        if state is WindowState.NORMAL:
-            # Best-effort: clear fullscreen. There is no "un-minimise" that
-            # maps back to the previous workspace from the special one;
-            # callers typically pair NORMAL with a set_geometry() that
-            # names the target workspace.
-            await self._run_hyprctl_dispatch(f"fullscreen 0,{addr}")
-            return
-        raise BackendUnsupported(f"unknown window state: {state!r}")  # pragma: no cover
+        # Hyprland's fullscreen state: 0 none, 1 maximised (bars stay),
+        # 2 fullscreen.
+        level = {
+            WindowState.NORMAL: 0,
+            WindowState.MAXIMIZED: 1,
+            WindowState.FULLSCREEN: 2,
+        }[state]
+        await self._run_hyprctl_batch(await self._cmds_fullscreen(wid, level))
 
     async def close_window(self, wid: WindowId) -> None:
         self._require_connected()
@@ -429,7 +481,7 @@ class HyprlandBackend(WindowBackend):
             await self.list_windows()
         if wid not in self._windows:
             raise UnknownWindow(f"no Hyprland window with id {wid!r}")
-        await self._run_hyprctl_dispatch(f"closewindow address:{wid}")
+        await self._run_hyprctl_batch([self._cmd_close(wid)])
 
     async def register_hotkey(self, accel: str, callback_id: str) -> None:
         raise BackendUnsupported(
@@ -463,31 +515,80 @@ class HyprlandBackend(WindowBackend):
         try:
             return json.loads(stdout.decode())
         except json.JSONDecodeError as exc:
+            # Not the reply itself: a clients reply carries window titles.
             raise BackendError(
-                f"hyprctl {query!r} returned invalid JSON: {stdout!r}"
+                f"hyprctl {query!r} returned invalid JSON ({len(stdout)} bytes)"
             ) from exc
 
-    async def _run_hyprctl_dispatch(self, payload: str) -> None:
-        """Run ``hyprctl dispatch <payload>``; raise on a non-zero / error reply."""
+    # Each builder answers one command in the language this Hyprland takes.
+
+    def _cmd_move(self, wid: WindowId, x: int, y: int) -> str:
+        if self._lua:
+            return f'hl.dsp.window.move({{ x = {x}, y = {y}, window = "address:{wid}" }})'
+        return f"movewindowpixel exact {x} {y},address:{wid}"
+
+    def _cmd_resize(self, wid: WindowId, w: int, h: int) -> str:
+        if self._lua:
+            return f'hl.dsp.window.resize({{ x = {w}, y = {h}, window = "address:{wid}" }})'
+        return f"resizewindowpixel exact {w} {h},address:{wid}"
+
+    def _cmd_workspace(self, wid: WindowId, workspace: int | str) -> str:
+        if self._lua:
+            target = workspace if isinstance(workspace, int) else f'"{workspace}"'
+            return (
+                f"hl.dsp.window.move({{ workspace = {target}, follow = false, "
+                f'window = "address:{wid}" }})'
+            )
+        return f"movetoworkspacesilent {workspace},address:{wid}"
+
+    def _cmd_close(self, wid: WindowId) -> str:
+        if self._lua:
+            return f'hl.dsp.window.close({{ window = "address:{wid}" }})'
+        return f"closewindow address:{wid}"
+
+    async def _cmds_fullscreen(self, wid: WindowId, level: int) -> list[str]:
+        """Set the fullscreen state of ``wid``, leaving focus where it was.
+
+        Before 0.57 ``fullscreenstate`` acts only on the focused window, so
+        the window is focused for it and focus handed back afterwards.
+        """
+        if self._lua:
+            return [
+                f"hl.dsp.window.fullscreen_state({{ internal = {level}, client = {level}, "
+                f'action = "set", window = "address:{wid}" }})'
+            ]
+        active = await self._run_hyprctl_json("activewindow")
+        previous = active.get("address") if isinstance(active, dict) else None
+        cmds = [f"focuswindow address:{wid}", f"fullscreenstate {level} {level} set"]
+        if isinstance(previous, str) and previous and previous != wid:
+            cmds.append(f"focuswindow address:{previous}")
+        return cmds
+
+    async def _run_hyprctl_batch(self, cmds: list[str]) -> None:
+        """Run ``cmds`` as one ``hyprctl --batch``; raise unless each says ok.
+
+        Hyprland answers "ok" per command, blank-line separated, and an
+        error inline in its place; the exit status is 0 either way.
+        """
+        payload = " ; ".join(f"dispatch {c}" for c in cmds)
         proc = await asyncio.create_subprocess_exec(
             "hyprctl",
-            "dispatch",
+            "--batch",
             payload,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=hostenv.host_env(),
         )
         stdout, stderr = await proc.communicate()
-        out = stdout.decode(errors="replace").strip()
         if proc.returncode != 0:
             raise BackendError(
-                f"hyprctl dispatch {payload!r} failed (rc={proc.returncode}): "
+                f"hyprctl --batch {payload!r} failed (rc={proc.returncode}): "
                 f"{stderr.decode(errors='replace')}"
             )
-        # Hyprland's dispatch replies with "ok" on success; anything else is
-        # a runtime error (e.g. unknown dispatcher, address not found).
-        if out and out.lower() != "ok":
-            raise BackendError(f"hyprctl dispatch {payload!r} returned {out!r}")
+        replies = [r.strip() for r in stdout.decode(errors="replace").split("\n") if r.strip()]
+        failed = [r for r in replies if r.lower() != "ok"]
+        if failed or len(replies) != len(cmds):
+            raise BackendError(f"hyprctl --batch {payload!r} returned {replies!r}")
 
     async def _probe_version(self) -> tuple[int, int, int] | None:
         """Return the Hyprland version tuple, or ``None`` if it can't be parsed."""
@@ -547,18 +648,15 @@ class HyprlandBackend(WindowBackend):
         if ">>" not in line:
             return
         name, _, data = line.partition(">>")
-        if name in ("openwindow", "closewindow", "movewindow", "windowtitle",
-                    "activewindow", "activewindowv2", "fullscreen",
-                    "changefloatingmode"):
+        if name in _WINDOW_EVENTS:
             # Re-query rather than parsing every event's field layout. The
             # event format has shifted between Hyprland minor releases; a
             # single ``hyprctl -j clients`` round-trip is stable and cheap.
-            self._spawn_bg(self._on_window_event(name, data))
-        elif name in ("monitoradded", "monitorremoved", "configreloaded"):
+            self._request_window_refresh()
+        elif name in _OUTPUT_EVENTS:
             self._spawn_bg(self._on_output_event(name, data))
-        elif name in ("workspace", "createworkspace", "destroyworkspace"):
-            self._spawn_bg(self._refresh_workspaces())
         else:
+            # Workspace events need nothing: desktop queries read fresh.
             # Log the event name only; ``data`` may contain the window
             # title (``windowtitle`` and ``activewindowv2`` emit it).
             del data
@@ -567,10 +665,26 @@ class HyprlandBackend(WindowBackend):
     def _spawn_bg(self, coro: Coroutine[Any, Any, None]) -> None:
         spawn(coro, self._bg_tasks, log=log, what="Hyprland event handler")
 
-    async def _on_window_event(self, name: str, _data: str) -> None:
-        prev = dict(self._windows)
+    def _request_window_refresh(self) -> None:
+        """Refresh clients once now, and once more if events arrive meanwhile."""
+        if self._refresh_task is not None and not self._refresh_task.done():
+            self._refresh_again = True
+            return
+        self._refresh_task = spawn(
+            self._refresh_windows(), self._bg_tasks, log=log, what="Hyprland window refresh"
+        )
+
+    async def _refresh_windows(self) -> None:
+        self._refresh_again = True
+        while self._refresh_again and self._connected:
+            self._refresh_again = False
+            await self._on_window_event()
+
+    async def _on_window_event(self) -> None:
+        prev = self._announced
         fresh = await self.list_windows()
         fresh_map = {w.id: w for w in fresh}
+        self._announced = fresh_map
         for w in fresh:
             if w.id not in prev:
                 self.window_opened.emit(w)
@@ -625,8 +739,12 @@ class HyprlandBackend(WindowBackend):
 # ── JSON-decoding helpers (unit-testable on their own) ────────────────────
 
 
-def _decode_client(entry: dict[str, Any]) -> WindowInfo:
-    """Build a :class:`WindowInfo` from one element of ``hyprctl -j clients``."""
+def _decode_client(entry: dict[str, Any], monitor_names: dict[int, str]) -> WindowInfo:
+    """Build a :class:`WindowInfo` from one element of ``hyprctl -j clients``.
+
+    Hyprland reports a client's monitor as the monitor's numeric id;
+    ``monitor_names`` (id to name, from ``hyprctl -j monitors``) maps it.
+    """
     wid = str(entry["address"])  # KeyError surfaces as a malformed-entry skip
     at = entry.get("at") or [0, 0]
     size = entry.get("size") or [0, 0]
@@ -634,30 +752,34 @@ def _decode_client(entry: dict[str, Any]) -> WindowInfo:
 
     app_id = str(entry.get("initialClass") or entry.get("class") or "").lower()
     wm_class = str(entry.get("class") or "")
-    monitor = str(entry.get("monitor") or "")
+    raw_monitor = entry.get("monitor")
+    if isinstance(raw_monitor, int) and not isinstance(raw_monitor, bool):
+        monitor = monitor_names.get(raw_monitor, "")
+    else:
+        monitor = raw_monitor if isinstance(raw_monitor, str) else ""
 
-    # Workspace: ``workspace.id`` is 1-based; -99 is the special workspace.
+    # Workspace: ``workspace.id`` is 1-based. A special workspace has a
+    # negative id on older Hyprland and none at all on 0.57.
     ws = entry.get("workspace") or {}
     ws_id = ws.get("id") if isinstance(ws, dict) else None
+    ws_name = str(ws.get("name", "")) if isinstance(ws, dict) else ""
     desktop: DesktopIndex = 0
     state = WindowState.NORMAL
-    if isinstance(ws_id, int):
-        if ws_id == -99 or str(ws.get("name", "")).lower().startswith("special"):
-            state = WindowState.MINIMIZED
-        elif ws_id > 0:
-            desktop = ws_id - 1
+    if ws_name.lower().startswith("special") or (isinstance(ws_id, int) and ws_id < 0):
+        state = WindowState.MINIMIZED
+    elif isinstance(ws_id, int) and ws_id > 0:
+        desktop = ws_id - 1
 
-    if entry.get("fullscreen"):
+    # 1 is maximised (bars stay), 2 fullscreen, 3 both.
+    fullscreen = entry.get("fullscreen")
+    if fullscreen == 1:
+        state = WindowState.MAXIMIZED
+    elif fullscreen in (2, 3, True):
         state = WindowState.FULLSCREEN
 
     pid: int | None = entry.get("pid") if isinstance(entry.get("pid"), int) else None
     if pid is not None and pid <= 0:
         pid = None
-
-    # Monitor name: Hyprland reports it as the output index sometimes; we
-    # only trust string names.
-    if not isinstance(entry.get("monitor"), str):
-        monitor = ""
 
     return WindowInfo(
         id=wid,
@@ -673,7 +795,7 @@ def _decode_client(entry: dict[str, Any]) -> WindowInfo:
     )
 
 
-def _decode_monitor(entry: dict[str, Any]) -> OutputInfo:
+def _decode_monitor(entry: dict[str, Any], *, primary: bool = False) -> OutputInfo:
     """Build an :class:`OutputInfo` from one element of ``hyprctl -j monitors``."""
     geom = Geometry(
         x=int(entry.get("x", 0)),
@@ -703,7 +825,7 @@ def _decode_monitor(entry: dict[str, Any]) -> OutputInfo:
         work_area=work,
         scale=float(entry.get("scale") or 1.0),
         refresh_mhz=int(refresh_hz * 1000),
-        is_primary=bool(entry.get("focused", False)),
+        is_primary=primary,
         is_connected=True,
     )
 

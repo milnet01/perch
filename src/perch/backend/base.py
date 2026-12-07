@@ -35,6 +35,15 @@ class BackendUnavailable(BackendError):
     """The backend's transport is missing entirely (no D-Bus, no socket, …)."""
 
 
+class ExtensionMissing(BackendUnavailable):
+    """The compositor is there but Perch's own extension to it does not
+    answer (GNOME without Perch's Shell extension).
+
+    The app shows the "awaiting GNOME extension" tray state for this one,
+    not "no compatible compositor" (docs/08 §Icon states).
+    """
+
+
 class BackendDisconnected(BackendError):
     """The connection was lost after :meth:`WindowBackend.start` succeeded."""
 

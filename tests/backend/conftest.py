@@ -143,11 +143,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
 
 #: Compliance items a known, filed backend bug fails. Strict: the fix makes
 #: the item pass, which fails the run until its entry here is removed.
-KNOWN_FAILURES: dict[str, str] = {
-    "test_list_outputs_returns_frozen_dataclasses[sway]": (
-        "PERC-0236: list_outputs calls .get() on i3ipc's OutputMode"
-    ),
-}
+KNOWN_FAILURES: dict[str, str] = {}
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

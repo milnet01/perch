@@ -20,6 +20,7 @@ Key design points:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from typing import TYPE_CHECKING, Any
@@ -98,6 +99,7 @@ class SwayBackend(WindowBackend):
         self._windows: dict[WindowId, WindowInfo] = {}
         self._outputs: dict[OutputName, OutputInfo] = {}
         self._workspaces: list[dict[str, Any]] = []
+        self._floating: set[WindowId] = set()
 
     @classmethod
     def is_available(cls) -> bool:
@@ -126,21 +128,16 @@ class SwayBackend(WindowBackend):
         self.backend_connected.emit()
 
     async def stop(self) -> None:
-        if not self._connected:
-            return
+        was_connected = self._connected
         self._connected = False
         if self._conn is not None:
-            # i3ipc.aio.Connection.main_quit stops the event loop; direct
-            # close is main_quit + socket.close under the hood.
-            try:
-                self._conn.main_quit()
-            except Exception as exc:  # pragma: no cover — best-effort tear-down
-                log.debug("sway conn shutdown: %s", exc)
+            _close(self._conn)
             self._conn = None
         self._windows.clear()
         self._outputs.clear()
         self._workspaces.clear()
-        self.backend_disconnected.emit("stopped")
+        if was_connected:
+            self.backend_disconnected.emit("stopped")
 
     @property
     def capabilities(self) -> Capabilities:
@@ -167,18 +164,14 @@ class SwayBackend(WindowBackend):
 
         An empty workspace holds focus itself, which is no window.
         """
-        self._require_connected()
-        assert self._conn is not None
-        tree = await self._conn.get_tree()
+        tree = await self._ipc("get_tree")
         con = tree.find_focused()
         if con is None or not _is_managed(con):
             return None
         return _decode_window(con)
 
     async def list_outputs(self) -> list[OutputInfo]:
-        self._require_connected()
-        assert self._conn is not None
-        raw = await self._conn.get_outputs()
+        raw = await self._ipc("get_outputs")
         outs: list[OutputInfo] = []
         for o in raw:
             if not getattr(o, "active", False):
@@ -196,9 +189,9 @@ class SwayBackend(WindowBackend):
                     # geometry as the best-effort work area.
                     work_area=geom,
                     scale=float(getattr(o, "scale", 1.0) or 1.0),
-                    # Sway exposes refresh in Hz, not mHz; multiply to
-                    # match WindowBackend's documented unit.
-                    refresh_mhz=int(float(getattr(o, "current_mode", {}).get("refresh", 0))),
+                    # Sway reports refresh in mHz already. current_mode is an
+                    # i3ipc OutputMode object (no .get), or None.
+                    refresh_mhz=_refresh_mhz(getattr(o, "current_mode", None)),
                     is_primary=bool(getattr(o, "primary", False)),
                     is_connected=True,
                 )
@@ -206,20 +199,22 @@ class SwayBackend(WindowBackend):
         self._outputs = {o.name: o for o in outs}
         return outs
 
+    # Desktop N is workspace number N+1, as windows report it: the count is
+    # the highest number, the current desktop the focused one's number - 1.
+    # A named-only workspace (num -1) is desktop 0, as for a window on it.
+
     async def current_desktop(self) -> DesktopIndex:
-        self._require_connected()
-        assert self._conn is not None
-        workspaces = await self._conn.get_workspaces()
-        for i, ws in enumerate(workspaces):
+        workspaces = await self._ipc("get_workspaces")
+        for ws in workspaces:
             if getattr(ws, "focused", False):
-                return i
+                num = getattr(ws, "num", -1)
+                return num - 1 if isinstance(num, int) and num > 0 else 0
         return 0
 
     async def desktop_count(self) -> int:
-        self._require_connected()
-        assert self._conn is not None
-        workspaces = await self._conn.get_workspaces()
-        return max(1, len(workspaces))
+        workspaces = await self._ipc("get_workspaces")
+        nums = [getattr(ws, "num", -1) for ws in workspaces]
+        return max([1, *(n for n in nums if isinstance(n, int) and n > 0)])
 
     # ── Commands ───────────────────────────────────────────────────────────
 
@@ -231,10 +226,9 @@ class SwayBackend(WindowBackend):
         desktop: DesktopIndex | None = None,
     ) -> None:
         self._require_connected()
-        assert self._conn is not None
-
-        if wid not in self._windows:
-            await self._prime_tree()
+        # Read the tree fresh: whether the window floats decides the commands,
+        # and the user can float or tile it at any time.
+        await self._prime_tree()
         if wid not in self._windows:
             raise UnknownWindow(f"no Sway window with id {wid!r}")
 
@@ -254,24 +248,22 @@ class SwayBackend(WindowBackend):
         if monitor is not None:
             cmds.append(f"{sel} move container to output {monitor}")
 
-        # Sway geometry writes only apply to floating windows. We don't
-        # force-float here — docs/06 §Sway documents that the user is
-        # expected to mark the window floating; silently toggling would
-        # surprise people. We still issue the resize/move and let Sway
-        # ignore it for tiled windows. `move position` sets x/y; `resize
-        # set` sets width/height.
-        cmds.append(f"{sel} move position {geom.x}px {geom.y}px")
-        cmds.append(f"{sel} resize set {geom.w}px {geom.h}px")
+        # Position and size apply only to floating windows; Sway refuses
+        # `move position` on a tiled one, which failed the whole request
+        # after the workspace move had already gone through. A tiled window
+        # keeps the place its container gives it (docs/06 §Sway); it is not
+        # floated for the user.
+        if wid in self._floating:
+            cmds.append(f"{sel} resize set {geom.w}px {geom.h}px")
+            cmds.append(f"{sel} move position {geom.x}px {geom.y}px")
 
-        await self._run_commands(cmds)
-        # Re-read tree once the command settles so list_windows returns
-        # the fresh geometry on the next call.
-        await self._prime_tree()
+        if cmds:
+            await self._run_commands(cmds)
+        # The next lookup reads the tree again.
+        self._windows.pop(wid, None)
 
     async def set_state(self, wid: WindowId, state: WindowState) -> None:
         self._require_connected()
-        assert self._conn is not None
-
         if wid not in self._windows:
             await self._prime_tree()
         if wid not in self._windows:
@@ -299,7 +291,6 @@ class SwayBackend(WindowBackend):
 
     async def close_window(self, wid: WindowId) -> None:
         self._require_connected()
-        assert self._conn is not None
         if wid not in self._windows:
             await self._prime_tree()
         if wid not in self._windows:
@@ -319,26 +310,46 @@ class SwayBackend(WindowBackend):
 
     # ── Internal helpers ───────────────────────────────────────────────────
 
+    async def _ipc(self, method: str, *args: Any) -> Any:
+        """Call the i3-IPC connection; losing Sway is a disconnect.
+
+        Nothing listens on the socket between calls, so a Sway that exits
+        is only seen at the next call.
+        """
+        self._require_connected()
+        assert self._conn is not None
+        try:
+            return await getattr(self._conn, method)(*args)
+        except (OSError, EOFError) as exc:
+            self._connected = False
+            _close(self._conn)
+            self._conn = None
+            self.backend_disconnected.emit(f"Sway IPC connection lost: {exc}")
+            raise BackendDisconnected(f"Sway IPC connection lost: {exc}") from exc
+
     async def _run_commands(self, cmds: list[str]) -> None:
         """Run one or more i3-IPC commands; raise :class:`BackendError` on failure."""
-        assert self._conn is not None
-        joined = ", ".join(cmds)
-        replies = await self._conn.command(joined)
+        # ";" starts a new command with its own criteria; after a "," the
+        # criteria no longer parse, and Sway rejected every multi-command call.
+        joined = "; ".join(cmds)
+        replies = await self._ipc("command", joined)
         for reply in replies:
             if not getattr(reply, "success", True):
                 err = getattr(reply, "error", None) or "unspecified failure"
                 raise BackendError(f"sway command failed ({err!r}): {joined}")
 
     async def _prime_tree(self) -> None:
-        """Pull the full tree and rebuild ``_windows`` / ``_workspaces``."""
-        assert self._conn is not None
-        tree = await self._conn.get_tree()
-        # Every leaf con with app_id/window_class is a managed window.
-        self._windows = {
-            str(leaf.id): _decode_window(leaf)
-            for leaf in tree.leaves()
-            if _is_managed(leaf)
-        }
+        """Pull the full tree and rebuild ``_windows``."""
+        if not self._connected:  # start()'s own first read
+            assert self._conn is not None
+            tree = await self._conn.get_tree()
+        else:
+            tree = await self._ipc("get_tree")
+        # Every view, tiled or floating. i3ipc's leaves() keeps only
+        # type "con", and Sway's floating views are "floating_con".
+        managed = [con for con in tree.descendants() if _is_managed(con)]
+        self._windows = {str(con.id): _decode_window(con) for con in managed}
+        self._floating = {str(con.id) for con in managed if con.type == "floating_con"}
 
     def _require_connected(self) -> None:
         if not self._connected or self._conn is None:
@@ -346,6 +357,30 @@ class SwayBackend(WindowBackend):
 
 
 # ── i3ipc-con helpers (isolated so they can be unit-tested on stubs) ──────
+
+
+def _refresh_mhz(mode: Any) -> int:
+    refresh = getattr(mode, "refresh", None)
+    return refresh if isinstance(refresh, int) and refresh > 0 else 0
+
+
+def _close(conn: Any) -> None:
+    """Close an i3ipc.aio connection's two sockets.
+
+    i3ipc 2.2.1 has no close(): main_quit() only ends main(), which Perch
+    never runs, so the sockets and the loop's reader on the event socket
+    stayed open after stop().
+    """
+    loop = getattr(conn, "_loop", None)
+    fd = getattr(conn, "_sub_fd", None)
+    if loop is not None and isinstance(fd, int):
+        with contextlib.suppress(Exception):
+            loop.remove_reader(fd)
+    for name in ("_cmd_socket", "_sub_socket"):
+        sock = getattr(conn, name, None)
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.close()
 
 
 def _is_managed(con: _Con) -> bool:
@@ -361,8 +396,14 @@ def _is_managed(con: _Con) -> bool:
 
 def _decode_window(con: _Con) -> WindowInfo:
     """Build a :class:`WindowInfo` from an ``i3ipc.Con``."""
+    # Outer geometry, title bar included: ``rect`` leaves out the title bar
+    # (``deco_rect``, above it), while ``move position`` places the outer
+    # edge, so reading ``rect`` alone moved a window down by its title bar
+    # on every restore.
     rect = con.rect
-    geom = Geometry(x=rect.x, y=rect.y, w=rect.width, h=rect.height)
+    deco = getattr(con, "deco_rect", None)
+    title = deco.height if deco is not None and deco.height > 0 else 0
+    geom = Geometry(x=rect.x, y=rect.y - title, w=rect.width, h=rect.height + title)
 
     # Sway reports Wayland clients with ``app_id``; XWayland clients with
     # ``window_class``. Prefer app_id; fall back to class.

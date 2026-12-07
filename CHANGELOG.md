@@ -22,6 +22,27 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Fixed
 
+- **GNOME: Perch can reach its Shell extension** (PERC-0212, PERC-0213, PERC-0214)
+  Perch called the extension by the wrong method names, so it never
+  connected. The extension now works on GNOME 49 to 51, names monitors
+  like the other desktops (`DP-1`), refuses a workspace or monitor that
+  does not exist, and Perch notices when the extension goes away.
+- **GNOME: only Perch can drive the Shell extension** (PERC-0070)
+  Other programs on the desktop can no longer ask it to move or close
+  windows.
+- **GNOME: the tray says when the extension is missing** (PERC-0092)
+  Instead of "no compatible compositor", the tray and the setup wizard
+  say to install Perch's GNOME Shell extension.
+- **Hyprland: Perch moves the window it means** (PERC-0045, PERC-0215, PERC-0216, PERC-0229)
+  Commands went to the focused window, and Hyprland 0.57 rejected them
+  outright. Maximise now works, windows report their monitor, desktop
+  numbers agree, and window events no longer arrive twice or go missing.
+- **Sway: Perch sees and places floating windows** (PERC-0217, PERC-0236)
+  Floating windows were invisible to Perch, any move with more than one
+  step was rejected, and listing screens crashed. A restored window no
+  longer drops by its title bar's height, and Sway exiting is noticed.
+- **Hyprland and Sway start fewer helper programs** (PERC-0226)
+  Focus and workspace changes no longer start one each.
 - **The tray shows the layout you chose, and whether Perch is paused** (PERC-0219)
   The menu header and ticks stayed at "idle / no layout" after choosing
   a layout, pausing, or docking to another monitor profile.

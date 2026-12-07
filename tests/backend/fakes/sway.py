@@ -186,6 +186,7 @@ class Con:
         props = data.get("window_properties", {})
         self.window_class: str | None = props.get("class")
         self.rect = Rect(data["rect"])
+        self.deco_rect = Rect(data.get("deco_rect", {"x": 0, "y": 0, "width": 0, "height": 0}))
 
     def __iter__(self) -> Iterator[Con]:
         queue = deque(self.nodes)
@@ -195,6 +196,9 @@ class Con:
             yield con
             queue.extend(con.nodes)
             queue.extend(con.floating_nodes)
+
+    def descendants(self) -> list[Con]:
+        return list(self)
 
     def leaves(self) -> list[Con]:
         return [
@@ -229,7 +233,8 @@ class Connection:
 
     async def command(self, cmd: str) -> list[CommandReply]:
         self.commands.append(cmd)
-        return [CommandReply({"success": True}) for _ in cmd.split(",")]
+        # Sway answers once per command; ";" and "," both separate them.
+        return [CommandReply({"success": True}) for _ in cmd.replace(";", ",").split(",")]
 
     def main_quit(self) -> None:
         """Ends ``main()``; like i3ipc's, it does not close the socket."""

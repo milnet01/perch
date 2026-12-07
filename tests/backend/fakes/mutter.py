@@ -12,7 +12,7 @@ handling all run.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -108,7 +108,14 @@ async def serve(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> AsyncIterator
 
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    async def _release() -> None:
+        return None
+
+    async def _claim(_name: str) -> Callable[[], Awaitable[None]]:
+        return _release
+
     monkeypatch.setattr(sdbus, "sd_bus_open_user", lambda: object())
     monkeypatch.setattr(sdbus, "set_default_bus", lambda _bus: None)
+    monkeypatch.setattr(mutter_backend, "_claim_name", _claim)
     monkeypatch.setattr(mutter_backend, "_MutterProxy", FakeMutterProxy)
     yield

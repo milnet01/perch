@@ -5,7 +5,7 @@ These three backends ship as **stubs** in v1. "Stub" means:
 - The Python class exists and implements `WindowBackend`.
 - `start()` works and declares honest capabilities.
 - A minimum of events and commands work well enough to list windows and read/write geometry manually from the config dialog.
-- Autoplacement (restore on open, pre-placement before first paint) is explicitly **unsupported** — none of the three can do it reliably.
+- Pre-placement before first paint is **unsupported** on all three. Restore on open runs only where the backend reports new windows: on Hyprland, not on GNOME or Sway.
 - Each stub has a `STATUS.md` next to it describing what works and what doesn't, which `pytest -m <backend>` tests pass, and the known blockers.
 
 This doc defines the **contract the stubs must meet** so upstream contributors know what they're signing up for. It does not reimplement [03-backend-interface.md](03-backend-interface.md); it extends it with per-compositor constraints.
@@ -25,9 +25,9 @@ skews. `perch.backend.select()` probes the session environment and picks
 the right backend. The compliance suite runs against all three on every
 host, through fake transports in `tests/backend/fakes/`; see
 [testing-standards.md](testing-standards.md) §Backend compliance suite.
-Live-integration tests against a real Sway, Hyprland or GNOME Shell are
-deferred until contributors land equivalents of the M5
-`kwin_wayland --virtual` harness.
+Live tests run each backend against a real compositor on a private
+session, under the `sway`, `hyprland` and `gnome` markers; see
+[testing-standards.md](testing-standards.md) §Live integration tests.
 
 ## Mutter / GNOME Shell
 
@@ -67,6 +67,13 @@ Capabilities(
 )
 ```
 
+### Monitors, callers and errors
+
+- **Monitor names** are connector names (`DP-1`, `HDMI-A-1`), as on the other backends; two identical monitors no longer share a name.
+- **Callers.** Perch owns `io.github.milnet01.Perch` on the session bus while it runs. The extension watches that name and answers every method except `ping` only to its owner; any other caller gets `org.freedesktop.DBus.Error.AccessDenied`.
+- **Errors.** A request naming a workspace or monitor that does not exist fails before anything moves. If the extension goes away while Perch runs (disabled, or GNOME Shell restarted), the backend reports itself disconnected.
+- **Versions.** The extension branches on `Config.PACKAGE_VERSION` where GNOME 49 changed the API (maximise calls, the monitor manager); it is tested on GNOME 51.
+
 ### `move_resize_frame` caveats
 
 Phase 2 research established two constraints on `Meta.Window.move_resize_frame(user_op, x, y, w, h)`:
@@ -92,7 +99,7 @@ Upstream GNOME extension APIs break every major release:
 2. **Fallback**: ask the user to install it via `com.mattjakeman.ExtensionManager` from Flathub, which *can* write to `~/.local/share/gnome-shell/extensions/` because it runs with the right portal access.
 3. **Dev path**: `python3 scripts/install-gnome-extension.py` copies the bundled extension into `$XDG_DATA_HOME/gnome-shell/extensions/perch@milnet01.github.io/` and prints the two steps it deliberately does not take — `gnome-extensions enable perch@milnet01.github.io`, then log out and back in. It refuses to replace an existing install unless given `--force`, since that install may be a distro package's.
 
-Perch's first-run wizard on GNOME surfaces this explicitly: *"GNOME requires Perch's Shell extension to be installed separately. Install it via Extension Manager (recommended) or the distro package."* The tray icon shows a warning state ("Perch — awaiting GNOME extension") until the extension is enabled.
+Perch's first-run wizard on GNOME says so on its Compositor row: *"GNOME needs Perch's GNOME Shell extension (perch@milnet01.github.io), installed and enabled separately. Until it is, Perch cannot move windows."* When Perch starts and the extension does not answer, the tray shows its awaiting-extension state ([08-ui.md](08-ui.md) §Icon states) and Perch runs without window management.
 
 ### Publishing to extensions.gnome.org
 
@@ -147,6 +154,8 @@ The mismatch between Perch's "set absolute geometry" model and Sway's tiling mod
 
 For general tiling users, Sway's own `for_window` directive is already the right tool. Perch does not compete with it.
 
+So `set_geometry` on a tiled window applies only the workspace and output moves; position and size are skipped, not attempted. Perch reads the window list fresh before each call, so a window the user floats is placed at once. A floating window's geometry is its outer edge, title bar included, which is what `move position` places. Desktop *N* is workspace number *N+1*, for windows, the current desktop and the count alike. When Sway exits, the next call reports the backend disconnected.
+
 ### Window state
 
 `set_state(wid, WindowState.MINIMIZED)` maps to `move scratchpad`; `WindowState.FULLSCREEN` maps to `fullscreen enable`. `WindowState.MAXIMIZED` has no equivalent in Sway's model (tiled windows already fill their container; floating windows have no maximize toggle) and raises `BackendUnsupported`. The core engine's apply pipeline catches this and substitutes geometry equivalent to the `"maximize"` preset — see [07-rules-engine.md](07-rules-engine.md) §Apply order.
@@ -163,23 +172,27 @@ Owned by the community. A first-pass spec is achievable because `swaymsg`'s prot
 
 ### Transport
 
-`hyprctl` + the Hyprland IPC socket (`$HYPRLAND_INSTANCE_SIGNATURE` → `/tmp/hypr/$HIS/.socket.sock` for commands and `.socket2.sock` for events).
+`hyprctl` + the Hyprland IPC sockets in `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/` (`/tmp/hypr/…` before Hyprland 0.39): `.socket.sock` for commands and `.socket2.sock` for events.
 
 **Strategy (Phase 2 revision):**
 
 - **Queries**: shell out to `hyprctl -j <query>` (JSON output). More robust than parsing the plain-text query socket.
 - **Events**: subscribe to `.socket2.sock` directly, parse the `EVENT_NAME>>DATA\n` format line by line, **wrap in try/except + log-skip unknown events**. Phase 2 research found the event format has broken backwards across minor releases (event types added, at least one field-order shift around Hyprland 0.40). Defensive parsing is mandatory.
+- **Commands** name the window they act on, all of one call's in one `hyprctl --batch`. Hyprland 0.57 replaced its dispatcher language with Lua: from 0.57 Perch sends `hl.dsp.window.move({ x = …, y = …, window = "address:0x…" })` and its siblings, before it `movewindowpixel exact X Y,address:0x…`, `resizewindowpixel`, `movetoworkspacesilent` and `closewindow`. A monitor move joins the workspace shown on that monitor. Only the Lua forms are tested against a live Hyprland (0.57.2); the older ones follow the Hyprland 0.54 wiki.
+- **Clients** report their monitor as a numeric id, mapped to the name from `hyprctl -j monitors`. Hyprland has no primary monitor; the lowest id stands in.
+- **Events** that can change a window (open, close, move, title, fullscreen, floating) refresh the window list once, and once more if more arrive during it. Focus and workspace events start nothing.
+- **Desktops**: desktop *N* is workspace id *N+1*, so the count is the highest workspace id.
 - **No published Python binding** is mature enough to rely on; `pyprland` is a plugin runner, not a general IPC binding.
 
 ### Minimum Hyprland version
 
-**Hyprland ≥ 0.40.** Pinned via a version check at `start()`; below that the stub refuses to run rather than dispatching to unknown-format events.
+**Hyprland ≥ 0.40.** Pinned via a version check at `start()`; below that, or when the version cannot be read, the stub refuses to run rather than dispatching to unknown-format events.
 
 ### Capabilities target for v1
 
 ```python
 Capabilities(
-    can_set_position      = True,     # via 'dispatch movewindow'
+    can_set_position      = True,     # window-targeted move, see Transport
     can_set_size          = True,
     can_set_monitor       = True,
     can_set_desktop       = True,     # workspace
@@ -197,7 +210,7 @@ Capabilities(
 
 ### Window state
 
-Same story as Sway: `MINIMIZED` and `FULLSCREEN` map to `hyprctl` dispatches (`movetoworkspace special` and `fullscreen 1`), while `MAXIMIZED` has no Hyprland equivalent and raises `BackendUnsupported`. The core engine substitutes geometry against the work area — see [07-rules-engine.md](07-rules-engine.md) §Apply order.
+Hyprland's fullscreen state is 0 (none), 1 (maximised, bars stay) or 2 (fullscreen). `NORMAL`, `MAXIMIZED` and `FULLSCREEN` set it to 0, 1 and 2 on the named window and leave focus where it was: Lua's `fullscreen_state` names the window, and before 0.57 Perch focuses it for `fullscreenstate` and hands focus back. `MINIMIZED` moves the window to the special workspace without following it; nothing moves it back, so the core pairs `NORMAL` with a `set_geometry` naming the workspace.
 
 ### Contributor path
 
