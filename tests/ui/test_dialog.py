@@ -25,12 +25,12 @@ from perch.ui.dialog import (
     SECTION_LAYOUTS,
     SECTION_RULES,
     ConfigDialog,
-    ExclusionsPage,
-    GeneralPage,
-    HotkeysPage,
-    LayoutsPage,
-    RulesPage,
 )
+from perch.ui.pages.exclusions import ExclusionsPage
+from perch.ui.pages.general import GeneralPage
+from perch.ui.pages.hotkeys import HotkeysPage
+from perch.ui.pages.layouts import LayoutsPage
+from perch.ui.pages.rules import RulesPage
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
@@ -794,7 +794,8 @@ def test_description_and_preset_labels_name_their_fields(
     from PySide6.QtWidgets import QLabel
 
     from perch.backend.mock import MockBackend
-    from perch.ui.dialog import SECTION_WINDOWS, WindowsPage
+    from perch.ui.dialog import SECTION_WINDOWS
+    from perch.ui.pages.windows import WindowsPage
 
     dialog, _path, _saves = _open_dialog(tmp_path, xdg_env, backend=MockBackend())
     qtbot.addWidget(dialog)

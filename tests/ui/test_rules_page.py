@@ -18,7 +18,8 @@ from perch.core.matching import MatchPattern
 from perch.core.reducer import Reducer
 from perch.core.rules import Context, Rule
 from perch.core.state_store import StateStore
-from perch.ui.dialog import SECTION_RULES, ConfigDialog, RulesPage
+from perch.ui.dialog import SECTION_RULES, ConfigDialog
+from perch.ui.pages.rules import RulesPage
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
@@ -398,11 +399,11 @@ def test_columns_refit_when_the_model_is_set_after_fitting(qtbot: QtBot) -> None
     from PySide6.QtGui import QStandardItem, QStandardItemModel
     from PySide6.QtWidgets import QTableView
 
-    from perch.ui.dialog import _fit_columns_to_text
+    from perch.ui.pages.shared import fit_columns_to_text
 
     view = QTableView()
     qtbot.addWidget(view)
-    _fit_columns_to_text(view)
+    fit_columns_to_text(view)
     model = QStandardItemModel(0, 2)
     view.setModel(model)
     view.show()

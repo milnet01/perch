@@ -14,8 +14,9 @@ from perch.config.loader import load_or_create
 from perch.config.writer import load_document
 from perch.core.actions import ApplyAction, PresetGeometry
 from perch.core.matching import MatchPattern
-from perch.ui.dialog import SECTION_LAYOUTS, ConfigDialog, LayoutsPage
-from perch.ui.rules_model import summarise_apply, summarise_match
+from perch.ui.dialog import SECTION_LAYOUTS, ConfigDialog
+from perch.ui.pages.layouts import LayoutsPage
+from perch.ui.summaries import summarise_apply, summarise_match
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot

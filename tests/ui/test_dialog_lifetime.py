@@ -16,8 +16,10 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QDialog
 
-from perch.ui.dialog import SECTION_LAYOUTS, SECTION_RULES, LayoutsPage, RulesPage
+from perch.ui.dialog import SECTION_LAYOUTS, SECTION_RULES
 from perch.ui.entry_editor import EntryEditorDialog
+from perch.ui.pages.layouts import LayoutsPage
+from perch.ui.pages.rules import RulesPage
 from perch.ui.rule_editor import RuleEditorDialog
 from tests.ui.test_layouts_pane import SIMPLE, _open_dialog, _select
 

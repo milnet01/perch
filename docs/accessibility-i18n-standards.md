@@ -15,7 +15,7 @@ says so rather than overstating it.
   buttons)` chain in `dialog.py` pins Tab order sidebar → active page →
   OK/Apply/Cancel; arrow keys move within the sidebar and list/table views.
 - **Delete / Backspace removes the selected row** on the Rules table and the
-  Exclusions list via the in-tree `_DeleteKeyTableView` / `_DeleteKeyListWidget`
+  Exclusions list via the `DeleteKeyTableView` / `DeleteKeyListWidget` (`pages/shared.py`)
   subclasses. A plain `QShortcut` does not work here — `QTableView.keyPressEvent`
   swallows the key for cell editing before a `WidgetWithChildrenShortcut`
   resolver sees it, so the key is handled in the subclass instead.

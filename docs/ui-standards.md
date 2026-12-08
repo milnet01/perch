@@ -23,7 +23,7 @@ detectors for several of them.
 
 - **New-style signal/slot connect only.** Bind the typed member signal to a
   callable: `sender.triggered.connect(self._on_thing)`. Every connect in the
-  tree already uses this form (`tray.py`, `dialog.py`, `status.py`). Never use
+  tree already uses this form (`tray.py`, `pages/`, `status.py`). Never use
   the string-based `connect(sender, SIGNAL("..."), ...)` / `SLOT(...)` macros —
   they are unchecked at import time and are treated as build-breaking.
 - **Overloaded signals** are disambiguated the PySide6 way — connect the
@@ -72,10 +72,12 @@ detectors for several of them.
   menu is a pure function of state and is rebuilt on every state change
   (`setContextMenu(new_menu)`); `QMenu.aboutToShow` is deliberately unused
   (QTBUG-55911). Keep the builder pure so it stays testable without a tray host.
-- `dialog.py` — `ConfigDialog(QDialog)` and one page widget per section
-  (General / Windows / Rules / Layouts / Profiles / Hotkeys / Exclusions /
-  Import-Export). Section content is specified in [08-ui.md](08-ui.md); do not
-  re-document it here.
+- `dialog.py` — `ConfigDialog(QDialog)`: the sidebar, the page stack and the
+  save path.
+- `pages/` — one module per section page (General / Windows / Rules / Layouts
+  / Profiles / Hotkeys / Exclusions / Import-Export), and `shared.py` for the
+  helpers several pages use. Section content is specified in
+  [08-ui.md](08-ui.md); do not re-document it here.
 - `widgets/` — reusable pieces (match editor, geometry editor, key capture).
 - Models are `QAbstractTableModel` subclasses (`rules_model.py`,
   `windows_model.py`) backed by working copies of the dataclasses; `QTableView`

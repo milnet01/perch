@@ -19,7 +19,8 @@ from perch.backend.types import (
 from perch.config.loader import load_or_create
 from perch.config.writer import load_document
 from perch.core.state_store import StateStore
-from perch.ui.dialog import SECTION_WINDOWS, ConfigDialog, WindowsPage
+from perch.ui.dialog import SECTION_WINDOWS, ConfigDialog
+from perch.ui.pages.windows import WindowsPage
 from perch.ui.windows_model import (
     COL_GEOMETRY,
     COL_IDENTITY,

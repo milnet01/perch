@@ -24,20 +24,13 @@ from perch.core.matching import MatchPattern
 from perch.core.profiles import Profile
 from perch.core.rules import Rule
 from perch.core.state_store import StateStore
-from perch.ui.dialog import (
-    SECTION_GENERAL,
-    SECTION_PROFILES,
-    ConfigDialog,
-    ExclusionsPage,
-    GeneralPage,
-    ProfilesPage,
-    WindowsPage,
-)
-from perch.ui.rules_model import (
-    _summarise_context,
-    summarise_apply,
-    summarise_match,
-)
+from perch.ui.dialog import SECTION_GENERAL, SECTION_PROFILES, ConfigDialog
+from perch.ui.pages.exclusions import ExclusionsPage
+from perch.ui.pages.general import GeneralPage
+from perch.ui.pages.profiles import ProfilesPage
+from perch.ui.pages.windows import WindowsPage
+from perch.ui.rules_model import _summarise_context
+from perch.ui.summaries import summarise_apply, summarise_match
 from perch.ui.widgets.match_editor import MatchEditor
 
 if TYPE_CHECKING:

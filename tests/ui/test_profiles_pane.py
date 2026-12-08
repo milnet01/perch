@@ -19,7 +19,8 @@ from perch.core.actions import ApplyAction, PresetGeometry
 from perch.core.layouts import LayoutEntry
 from perch.core.matching import MatchPattern
 from perch.core.profiles import Profile, ProfileOverride
-from perch.ui.dialog import SECTION_PROFILES, ConfigDialog, ProfilesPage
+from perch.ui.dialog import SECTION_PROFILES, ConfigDialog
+from perch.ui.pages.profiles import ProfilesPage
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
@@ -307,9 +308,9 @@ def test_override_editor_entries_table_has_an_accessible_name(
     qtbot: QtBot,
 ) -> None:
     """PERC-0058: the override editor's entries table was unnamed to Orca."""
-    from perch.ui.dialog import _OverrideEditorDialog
+    from perch.ui.pages.profiles import OverrideEditorDialog
 
-    editor = _OverrideEditorDialog(
+    editor = OverrideEditorDialog(
         None, available_layouts=("coding",), user_snaps=()
     )
     qtbot.addWidget(editor)
@@ -320,7 +321,8 @@ def test_override_editor_entries_table_has_an_accessible_name(
 
 
 def _layouts_page(dialog: ConfigDialog) -> Any:
-    from perch.ui.dialog import SECTION_LAYOUTS, LayoutsPage
+    from perch.ui.dialog import SECTION_LAYOUTS
+    from perch.ui.pages.layouts import LayoutsPage
 
     page = dialog._pages[SECTION_LAYOUTS]
     assert isinstance(page, LayoutsPage)
@@ -473,9 +475,9 @@ def test_override_editor_with_no_layouts_cannot_be_accepted(qtbot: QtBot) -> Non
     """PERC-0125: OK saved an override with layout=None."""
     from PySide6.QtWidgets import QDialogButtonBox
 
-    from perch.ui.dialog import _OverrideEditorDialog
+    from perch.ui.pages.profiles import OverrideEditorDialog
 
-    editor = _OverrideEditorDialog(None, available_layouts=(), user_snaps=())
+    editor = OverrideEditorDialog(None, available_layouts=(), user_snaps=())
     qtbot.addWidget(editor)
     box = editor.findChild(QDialogButtonBox)
     assert box is not None

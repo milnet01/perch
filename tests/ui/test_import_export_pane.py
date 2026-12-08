@@ -10,11 +10,8 @@ import tomlkit
 
 from perch.config.loader import load_or_create
 from perch.config.writer import load_document
-from perch.ui.dialog import (
-    SECTION_IMPORT_EXPORT,
-    ConfigDialog,
-    ImportExportPage,
-)
+from perch.ui.dialog import SECTION_IMPORT_EXPORT, ConfigDialog
+from perch.ui.pages.import_export import ImportExportPage
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot

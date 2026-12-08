@@ -18,13 +18,9 @@ from PySide6.QtWidgets import QDialogButtonBox
 
 from perch.config.loader import load_or_create
 from perch.config.writer import load_document
-from perch.ui.dialog import (
-    SECTION_EXCLUSIONS,
-    SECTION_RULES,
-    ConfigDialog,
-    ExclusionsPage,
-    RulesPage,
-)
+from perch.ui.dialog import SECTION_EXCLUSIONS, SECTION_RULES, ConfigDialog
+from perch.ui.pages.exclusions import ExclusionsPage
+from perch.ui.pages.rules import RulesPage
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
