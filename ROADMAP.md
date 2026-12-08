@@ -1235,25 +1235,32 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
 The docs promise these; the user ruled 2026-11-30 to build them rather than drop
 the promise.
 
-- 📋 [PERC-0109] **Build "Save current as new layout…" and "Manage layouts…" in the tray Layouts menu.**
+- ✅ [PERC-0109] **Build "Save current as new layout…" and "Manage layouts…" in the tray Layouts menu.**
   Promised: docs/09-layouts-profiles.md §"Save current as layout" (the
   steps it lists), docs/08-ui.md §Menu structure (both entries).
   Verified: no such action in src/perch/ui/tray.py build_tray_menu;
   layouts can only be typed in Settings -> Layouts. Manage layouts =
   OpenConfigDialog("layouts"). User ruling 2026-11-30: build it.
   Records: verify-delivery, review-code lane 11 (HIGH, tray.py:83).
+  Shipped 2026-12-08 in 68546d9: tray Layouts menu has Save current as
+  new layout… (captures the managed main windows, opens Settings →
+  Layouts pre-filled after a name prompt; user chose this over a TOML
+  preview) and Manage layouts…; docs/09 and docs/08 updated.
   **Layman:** You will be able to save where your windows are right now as a named layout, straight from the tray.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
   Lanes: ui, core.
 
-- 📋 [PERC-0110] **Build "Revert layout" for the current activation.**
+- ✅ [PERC-0110] **Build "Revert layout" for the current activation.**
   Promised: docs/09-layouts-profiles.md "Revert layout" (held in RAM
   within the same activation, dropped on quit). Verified: no revert
   action in tray.py and the reducer keeps no pre-activation geometry.
   Remedy: record each moved window's prior geometry on ActivateLayout;
   a tray action restores them. User ruling 2026-11-30: build it.
   Records: verify-delivery.
+  Shipped 2026-12-08 in 68546d9: an activation notes each window it
+  moves; Layouts → Revert layout puts them back and switches the layout
+  off (user's choice 2026-12-08); docs/09 §Revert layout.
   **Layman:** After applying a layout you will be able to put your windows back where they were.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
