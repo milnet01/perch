@@ -8,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from perch.logging_setup import LOG_BACKUP_COUNT, LOG_MAX_BYTES, configure_logging
+from perch.logging_setup import (
+    LOG_BACKUP_COUNT,
+    LOG_MAX_BYTES,
+    apply_log_level,
+    configure_logging,
+)
 
 
 def test_configure_logging_installs_rotating_file_handler(tmp_path: Path) -> None:
@@ -54,3 +59,30 @@ def test_perch_debug_env_sets_level(
     monkeypatch.setenv("PERCH_DEBUG", "1")
     logger = configure_logging(log_path=tmp_path / "perch.log")
     assert logger.level == logging.DEBUG
+
+
+@pytest.mark.parametrize(
+    ("configured", "env", "expected"),
+    [
+        ("info", None, logging.INFO),
+        ("debug", None, logging.DEBUG),
+        # The environment only raises the level, never lowers it.
+        ("info", "1", logging.DEBUG),
+    ],
+)
+def test_the_config_log_level_sets_the_perch_logger(
+    monkeypatch: pytest.MonkeyPatch,
+    configured: str,
+    env: str | None,
+    expected: int,
+) -> None:
+    """PERC-0112: Settings → General → Log verbosity."""
+    if env is None:
+        monkeypatch.delenv("PERCH_DEBUG", raising=False)
+    else:
+        monkeypatch.setenv("PERCH_DEBUG", env)
+    logger = logging.getLogger("perch")
+    # Neither expected level, so a call that does nothing fails every case.
+    logger.setLevel(logging.WARNING)
+    apply_log_level(configured)
+    assert logger.level == expected

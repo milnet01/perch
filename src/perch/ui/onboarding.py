@@ -446,6 +446,7 @@ def _finish_setup_wizard(
             restore_on_open=general.restore_on_open,
             notify_on_restore=general.notify_on_restore,
             theme=general.theme,
+            log_level=general.log_level,
             onboarding_completed=True,
         )
         save(path, document)

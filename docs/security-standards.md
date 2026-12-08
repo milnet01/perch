@@ -36,8 +36,9 @@ describes the actual code as it ships; aspirational items are labelled as such.
   parse/validation error, not execute code.
 - **Schema validation + graceful failure.** Every loaded document runs through
   `schema.validate`. A parse or schema failure falls back to the last known-good
-  `.bak`, and if that also fails the loader raises `ConfigError` (which
-  `__main__` maps to a non-zero exit) rather than limping on with garbage. A `schema_version` newer than this build
+  `.bak`, and if that also fails the loader raises `ConfigError` rather than
+  limping on with garbage: `perch --check-config` exits non-zero, and a normal
+  start runs on built-in defaults, writes nothing, and opens Settings read-only. A `schema_version` newer than this build
   understands is refused, not guessed at.
 - **Atomic writes + backup rotation.** All writes use tmp → `fsync` → rotate old
   file to `.bak` → `rename` → `fsync` dir (`config/writer.py`,

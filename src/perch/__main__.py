@@ -10,8 +10,10 @@ the ``QApplication`` in this sync wrapper (qasync 0.28 asserts on
 ``docs/01-architecture.md`` §Event loop bootstrap), and drive
 :func:`perch.app.main` via ``asyncio.run(..., loop_factory=QEventLoop)``.
 
-Structural / user-visible config errors produce a non-zero exit and a
-pinpoint message in both the log file and stderr.
+With ``--check-config`` a config that does not load is a non-zero exit and
+a pinpoint message in both the log file and stderr. A normal start does not
+exit on it: :func:`perch.app.main` runs on built-in defaults and opens
+Settings with the error (``docs/08-ui.md`` §Validation and error surfacing).
 """
 
 from __future__ import annotations
@@ -173,10 +175,6 @@ def cli(argv: list[str] | None = None) -> int:
             ),
             loop_factory=QEventLoop,
         )
-    except ConfigError as exc:
-        log.error("config error: %s", exc)
-        print(f"perch: config error: {exc}", file=sys.stderr)
-        return 1
     finally:
         for timer in watchdogs:
             timer.cancel()

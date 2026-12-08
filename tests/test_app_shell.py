@@ -30,6 +30,7 @@ from perch.backend.types import (
     WindowType,
 )
 from perch.config import Config, load_or_create
+from perch.config.loader import ConfigError
 from perch.core.layouts import Layout
 from perch.core.reducer import Reducer
 from perch.ui.intents import (
@@ -102,17 +103,36 @@ async def _run_main(
     controllers: list[TrayController],
     drive: Drive,
     *,
-    config: Config,
+    config: Config | None,
     backend: MockBackend | None = None,
     select: Callable[[], MockBackend] | None = None,
+    load_error: ConfigError | None = None,
+    synced: list[Config] | None = None,
     **main_kwargs: Any,
 ) -> None:
-    """Run main() until ``drive`` finishes, then quit; re-raise its failure."""
+    """Run main() until ``drive`` finishes, then quit; re-raise its failure.
+
+    ``load_error`` makes every load of config.toml raise it; ``synced``
+    records each config autostart is reconciled from. ``config=None``
+    leaves the real loader reading the test's config.toml.
+    """
     monkeypatch.setattr(
         perch_app, "_select_backend", select or (lambda: backend or MockBackend())
     )
-    monkeypatch.setattr(autostart, "sync_from_config", lambda _c: None)
-    monkeypatch.setattr("perch.app.load_or_create", lambda: config)
+    monkeypatch.setattr(
+        autostart,
+        "sync_from_config",
+        synced.append if synced is not None else (lambda _c: None),
+    )
+
+    def load() -> Config:
+        if load_error is not None:
+            raise load_error
+        assert config is not None
+        return config
+
+    if config is not None or load_error is not None:
+        monkeypatch.setattr("perch.app.load_or_create", load)
     failure: list[BaseException] = []
 
     async def driver() -> None:
@@ -176,7 +196,7 @@ async def test_a_failing_menu_action_is_logged(
     def read_only(_directory: Any) -> None:
         raise OSError("read-only file system")
 
-    monkeypatch.setattr(perch_app, "_open_in_file_manager", read_only)
+    monkeypatch.setattr(hostenv, "open_in_file_manager", read_only)
 
     async def drive(controller: TrayController) -> None:
         controller.emit_intent(OpenConfigFolder())
@@ -763,3 +783,136 @@ async def test_revert_layout_from_the_tray_puts_the_window_back(
         assert (await backend.get_window("w1")).geometry == Geometry(0, 0, 400, 300)
 
     await _run_main(monkeypatch, controllers, drive, config=config, backend=backend)
+
+
+# ── PERC-0114: a config.toml that does not load ────────────────────────────
+
+
+class _RecordingDialog(_FakeDialog):
+    configs: ClassVar[list[Config]] = []
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        _RecordingDialog.configs.append(args[0])
+
+
+async def test_a_config_that_does_not_load_opens_settings_on_defaults(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    """It printed to stderr and exited 1; docs/08 §Validation and error
+    surfacing promises Settings with a banner instead."""
+    del qtbot, xdg_env
+    _FakeDialog.opened = []
+    _RecordingDialog.configs = []
+    monkeypatch.setattr(perch_app, "ConfigDialog", _RecordingDialog)
+    wizard_runs: list[Config] = []
+
+    async def no_wizard(config: Config, *_a: Any, **_k: Any) -> None:
+        wizard_runs.append(config)
+
+    monkeypatch.setattr(perch_app, "run_setup_wizard_async", no_wizard)
+    synced: list[Config] = []
+
+    async def drive(_controller: TrayController) -> None:
+        assert await _wait_for(lambda: bool(_FakeDialog.opened), 1.0)
+
+    await _run_main(
+        monkeypatch, controllers, drive, config=_config(),
+        load_error=ConfigError("config.toml failed to load and no backup exists"),
+        synced=synced,
+    )
+    assert len(_FakeDialog.opened) == 1
+    # Settings shows the defaults Perch runs on; the dialog itself reads
+    # config.toml and puts its error in the banner.
+    shown = _RecordingDialog.configs[0]
+    assert (shown.rules, shown.layouts, shown.profiles) == ([], {}, [])
+    # Nothing that writes: no wizard (it saves config.toml), no autostart
+    # change made from values the user never chose.
+    assert wizard_runs == []
+    assert synced == []
+
+
+async def test_skipped_entries_open_settings_at_startup(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    del qtbot, xdg_env
+    _FakeDialog.opened = []
+    monkeypatch.setattr(perch_app, "ConfigDialog", _FakeDialog)
+
+    async def drive(_controller: TrayController) -> None:
+        assert await _wait_for(lambda: bool(_FakeDialog.opened), 1.0)
+
+    config = replace(_config(), warnings=["[[rules]][0].name is empty"])
+    await _run_main(monkeypatch, controllers, drive, config=config)
+    assert len(_FakeDialog.opened) == 1
+
+
+async def test_a_config_that_loads_cleanly_opens_nothing_at_startup(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    del qtbot, xdg_env
+    _FakeDialog.opened = []
+    monkeypatch.setattr(perch_app, "ConfigDialog", _FakeDialog)
+    synced: list[Config] = []
+
+    async def drive(_controller: TrayController) -> None:
+        await asyncio.sleep(0.2)
+
+    await _run_main(monkeypatch, controllers, drive, config=_config(), synced=synced)
+    assert _FakeDialog.opened == []
+    assert len(synced) == 1
+
+
+async def test_a_broken_config_without_a_backup_is_left_untouched(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    """The real loader on a real file: running on defaults writes nothing."""
+    del qtbot
+    from perch import paths
+
+    path = paths.config_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    broken = 'schema_version = 1\n[general\ntheme = "auto"\n'
+    path.write_text(broken, encoding="utf-8")
+    _FakeDialog.opened = []
+    monkeypatch.setattr(perch_app, "ConfigDialog", _FakeDialog)
+
+    async def drive(_controller: TrayController) -> None:
+        assert await _wait_for(lambda: bool(_FakeDialog.opened), 1.0)
+
+    await _run_main(monkeypatch, controllers, drive, config=None)
+    assert path.read_text(encoding="utf-8") == broken
+    assert sorted(p.name for p in path.parent.iterdir()) == ["config.toml"]
+    del xdg_env
+
+
+async def test_the_config_log_level_applies_at_startup(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    """PERC-0112: Log verbosity set to Debug reaches the perch logger."""
+    del qtbot, xdg_env
+    logging.getLogger("perch").setLevel(logging.INFO)
+    config = _config()
+    config = replace(config, general=replace(config.general, log_level="debug"))
+    seen: list[int] = []
+
+    async def drive(_controller: TrayController) -> None:
+        seen.append(logging.getLogger("perch").level)
+
+    await _run_main(monkeypatch, controllers, drive, config=config)
+    assert seen == [logging.DEBUG]

@@ -64,6 +64,7 @@ def test_apply_general_flips_toggles_and_preserves_comments() -> None:
         restore_on_open=False,
         notify_on_restore=True,
         theme="light",
+        log_level="info",
         onboarding_completed=False,
     )
     out = tomlkit.dumps(doc)
@@ -92,7 +93,32 @@ def test_apply_general_rejects_unknown_theme() -> None:
             restore_on_open=True,
             notify_on_restore=False,
             theme="solarized",
+            log_level="info",
             onboarding_completed=False,
+        )
+
+
+def test_apply_general_writes_and_checks_the_log_level() -> None:
+    doc = tomlkit.parse("schema_version = 1\n")
+    apply_general(
+        doc,
+        start_at_login=True,
+        restore_on_open=True,
+        notify_on_restore=False,
+        theme="auto",
+        log_level="debug",
+        onboarding_completed=True,
+    )
+    assert doc["general"]["log_level"] == "debug"
+    with pytest.raises(ConfigEditError):
+        apply_general(
+            doc,
+            start_at_login=True,
+            restore_on_open=True,
+            notify_on_restore=False,
+            theme="auto",
+            log_level="trace",
+            onboarding_completed=True,
         )
 
 
@@ -104,6 +130,7 @@ def test_apply_general_creates_section_when_absent() -> None:
         restore_on_open=False,
         notify_on_restore=True,
         theme="dark",
+        log_level="info",
         onboarding_completed=True,
     )
     rendered = tomlkit.dumps(doc)
@@ -200,6 +227,7 @@ def test_fixture_file_round_trips_after_edits() -> None:
         restore_on_open=True,
         notify_on_restore=False,
         theme="auto",
+        log_level="info",
         onboarding_completed=False,
     )
     delete_exclusion(doc, 0)

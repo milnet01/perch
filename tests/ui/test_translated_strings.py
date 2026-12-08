@@ -165,11 +165,6 @@ def test_profile_commit_errors_are_translated(
     with pytest.raises(ConfigEditError) as nameless:
         page.commit()
     assert str(nameless.value).startswith(PREFIX)
-    page._profiles[-1] = Profile(name="Desk", topology="", default_layout=None)
-    with pytest.raises(ConfigEditError) as topo:
-        page.commit()
-    assert str(topo.value).startswith(PREFIX)
-    assert "'Desk'" in str(topo.value)
 
 
 def test_match_editor_row_labels_are_translated(qtbot: QtBot, xx: None) -> None:

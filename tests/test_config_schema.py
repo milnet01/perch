@@ -80,6 +80,7 @@ def test_unknown_general_key_survives_a_settings_save() -> None:
         restore_on_open=True,
         notify_on_restore=False,
         theme="dark",
+        log_level="info",
         onboarding_completed=True,
     )
     assert doc["general"]["from_the_future"] == 1
@@ -216,3 +217,13 @@ def test_a_profile_with_an_empty_default_layout_is_skipped_with_a_warning() -> N
 
 def test_a_clean_config_has_no_warnings() -> None:
     assert validate({"rules": [_RULE]}).warnings == []
+
+
+def test_log_level_defaults_to_info_and_accepts_debug() -> None:
+    assert validate({"general": {}}).general.log_level == "info"
+    assert validate({"general": {"log_level": "debug"}}).general.log_level == "debug"
+
+
+def test_invalid_log_level_rejected() -> None:
+    with pytest.raises(SchemaError, match=r"\[general\].log_level"):
+        validate({"general": {"log_level": "trace"}})

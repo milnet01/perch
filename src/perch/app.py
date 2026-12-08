@@ -20,10 +20,8 @@ import contextlib
 import logging
 import os
 import signal
-import subprocess
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
-from pathlib import Path
 from typing import Any, Protocol, assert_never
 
 import tomlkit
@@ -46,6 +44,7 @@ from .backend.types import WindowId, WindowInfo
 from .config import Config, load_or_create
 from .config.edit import add_exclusion
 from .config.loader import ConfigError, validate_text
+from .config.schema import GeneralSettings
 from .config.writer import load_document, write_document
 from .core.actions import ApplyAction, PresetGeometry
 from .core.exclusions import exclusion_for_window
@@ -56,6 +55,7 @@ from .core.resolver import ResolveError, resolve_action
 from .core.state_store import StateStore
 from .i18n import install_translators
 from .instance import InstanceChannel
+from .logging_setup import apply_log_level
 from .tasks import spawn
 from .ui.dialog import SECTION_LAYOUTS, SECTION_WINDOWS, ConfigDialog
 from .ui.icons import load_tray_icons
@@ -143,6 +143,7 @@ def _apply_saved_config(
 ) -> None:
     """Make a just-saved config live (docs/08 §When a save takes effect)."""
     reducer.set_config(config)
+    apply_log_level(config.general.log_level)
     if hotkeys is not None:
         _spawn(_sync_hotkeys(hotkeys, config))
     controller.set_state(_with_config(controller.state, config))
@@ -314,7 +315,7 @@ def _handle_intent(
             else:
                 log.info("show window %s (no dialog wired)", window_id)
         case OpenConfigFolder():
-            _open_in_file_manager(paths.config_dir())
+            hostenv.open_in_file_manager(paths.config_dir())
         case OpenUrl(url):
             _open_url(url)
         case ShowAbout():
@@ -464,23 +465,6 @@ async def _snap_active_window(reducer: Reducer, preset: str) -> None:
         log.warning(
             "snap focused: backend rejected set_geometry: %s", exc
         )
-
-
-def _open_in_file_manager(directory: Path) -> None:
-    """Open ``directory`` in the user's file manager (``xdg-open``)."""
-    paths.ensure_dir(directory)
-    try:
-        # Fixed argv, no shell; resolving xdg-open on PATH is the point.
-        subprocess.Popen(  # nosec B603 B607
-            ["xdg-open", str(directory)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            env=hostenv.host_env(),
-        )
-    except FileNotFoundError:
-        log.warning("xdg-open not found; cannot open %s", directory)
 
 
 class _SettingsRequests:
@@ -738,7 +722,7 @@ def _dialog_opener(
             current.close()
             current.deleteLater()
         dialog = ConfigDialog(
-            load_or_create(),
+            _config_for_dialog(reducer),
             paths.config_file(),
             backend=backend,
             state_store=state_store,
@@ -794,6 +778,36 @@ def _intent_slot(
     return slot
 
 
+def _load_startup_config() -> tuple[Config, str | None]:
+    """The config to start on, and the load error if it is not the user's.
+
+    When neither config.toml nor its backup loads, Perch starts on the
+    built-in defaults instead of exiting (docs/08 §Validation and error
+    surfacing). They are held in memory only: nothing here writes, so the
+    broken file stays for the user to fix, and Settings opens read-only on
+    it. The defaults count as onboarded because the setup wizard saves
+    config.toml.
+    """
+    try:
+        return load_or_create(), None
+    except ConfigError as exc:
+        log.error("config error: %s; running on built-in defaults", exc)
+        return Config(general=GeneralSettings(onboarding_completed=True)), str(exc)
+
+
+def _config_for_dialog(reducer: Reducer) -> Config:
+    """The config Settings shows when config.toml itself does not load.
+
+    The dialog builds its pages from the file; this copy only fills the
+    read-only view of a broken file, so it is the one Perch is running on
+    when no backup loads either.
+    """
+    try:
+        return load_or_create()
+    except ConfigError:
+        return reducer.config
+
+
 async def main(
     *,
     have_sni_host: bool | None = None,
@@ -816,7 +830,8 @@ async def main(
     Callers can override both for tests (e.g. to simulate a negative
     SNI probe on GNOME Wayland); ``None`` probes live.
     """
-    config: Config = load_or_create()
+    config, load_error = _load_startup_config()
+    apply_log_level(config.general.log_level)
     log.info(
         "perch started: schema_version=%s, %d rules, %d layouts, %d profiles",
         config.schema_version,
@@ -845,8 +860,10 @@ async def main(
 
     # Reconcile autostart with the current ``start_at_login`` value. On
     # Flatpak this schedules the portal call as a background task, which
-    # runs on while the startup dialogs below are open.
-    autostart.sync_from_config(config)
+    # runs on while the startup dialogs below are open. Not on the built-in
+    # defaults: their value is not the user's choice.
+    if load_error is None:
+        autostart.sync_from_config(config)
 
     close_event = asyncio.Event()
     app.aboutToQuit.connect(close_event.set)
@@ -939,10 +956,14 @@ async def main(
             reducer=reducer,
             hotkeys=hotkeys,
         )
-        # "Show me what else Perch can do" on the wizard's last page, or
-        # `perch --settings` starting this copy.
-        open_now = open_settings or (
-            wizard_outcome is not None and wizard_outcome.show_config_dialog
+        # "Show me what else Perch can do" on the wizard's last page,
+        # `perch --settings` starting this copy, or a config.toml the user
+        # must fix: Settings names the error or the skipped entries.
+        open_now = (
+            open_settings
+            or load_error is not None
+            or bool(config.warnings)
+            or (wizard_outcome is not None and wizard_outcome.show_config_dialog)
         )
         if open_now:
             open_dialog(None)

@@ -77,7 +77,8 @@ is unmaintained since 2017 and unpackaged on Fedora/openSUSE). See
 - `logging_setup.configure_logging()` owns handler config (rotating file at
   `$XDG_STATE_HOME/perch/perch.log` + stderr); modules just call `log.*`. Use
   `%`-style lazy args (`log.info("x: %s", val)`), not f-strings, in log calls.
-- `PERCH_DEBUG=1` (or `--debug`) raises the level to DEBUG. It does not relax
+- `PERCH_DEBUG=1` (or `--debug`, or `[general] log_level = "debug"`) raises the
+  level to DEBUG. It does not relax
   redaction — window titles are redacted unconditionally. Route anything
   privacy-sensitive through `logging_privacy`.
 

@@ -189,6 +189,31 @@ def test_every_exit_marks_onboarding_completed(
     assert written["general"]["onboarding_completed"] is True
 
 
+def test_the_wizard_keeps_the_log_level(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PERC-0112: the wizard has no log control, so it must not reset it."""
+    path = _seed(tmp_path, start_at_login=True)
+    monkeypatch.setattr(autostart_module, "sync", lambda _on: None)
+    monkeypatch.setattr(SetupWizard, "exec", lambda _self: 1)
+
+    def save(target: Path, document: Any) -> None:
+        target.write_text(tomlkit.dumps(document), encoding="utf-8")
+
+    run_setup_wizard(
+        Config(general=GeneralSettings(log_level="debug")),
+        None,
+        None,
+        config_path=path,
+        have_host=True,
+        gnome=False,
+        load_document_callback=load_document,
+        save_callback=save,
+    )
+    written = tomlkit.parse(path.read_text(encoding="utf-8"))
+    assert written["general"]["log_level"] == "debug"
+
+
 def test_finish_persists_the_checkbox_and_applies_it(
     qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -57,6 +57,7 @@ start_at_login       = true
 restore_on_open      = true     # apply remembered geometry when a window reappears
 notify_on_restore    = false
 theme                = "auto"   # "auto" | "light" | "dark"
+log_level            = "info"   # "info" | "debug"; absent ⇒ "info". Settings → General → Log verbosity (§Log file)
 onboarding_completed = false    # illustrative only — NOT emitted in the seed; absent ⇒ false. Set true once the setup wizard is dismissed (docs/08-ui.md)
 
 [exclusions]
@@ -247,7 +248,7 @@ Every disk write follows the same recipe to survive crashes and power loss:
 4. Rename `path.tmp` → `path`.
 5. `fsync` the directory.
 
-`path.bak` is the last known-good. Perch never deletes it; it is overwritten only by the next successful write. If `path` fails to parse on next start, Perch loads `path.bak` and logs a warning.
+`path.bak` is the last known-good. Perch never deletes it; it is overwritten only by the next successful write. If `path` fails to parse on next start, Perch loads `path.bak` and logs a warning. If `config.toml.bak` fails too, Perch starts on built-in defaults and writes neither file ([08 §Validation and error surfacing](08-ui.md#validation-and-error-surfacing)).
 
 `config.toml` adds three rules to the recipe (`write_config_text` in `config/writer.py`):
 
@@ -298,7 +299,7 @@ Coverage: both halves are exercised by `tests/ui/test_import_export_pane.py` —
 - Path: `$XDG_STATE_HOME/perch/perch.log`.
 - Rotates at 1 MB; keeps two old files (`perch.log.1`, `perch.log.2`).
 - Only the copy holding the instance lock writes it; a second copy refused at startup logs to stderr.
-- Default level: `INFO`. `PERCH_DEBUG=1` in the environment bumps to `DEBUG`.
+- Level: `INFO`. It is `DEBUG` when `[general] log_level = "debug"` (Settings → General → Log verbosity, applied on save), or when `PERCH_DEBUG=1` is in the environment (`perch --debug` sets it). The environment only raises the level: `info` in the config does not lower it.
 - Never contains window titles (privacy: many titles leak file paths, URLs, chat counterparties). `logging_privacy` redacts unconditionally and no environment variable turns that off; `PERCH_DEBUG=1` raises the level without relaxing it.
 
 ## Flatpak considerations
@@ -313,7 +314,7 @@ The KWin script is the one exception: it is written to the *host* path, because 
 
 The exact schema (keys, types, defaults, validation rules) is authoritative in code: [`src/perch/config/schema.py`](../src/perch/config/schema.py). This document covers shape and intent; the code is the source of truth for the field list at any given version.
 
-Read / validate / seed logic lives in [`src/perch/config/loader.py`](../src/perch/config/loader.py). The atomic-write recipe described above in §Atomic writes is implemented in [`src/perch/config/writer.py`](../src/perch/config/writer.py). The migration registry lives at [`src/perch/config/migrations/__init__.py`](../src/perch/config/migrations/__init__.py); it is wired but empty at schema version 1. A failing migration — or a document whose `schema_version` exceeds what this Perch understands — surfaces as a `ConfigError` that produces a non-zero exit and a pinpoint log line.
+Read / validate / seed logic lives in [`src/perch/config/loader.py`](../src/perch/config/loader.py). The atomic-write recipe described above in §Atomic writes is implemented in [`src/perch/config/writer.py`](../src/perch/config/writer.py). The migration registry lives at [`src/perch/config/migrations/__init__.py`](../src/perch/config/migrations/__init__.py); it is wired but empty at schema version 1. A failing migration — or a document whose `schema_version` exceeds what this Perch understands — surfaces as a `ConfigError` with a pinpoint log line. `perch --check-config` exits non-zero on it. A normal start runs on the built-in defaults without writing, and opens Settings with the error ([08 §Validation and error surfacing](08-ui.md#validation-and-error-surfacing)).
 
 `state.json` has its own registry, `STATE_MIGRATIONS` in [`src/perch/core/state_store.py`](../src/perch/core/state_store.py), wired and empty on the same terms. Its failure mode differs because losing remembered geometry is not fatal: an unmigratable or too-new document leaves the store empty and **latched read-only**, so nothing is written back and the file survives a Perch that cannot read it.
 

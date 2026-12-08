@@ -45,6 +45,7 @@ from PySide6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import QFontDatabase, QKeyEvent
@@ -74,6 +75,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from perch import hostenv, paths
 from perch.backend.base import WindowBackend
 from perch.backend.types import (
     DesktopIndex,
@@ -104,8 +106,8 @@ from perch.config.writer import document_digest, load_document, write_document
 from perch.core.engine import ApplyActionDecision, RestoreLastSeen
 from perch.core.identity import compute_identity
 from perch.core.layouts import Layout, LayoutEntry
-from perch.core.profiles import Profile, ProfileOverride
-from perch.core.reducer import TRACE_LENGTH, TraceEntry
+from perch.core.profiles import Profile, ProfileOverride, compute_topology_key
+from perch.core.reducer import TOPOLOGY_DEBOUNCE_SECONDS, TRACE_LENGTH, TraceEntry
 from perch.core.rules import Rule
 from perch.core.state_store import StateStore
 
@@ -234,7 +236,7 @@ class _DialogState:
 
 
 class GeneralPage(QWidget):
-    """The General section — four toggles, a theme combo and the wizard.
+    """The General section — toggles, theme and log combos, two buttons.
 
     ``onboarding_completed`` has no checkbox here: it is not a user-facing
     setting. The page carries the loaded value through :meth:`commit` so a
@@ -282,6 +284,16 @@ class GeneralPage(QWidget):
         self._select_theme(state.config.general.theme)
         self.theme.currentIndexChanged.connect(self._mark_changed)
 
+        self.log_level = QComboBox()
+        self.log_level.addItem(self.tr("Info"), "info")
+        self.log_level.addItem(self.tr("Debug"), "debug")
+        self._select_log_level(state.config.general.log_level)
+        self.log_level.currentIndexChanged.connect(self._mark_changed)
+
+        # Opens at once, as the tray's item does: it saves nothing.
+        self.open_config_folder = QPushButton(self.tr("Open config folder"))
+        self.open_config_folder.clicked.connect(self._on_open_config_folder)
+
         self.rerun_wizard = QPushButton(self.tr("Run setup wizard again…"))
         self.rerun_wizard.clicked.connect(
             lambda: self.rerun_wizard_requested.emit()
@@ -291,10 +303,29 @@ class GeneralPage(QWidget):
         layout.addRow(self.restore_on_open)
         layout.addRow(self.notify_on_restore)
         layout.addRow(self.tr("Theme:"), self.theme)
+        layout.addRow(self.tr("Log verbosity:"), self.log_level)
+        layout.addRow(self.open_config_folder)
         layout.addRow(self.rerun_wizard)
 
     def _mark_changed(self, *_: Any) -> None:
         self._changed = True
+
+    def _on_open_config_folder(self) -> None:
+        folder = paths.config_dir()
+        try:
+            hostenv.open_in_file_manager(folder)
+        except OSError as exc:
+            # A Qt slot's exception reaches stderr only; say it here.
+            log.warning("could not open %s: %s", folder, exc)
+            QMessageBox.warning(
+                self,
+                self.tr("Open config folder"),
+                as_plain(
+                    self.tr("Could not open {folder}: {reason}").format(
+                        folder=folder, reason=exc
+                    )
+                ),
+            )
 
     def is_dirty(self) -> bool:
         return self._changed
@@ -310,6 +341,7 @@ class GeneralPage(QWidget):
             restore_on_open=self.restore_on_open.isChecked(),
             notify_on_restore=self.notify_on_restore.isChecked(),
             theme=self.theme.currentData(),
+            log_level=self.log_level.currentData(),
             onboarding_completed=self._state.config.general.onboarding_completed,
         )
 
@@ -328,6 +360,12 @@ class GeneralPage(QWidget):
         if index >= 0:
             self.theme.setCurrentIndex(index)
 
+    def _select_log_level(self, value: str) -> None:
+        """Select the log-level item whose raw value is ``value``."""
+        index = self.log_level.findData(value)
+        if index >= 0:
+            self.log_level.setCurrentIndex(index)
+
     def reload(self, general: GeneralSettings) -> None:
         """Re-seed the widgets from ``general`` and drop the dirty flag.
 
@@ -340,6 +378,7 @@ class GeneralPage(QWidget):
         self.restore_on_open.setChecked(general.restore_on_open)
         self.notify_on_restore.setChecked(general.notify_on_restore)
         self._select_theme(general.theme)
+        self._select_log_level(general.log_level)
         self._changed = False
 
     def commit(self) -> None:
@@ -351,6 +390,7 @@ class GeneralPage(QWidget):
             restore_on_open=general.restore_on_open,
             notify_on_restore=general.notify_on_restore,
             theme=general.theme,
+            log_level=general.log_level,
             onboarding_completed=general.onboarding_completed,
         )
 
@@ -1977,13 +2017,27 @@ class ProfilesPage(QWidget):
     this page keeps a working copy indexed by the original position in
     the array and replays add / delete / rename / field-set /
     overrides-replace on commit.
+
+    The user never types a topology key (docs/09 §Creating a profile):
+    the page reads the connected monitors from ``backend`` and *Name this
+    profile…* adds a profile for them. Without a backend it cannot.
     """
 
     def __init__(
-        self, state: _DialogState, parent: QWidget | None = None
+        self,
+        state: _DialogState,
+        parent: QWidget | None = None,
+        *,
+        backend: WindowBackend | None = None,
     ) -> None:
         super().__init__(parent)
         self._state = state
+        self._backend = backend
+        # The connected monitors' topology key: None until read, "" when
+        # no monitor is connected or the monitors cannot be read.
+        self._live_topology: str | None = None
+        self._topology_readable = False
+        self._topology_task: asyncio.Task[None] | None = None
         self._profiles: list[Profile] = list(state.config.profiles)
         self._originals: list[Profile] = list(state.config.profiles)
         # Deleted original indices (for the commit-time delete pass).
@@ -2006,13 +2060,10 @@ class ProfilesPage(QWidget):
         self._repopulate_profiles_list()
         self.profiles_list.currentRowChanged.connect(self._on_profile_selected)
 
-        self.add_profile_button = QPushButton(self.tr("Add profile"))
         self.delete_profile_button = QPushButton(self.tr("Delete"))
-        self.add_profile_button.clicked.connect(self._on_add_profile)
         self.delete_profile_button.clicked.connect(self._on_delete_profile)
 
         profile_buttons = QHBoxLayout()
-        profile_buttons.addWidget(self.add_profile_button)
         profile_buttons.addWidget(self.delete_profile_button)
         profile_buttons.addStretch(1)
 
@@ -2026,11 +2077,9 @@ class ProfilesPage(QWidget):
         self.name_edit.setPlaceholderText(self.tr("Profile name"))
         self.name_edit.editingFinished.connect(self._on_name_edited)
 
+        # Shown, never typed: Perch fills it in from the live monitors.
         self.topology_edit = QLineEdit(self)
-        self.topology_edit.setPlaceholderText(
-            self.tr("name:WxH@X,Y;name:WxH@X,Y (sorted, joined by ;)")
-        )
-        self.topology_edit.editingFinished.connect(self._on_topology_edited)
+        self.topology_edit.setReadOnly(True)
 
         self.default_layout_combo = QComboBox(self)
         self._fill_layout_combo(None)
@@ -2085,9 +2134,42 @@ class ProfilesPage(QWidget):
         right.addWidget(self.overrides_view, 1)
         right.addLayout(override_buttons)
 
-        root = QHBoxLayout(self)
-        root.addLayout(left, 1)
-        root.addLayout(right, 2)
+        # ── Top: the monitors connected now ────────────────────────────
+        self.current_topology_label = QLabel(self)
+        self.current_topology_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.current_topology_label.setWordWrap(True)
+        self.current_topology_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.name_profile_button = QPushButton(self.tr("Name this profile…"))
+        self.name_profile_button.clicked.connect(self._on_name_this_profile)
+        current_row = QHBoxLayout()
+        current_row.addWidget(QLabel(self.tr("Monitors now:")))
+        current_row.addWidget(self.current_topology_label, 1)
+        current_row.addWidget(self.name_profile_button)
+
+        columns = QHBoxLayout()
+        columns.addLayout(left, 1)
+        columns.addLayout(right, 2)
+
+        root = QVBoxLayout(self)
+        root.addLayout(current_row)
+        root.addLayout(columns, 1)
+
+        # Output signals come in bursts while a monitor is reconfigured, so
+        # wait for them to settle, as the reducer does (docs/09 §Activation).
+        self._topology_debounce = QTimer(self)
+        self._topology_debounce.setSingleShot(True)
+        self._topology_debounce.setInterval(int(TOPOLOGY_DEBOUNCE_SECONDS * 1000))
+        self._topology_debounce.timeout.connect(self._read_live_topology)
+        if backend is not None:
+            for signal in (
+                backend.output_added,
+                backend.output_removed,
+                backend.output_changed,
+            ):
+                signal.connect(self._topology_debounce.start)
+        self._read_live_topology()
 
         if self._profiles:
             self.profiles_list.setCurrentRow(0)
@@ -2118,6 +2200,23 @@ class ProfilesPage(QWidget):
         selected = bool(sel and sel.selectedRows())
         self.edit_override_button.setEnabled(has_profile and selected)
         self.delete_override_button.setEnabled(has_profile and selected)
+
+        live = self._live_topology
+        owner = self._live_topology_owner()
+        if live is None:
+            text = self.tr("Reading the monitors…")
+        elif not self._topology_readable:
+            text = self.tr("Not available: Perch cannot read the monitors here.")
+        elif not live:
+            text = self.tr("No monitor is connected.")
+        elif owner is not None:
+            text = self.tr("{topology} (profile {name})").format(
+                topology=live, name=owner
+            )
+        else:
+            text = live
+        self.current_topology_label.setText(text)
+        self.name_profile_button.setEnabled(bool(live) and owner is None)
 
     def _on_profile_selected(self, index: int) -> None:
         if not 0 <= index < len(self._profiles):
@@ -2208,13 +2307,64 @@ class ProfilesPage(QWidget):
         item = self.profiles_list.item(index)
         if item is not None:
             item.setText(profile.name or self.tr("<unnamed>"))
+        self._update_button_state()
 
     # ── Profile-level actions ───────────────────────────────────────────
-    def _on_add_profile(self) -> None:
+    def _read_live_topology(self, *_: object) -> None:
+        """Read the connected monitors' topology key, off the event loop.
+
+        Runs when the page is built and once output signals settle. With no
+        backend, or no running loop (tests), the monitors cannot be read
+        and *Name this profile…* stays off.
+        """
+        backend = self._backend
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if backend is None or loop is None:
+            self._set_live_topology("", readable=False)
+            return
+
+        async def read() -> None:
+            readable = True
+            try:
+                outputs = await backend.list_outputs()
+            except Exception:
+                log.exception("ProfilesPage: list_outputs() failed")
+                key, readable = "", False
+            else:
+                key = compute_topology_key(outputs)
+            # The dialog may have closed while the read was out.
+            if shiboken6.isValid(self):
+                self._set_live_topology(key, readable=readable)
+
+        if self._topology_task is not None:
+            self._topology_task.cancel()
+        self._topology_task = loop.create_task(read())
+
+    def _set_live_topology(self, key: str, *, readable: bool) -> None:
+        self._live_topology = key
+        self._topology_readable = readable
+        self._update_button_state()
+
+    def _live_topology_owner(self) -> str | None:
+        """The name of the profile already set to the live monitors."""
+        if not self._live_topology:
+            return None
+        for profile in self._profiles:
+            if profile.topology == self._live_topology:
+                return profile.name
+        return None
+
+    def _on_name_this_profile(self) -> None:
+        topology = self._live_topology
+        if not topology or self._live_topology_owner() is not None:
+            return
         name, ok = QInputDialog.getText(
             self,
-            self.tr("Add profile"),
-            self.tr("Profile name:"),
+            self.tr("Name this profile"),
+            self.tr("Profile name for the monitors connected now:"),
         )
         if not ok:
             return
@@ -2229,7 +2379,7 @@ class ProfilesPage(QWidget):
             )
             return
         self._profiles.append(
-            Profile(name=name, topology="", default_layout=None)
+            Profile(name=name, topology=topology, default_layout=None)
         )
         self._origin.append(None)  # new profile — ``add_profile`` at commit
         self._repopulate_profiles_list()
@@ -2284,23 +2434,6 @@ class ProfilesPage(QWidget):
             Profile(
                 name=new_name,
                 topology=profile.topology,
-                default_layout=profile.default_layout,
-                overrides=profile.overrides,
-            ),
-        )
-
-    def _on_topology_edited(self) -> None:
-        if self._current_index is None:
-            return
-        profile = self._profiles[self._current_index]
-        new_topology = self.topology_edit.text().strip()
-        if new_topology == profile.topology:
-            return
-        self._write_profile(
-            self._current_index,
-            Profile(
-                name=profile.name,
-                topology=new_topology,
                 default_layout=profile.default_layout,
                 overrides=profile.overrides,
             ),
@@ -2402,8 +2535,9 @@ class ProfilesPage(QWidget):
         )
 
         # Pre-validate before touching the document: the loader's schema
-        # rejects empty ``name`` / ``topology``, so writing one would
-        # break the next startup. Raise here and the dialog's commit
+        # rejects an empty ``name``, so writing one would break the next
+        # startup. (A topology is never empty: it comes from the loaded file
+        # or from the live monitors.) Raise here and the dialog's commit
         # gate leaves disk untouched with a readable error message.
         for profile in self._profiles:
             if not profile.name.strip():
@@ -2412,14 +2546,6 @@ class ProfilesPage(QWidget):
                         "A profile is missing a name. Fill in the Name field "
                         "or delete the row before saving."
                     )
-                )
-            if not profile.topology.strip():
-                raise ConfigEditError(
-                    self.tr(
-                        "Profile {name!r} is missing a topology. "
-                        "Topology has the form 'name:WxH@X,Y;…' — fill it "
-                        "in or delete the profile before saving."
-                    ).format(name=profile.name)
                 )
 
         doc = self._state.document
@@ -2442,10 +2568,10 @@ class ProfilesPage(QWidget):
         ]
         remap = {orig: new_pos for new_pos, orig in enumerate(remaining)}
 
-        # 3. Apply field rewrites for each surviving profile. A name or
-        # topology that moves to another profile (a swap) would meet the
-        # uniqueness check while the other still holds it, so every changed
-        # one first goes to a spare value nothing else uses.
+        # 3. Apply field rewrites for each surviving profile. A name that
+        # moves to another profile (a swap) would meet the uniqueness check
+        # while the other still holds it, so every changed one first goes to
+        # a spare name nothing else uses. A topology is never edited here.
         spare_names = iter(
             _spare_names(
                 {p.name for p in self._profiles}
@@ -2460,18 +2586,12 @@ class ProfilesPage(QWidget):
             entry = doc["profiles"][doc_idx]
             if entry.get("name") != profile.name:
                 set_profile_field(doc, doc_idx, "name", next(spare_names))
-            if entry.get("topology") != profile.topology:
-                # A spare in the topology form the loader checks.
-                set_profile_field(
-                    doc, doc_idx, "topology", f"{_SPARE_PREFIX}{ui_idx}:1x1@0,0"
-                )
         for ui_idx, profile in enumerate(self._profiles):
             origin = self._origin[ui_idx]
             if origin is None:
                 continue
             doc_idx = remap[origin]
             set_profile_field(doc, doc_idx, "name", profile.name)
-            set_profile_field(doc, doc_idx, "topology", profile.topology)
             set_profile_field(
                 doc, doc_idx, "default_layout", profile.default_layout
             )
@@ -3269,6 +3389,23 @@ class ConfigDialog(QDialog):
             apply_button.setEnabled(False)
             # The wizard saves the dialog first, which read-only refuses.
             self._general_page.rerun_wizard.setEnabled(False)
+        self.warnings_banner: QLabel | None = None
+        skipped = self._state.config.warnings
+        if self._load_error is None and skipped:
+            # docs/07 §Validation: an entry with an empty name is skipped
+            # and the rest of the file loads; this is where the user sees it.
+            self.warnings_banner = QLabel(
+                self.tr(
+                    "Perch skipped these entries in config.toml and is "
+                    "using the rest of the file. Fix or remove them:"
+                )
+                + "".join(f"\n• {message}" for message in skipped),
+                self,
+            )
+            self.warnings_banner.setTextFormat(Qt.TextFormat.PlainText)
+            self.warnings_banner.setWordWrap(True)
+            self.warnings_banner.setAccessibleName(self.tr("Skipped entries"))
+            root.addWidget(self.warnings_banner)
         root.addLayout(body, 1)
         root.addWidget(buttons)
 
@@ -3299,7 +3436,7 @@ class ConfigDialog(QDialog):
         if section == SECTION_LAYOUTS:
             return LayoutsPage(self._state)
         if section == SECTION_PROFILES:
-            return ProfilesPage(self._state)
+            return ProfilesPage(self._state, backend=self._backend)
         if section == SECTION_EXCLUSIONS:
             return ExclusionsPage(self._state)
         if section == SECTION_HOTKEYS:

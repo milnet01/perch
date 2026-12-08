@@ -33,11 +33,11 @@ The editable install gives you `perch` as a console script driven by `src/perch/
 
 ```sh
 perch --version          # prints: perch <version>
-perch                    # loads (or seeds) ~/.config/perch/config.toml and exits cleanly
-PERCH_DEBUG=1 perch      # same, with DEBUG-level logging
+perch --check-config                 # loads (or seeds) ~/.config/perch/config.toml and exits
+PERCH_DEBUG=1 perch --check-config   # same, with DEBUG-level logging
 ```
 
-Fresh-environment behaviour (no existing config) is that Perch writes a default `config.toml` into `$XDG_CONFIG_HOME/perch/` and exits `0`. A malformed `config.toml` with no `config.toml.bak` causes a non-zero exit and a pinpoint error in `$XDG_STATE_HOME/perch/perch.log` and on stderr.
+Fresh-environment behaviour (no existing config) is that `perch --check-config` writes a default `config.toml` into `$XDG_CONFIG_HOME/perch/` and exits `0`. A malformed `config.toml` with no `config.toml.bak` makes it exit non-zero, with a pinpoint error in `$XDG_STATE_HOME/perch/perch.log` and on stderr. Plain `perch` starts on built-in defaults instead and opens Settings with the error.
 
 ## Checks CI runs
 

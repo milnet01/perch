@@ -124,7 +124,7 @@ On every `output_added` / `output_removed` / `output_changed` event (debounced 3
 
 ### Creating a profile
 
-The config dialog's **Profiles** section lists known topologies. The current one is shown at the top with a *Name this profile…* button. The user does not type a topology key; Perch fills it in.
+The config dialog's **Profiles** section lists the profiles. The topology of the monitors connected now is shown at the top with a *Name this profile…* button, which adds a profile for it. The user does not type a topology key; Perch fills it in ([08 §Sections](08-ui.md#sections), Profiles).
 
 ### Per-profile overrides for layouts
 

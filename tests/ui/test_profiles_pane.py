@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import tomlkit
-from PySide6.QtWidgets import QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
+from perch.backend.mock import MockBackend
+from perch.backend.types import Geometry, OutputInfo
 from perch.config.loader import load_or_create
 from perch.config.writer import load_document
 from perch.core.actions import ApplyAction, PresetGeometry
@@ -22,7 +26,11 @@ if TYPE_CHECKING:
 
 
 def _open_dialog(
-    tmp_path: Path, xdg_env: Path, toml: str
+    tmp_path: Path,
+    xdg_env: Path,
+    toml: str,
+    *,
+    backend: MockBackend | None = None,
 ) -> ConfigDialog:
     (xdg_env / "config" / "perch").mkdir(parents=True, exist_ok=True)
     path = xdg_env / "config" / "perch" / "config.toml"
@@ -35,9 +43,36 @@ def _open_dialog(
     return ConfigDialog(
         config,
         path,
+        backend=backend,
         save_callback=fake_save,
         load_document_callback=load_document,
     )
+
+
+def _output(name: str, x: int, w: int, h: int) -> OutputInfo:
+    return OutputInfo(
+        name=name,
+        geometry=Geometry(x, 0, w, h),
+        work_area=Geometry(x, 0, w, h),
+        scale=1.0,
+        refresh_mhz=60000,
+        is_primary=x == 0,
+        is_connected=True,
+    )
+
+
+async def _settles(predicate: Callable[[], bool]) -> bool:
+    # The loop here is asyncio's, not Qt's: the page's debounce timer fires
+    # only when Qt's events are processed.
+    app = QApplication.instance()
+    assert app is not None
+    for _ in range(200):
+        app.processEvents()
+        if predicate():
+            return True
+        await asyncio.sleep(0.01)
+    app.processEvents()
+    return predicate()
 
 
 SIMPLE = """
@@ -100,22 +135,86 @@ def test_editing_name_marks_dirty_and_updates_sidebar(
     assert page.profiles_list.item(0).text() == "Mobile"
 
 
-def test_editing_topology_commits_to_toml(
+def test_topology_is_shown_not_typed(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    """PERC-0111: docs/09 §Creating a profile — the user never types it."""
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_PROFILES]
+    assert isinstance(page, ProfilesPage)
+
+    assert page.topology_edit.isReadOnly()
+    assert page.topology_edit.text() == "eDP-1:1920x1200@0,0"
+
+
+def test_without_a_backend_no_profile_can_be_named(
     qtbot: QtBot, tmp_path: Path, xdg_env: Path
 ) -> None:
     dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
     qtbot.addWidget(dialog)
-    dialog.select_section(SECTION_PROFILES)
     page = dialog._pages[SECTION_PROFILES]
     assert isinstance(page, ProfilesPage)
 
-    page.topology_edit.setText("HDMI-1:2560x1440@0,0")
-    page.topology_edit.editingFinished.emit()
-    page.commit()
+    assert not page.name_profile_button.isEnabled()
+    assert "Not available" in page.current_topology_label.text()
 
-    out = tomlkit.dumps(dialog._state.document)
-    assert "HDMI-1" in out
-    assert "eDP-1:1920x1200@0,0" not in out
+
+async def test_name_this_profile_saves_the_monitors_connected_now(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PERC-0111: Perch fills in the topology from the live monitors."""
+    backend = MockBackend()
+    backend._add_output(_output("DP-1", 0, 3840, 2160))
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE, backend=backend)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_PROFILES]
+    assert isinstance(page, ProfilesPage)
+
+    assert await _settles(page.name_profile_button.isEnabled)
+    assert page.current_topology_label.text() == "DP-1:3840x2160@0,0"
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Docked", True))
+    page.name_profile_button.click()
+
+    assert page.profiles_list.currentItem().text() == "Docked"
+    assert page.topology_edit.text() == "DP-1:3840x2160@0,0"
+    # These monitors now have a profile, so it cannot be named twice.
+    assert not page.name_profile_button.isEnabled()
+    assert "Docked" in page.current_topology_label.text()
+    page.commit()
+    saved = dialog._state.document["profiles"][-1]
+    assert (saved["name"], saved["topology"]) == ("Docked", "DP-1:3840x2160@0,0")
+
+
+async def test_monitors_that_already_have_a_profile_say_which(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    backend = MockBackend()
+    backend._add_output(_output("eDP-1", 0, 1920, 1200))
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE, backend=backend)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_PROFILES]
+    assert isinstance(page, ProfilesPage)
+
+    assert await _settles(lambda: "Laptop only" in page.current_topology_label.text())
+    assert not page.name_profile_button.isEnabled()
+
+
+async def test_plugging_in_a_monitor_updates_the_topology_shown(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    backend = MockBackend()
+    backend._add_output(_output("eDP-1", 0, 1920, 1200))
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE, backend=backend)
+    qtbot.addWidget(dialog)
+    page = dialog._pages[SECTION_PROFILES]
+    assert isinstance(page, ProfilesPage)
+    assert await _settles(lambda: "Laptop only" in page.current_topology_label.text())
+
+    backend._add_output(_output("HDMI-1", 1920, 2560, 1440))
+    want = "HDMI-1:2560x1440@1920,0;eDP-1:1920x1200@0,0"
+    assert await _settles(lambda: page.current_topology_label.text() == want)
+    assert page.name_profile_button.isEnabled()
 
 
 def test_add_override_persists_on_commit(
@@ -171,28 +270,6 @@ def test_delete_profile_removes_from_toml(
 
     out = tomlkit.dumps(dialog._state.document)
     assert "Laptop only" not in out
-
-
-def test_add_profile_then_commit_appends_aot_entry(
-    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
-    qtbot.addWidget(dialog)
-    dialog.select_section(SECTION_PROFILES)
-    page = dialog._pages[SECTION_PROFILES]
-    assert isinstance(page, ProfilesPage)
-
-    # Press the page's own Add, then fill in the new profile's topology.
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Docked", True))
-    page.add_profile_button.click()
-    assert page.profiles_list.currentItem().text() == "Docked"
-    page.topology_edit.setText("DP-1:3840x2160@0,0")
-    page.topology_edit.editingFinished.emit()
-    page.commit()
-
-    out = tomlkit.dumps(dialog._state.document)
-    assert "Docked" in out
-    assert "DP-1:3840x2160@0,0" in out
 
 
 def test_rejected_profile_save_shows_the_reason_and_the_page(
@@ -279,13 +356,13 @@ def test_profiles_page_follows_a_layout_rename(
     assert _combo_names(profiles) == ["dev", "media"]
     profiles.profiles_list.setCurrentRow(0)
     assert profiles.default_layout_combo.currentData() == "dev"
-    profiles.topology_edit.setText("eDP-1:2560x1600@0,0")
-    profiles._on_topology_edited()
+    profiles.name_edit.setText("Laptop")
+    profiles.name_edit.editingFinished.emit()
 
     assert dialog._commit_and_save() is True
     saved = load_or_create(dialog._config_path)
     assert saved.profiles[0].default_layout == "dev"
-    assert saved.profiles[0].topology == "eDP-1:2560x1600@0,0"
+    assert saved.profiles[0].name == "Laptop"
 
 
 def test_profiles_page_offers_a_layout_added_this_session(
@@ -330,7 +407,7 @@ topology = "HDMI-1:2560x1440@0,0"
 """
 
 
-def test_swapping_two_profile_names_and_topologies_saves(
+def test_swapping_two_profile_names_saves(
     qtbot: QtBot,
     tmp_path: Path,
     xdg_env: Path,
@@ -349,23 +426,17 @@ def test_swapping_two_profile_names_and_topologies_saves(
     monkeypatch.setattr(QMessageBox, "warning", no_box)
     # The page refuses a name another row holds, so a swap goes through a
     # spare name, as a user would do it.
-    for row, name, topology in (
-        (0, "spare", "eDP-1:1920x1200@0,0"),
-        (1, "Laptop only", "eDP-1:1920x1200@0,0"),
-        (0, "Docked", "HDMI-1:2560x1440@0,0"),
-    ):
+    for row, name in ((0, "spare"), (1, "Laptop only"), (0, "Docked")):
         page.profiles_list.setCurrentRow(row)
         page.name_edit.setText(name)
         page.name_edit.editingFinished.emit()
-        page.topology_edit.setText(topology)
-        page.topology_edit.editingFinished.emit()
 
     page.commit()
     profiles = dialog._state.document["profiles"]
     assert [p["name"] for p in profiles] == ["Docked", "Laptop only"]
     assert [p["topology"] for p in profiles] == [
-        "HDMI-1:2560x1440@0,0",
         "eDP-1:1920x1200@0,0",
+        "HDMI-1:2560x1440@0,0",
     ]
 
 

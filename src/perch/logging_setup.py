@@ -5,7 +5,8 @@ Wires a :class:`~logging.handlers.RotatingFileHandler` at
 ``docs/02-state-format.md`` §Log file) and bridges Qt's own logger into the
 Python logging tree via ``qInstallMessageHandler``.
 
-``PERCH_DEBUG=1`` bumps the console level to DEBUG. It does not relax
+``PERCH_DEBUG=1`` bumps the level to DEBUG, as does ``log_level = "debug"``
+in ``[general]`` (:func:`apply_log_level`). Neither relaxes
 redaction: window titles are redacted unconditionally, and there is no
 switch that turns that off — see :mod:`perch.logging_privacy`.
 """
@@ -25,8 +26,24 @@ LOG_MAX_BYTES = 1 * 1024 * 1024
 LOG_BACKUP_COUNT = 2
 
 
-def _log_level() -> int:
-    return logging.DEBUG if os.environ.get("PERCH_DEBUG") == "1" else logging.INFO
+def _log_level(configured: str = "info") -> int:
+    """DEBUG when ``PERCH_DEBUG=1`` or the config asks for it, else INFO.
+
+    The environment only ever raises the level: a config saying ``info``
+    does not silence a ``--debug`` run.
+    """
+    if os.environ.get("PERCH_DEBUG") == "1" or configured == "debug":
+        return logging.DEBUG
+    return logging.INFO
+
+
+def apply_log_level(configured: str) -> None:
+    """Set the ``perch`` logger to the config's ``[general].log_level``.
+
+    Called once the config has loaded and again after each settings save,
+    so a change in Settings takes effect without a restart.
+    """
+    logging.getLogger("perch").setLevel(_log_level(configured))
 
 
 def configure_logging(

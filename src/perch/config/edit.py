@@ -47,7 +47,7 @@ from perch.core.matching import MatchPattern
 from perch.core.profiles import ProfileValidationError, validate_topology_key
 from perch.core.rules import Rule, parse_rules
 
-from .schema import VALID_THEMES
+from .schema import VALID_LOG_LEVELS, VALID_THEMES
 
 
 class ConfigEditError(ValueError):
@@ -63,6 +63,7 @@ def apply_general(
     restore_on_open: bool,
     notify_on_restore: bool,
     theme: str,
+    log_level: str,
     onboarding_completed: bool,
 ) -> None:
     """Mutate ``document`` so ``[general]`` reflects the toggles.
@@ -73,10 +74,17 @@ def apply_general(
     it is not user-facing, so a caller with no checkbox for it must pass
     the current value through explicitly. A default would let any caller
     silently clobber the flag and re-trigger the first-run wizard.
+    ``log_level`` is required for the same reason: the wizard has no
+    control for it, and a default would reset it on every wizard save.
     """
     if theme not in VALID_THEMES:
         raise ConfigEditError(
             f"[general].theme must be one of {VALID_THEMES!r} (got {theme!r})"
+        )
+    if log_level not in VALID_LOG_LEVELS:
+        raise ConfigEditError(
+            f"[general].log_level must be one of {VALID_LOG_LEVELS!r} "
+            f"(got {log_level!r})"
         )
     general = document.get("general")
     if general is None:
@@ -88,6 +96,7 @@ def apply_general(
     general["notify_on_restore"] = notify_on_restore
     general["onboarding_completed"] = onboarding_completed
     general["theme"] = theme
+    general["log_level"] = log_level
 
 
 # ── Rules section ───────────────────────────────────────────────────────

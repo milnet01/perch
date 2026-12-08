@@ -9,7 +9,8 @@ Checked here:
 * a ``schema_version`` that is not an integer, is below 1, or is higher
   than this build knows (refused, not corrupt: :class:`SchemaTooNewError`);
 * an unknown top-level key;
-* an unknown ``general.theme`` value, or a non-boolean general toggle;
+* an unknown ``general.theme`` or ``general.log_level`` value, or a
+  non-boolean general toggle;
 * a profile's ``default_layout`` naming no declared layout.
 
 Unknown ``[general]`` keys are tolerated and logged, so a key a newer Perch
@@ -47,6 +48,9 @@ CURRENT_SCHEMA_VERSION = 1
 Theme = Literal["auto", "light", "dark"]
 VALID_THEMES: tuple[str, ...] = get_args(Theme)
 
+LogLevel = Literal["info", "debug"]
+VALID_LOG_LEVELS: tuple[str, ...] = get_args(LogLevel)
+
 
 class SchemaError(ValueError):
     """Raised when a config document does not match the schema."""
@@ -70,6 +74,9 @@ class GeneralSettings:
     restore_on_open: bool = True
     notify_on_restore: bool = False
     theme: Theme = "auto"
+    #: How much ``perch.log`` records. ``PERCH_DEBUG=1`` or ``--debug``
+    #: raises it to debug whatever this says (docs/02 §Log file).
+    log_level: LogLevel = "info"
     # Not user-facing in the config dialog: the first-run wizard sets it on
     # every exit so it never reappears unprompted. The default serves both
     # audiences — a freshly-seeded config gets False, and an upgrading
@@ -126,6 +133,14 @@ def _parse_general(raw: Any) -> GeneralSettings:
             f"[general].theme must be one of {VALID_THEMES!r} (got {theme!r})"
         )
     out.theme = cast(Theme, theme)
+
+    log_level = raw.get("log_level", out.log_level)
+    if log_level not in VALID_LOG_LEVELS:
+        raise SchemaError(
+            f"[general].log_level must be one of {VALID_LOG_LEVELS!r} "
+            f"(got {log_level!r})"
+        )
+    out.log_level = cast(LogLevel, log_level)
 
     unknown = set(raw.keys()) - _GENERAL_KEYS
     if unknown:

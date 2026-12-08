@@ -169,6 +169,63 @@ def test_general_save_preserves_onboarding_completed(
     assert saved["general"]["onboarding_completed"] is True
 
 
+def test_general_page_saves_the_log_level(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path,
+) -> None:
+    """PERC-0112: docs/08 §Sections, General — Log verbosity."""
+    dialog, path, _saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    general = dialog._pages[SECTION_GENERAL]
+    assert isinstance(general, GeneralPage)
+    assert general.log_level.currentData() == "info"
+
+    general.log_level.setCurrentIndex(general.log_level.findData("debug"))
+    assert general.is_dirty()
+    dialog._on_ok()
+
+    saved = tomlkit.parse(path.read_text(encoding="utf-8"))
+    assert saved["general"]["log_level"] == "debug"
+
+
+def test_open_config_folder_opens_perchs_config_folder(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0113: the same folder the tray's item opens, with nothing saved."""
+    from perch import hostenv, paths
+
+    opened: list[Path] = []
+    monkeypatch.setattr(hostenv, "open_in_file_manager", opened.append)
+    dialog, _path, saves = _open_dialog(tmp_path, xdg_env)
+    qtbot.addWidget(dialog)
+    general = dialog._pages[SECTION_GENERAL]
+    assert isinstance(general, GeneralPage)
+
+    general.open_config_folder.click()
+    assert opened == [paths.config_dir()]
+    assert not general.is_dirty()
+    assert saves == []
+
+
+def test_skipped_entries_are_listed_in_a_banner(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    """PERC-0161 / PERC-0114: an entry skipped at load is named in Settings."""
+    config_path = _seed_config(tmp_path)
+    config_path.write_text(
+        'schema_version = 1\n\n[[rules]]\nname = ""\n'
+        'match = { app_id = "x" }\napply = { maximized = true }\n',
+        encoding="utf-8",
+    )
+    config = load_or_create(config_path)
+    assert config.warnings
+    dialog = ConfigDialog(config, config_path, load_document_callback=load_document)
+    qtbot.addWidget(dialog)
+
+    assert dialog.load_error_banner is None
+    assert dialog.warnings_banner is not None
+    assert config.warnings[0] in dialog.warnings_banner.text()
+
+
 def test_cancel_does_not_save(
     qtbot: QtBot, tmp_path: Path, xdg_env: Path,
 ) -> None:
