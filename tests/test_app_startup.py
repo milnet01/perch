@@ -143,6 +143,58 @@ def test_a_settings_save_hands_the_new_config_to_the_reducer(
     assert reducer.config is fresh
 
 
+def test_a_save_syncs_autostart_only_when_start_at_login_changes(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    tmp_path: Path,
+) -> None:
+    """PERC-0140: every save re-synced autostart, which on Flatpak is a
+    portal call, even when "Start at login" had not changed."""
+    del xdg_env
+    from perch.core.state_store import StateStore
+    from perch.ui.tray import TrayController
+
+    synced: list[bool] = []
+    monkeypatch.setattr(
+        autostart, "sync_from_config",
+        lambda config: synced.append(config.general.start_at_login),
+    )
+    old = load_or_create()
+    backend = MockBackend()
+    reducer = Reducer(backend, old, StateStore(tmp_path / "state.json"))
+    controller = TrayController(perch_app._initial_tray_state(old, backend=backend))
+
+    same = replace(old)
+    synced_login = old.general.start_at_login
+    perch_app._apply_saved_config(
+        same, controller=controller, reducer=reducer, app=qapp,
+        synced_login=synced_login,
+    )
+    assert synced == []
+
+    flipped = replace(
+        same,
+        general=replace(
+            same.general, start_at_login=not same.general.start_at_login
+        ),
+    )
+    perch_app._apply_saved_config(
+        flipped, controller=controller, reducer=reducer, app=qapp,
+        synced_login=synced_login,
+    )
+    assert synced == [flipped.general.start_at_login]
+
+    # A start on a broken config never synced, so the first save does, even
+    # when it saves the value the running config already holds.
+    assert reducer.config.general.start_at_login == flipped.general.start_at_login
+    synced.clear()
+    perch_app._apply_saved_config(
+        flipped, controller=controller, reducer=reducer, app=qapp, synced_login=None
+    )
+    assert synced == [flipped.general.start_at_login]
+
+
 # ── PERC-0099: Quit always quits ───────────────────────────────────────────
 
 

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -49,8 +48,6 @@ MODE_PRESET = "preset"
 
 class GeometryEditor(QWidget):
     """Edit a :class:`GeometryExpr` across absolute / percent / preset modes."""
-
-    valueChanged = Signal()
 
     def __init__(
         self,
@@ -116,7 +113,6 @@ class GeometryEditor(QWidget):
         self.preset_combo = QComboBox(page)
         for name in BUILTIN_PRESETS:
             self.preset_combo.addItem(name, name)
-        self.preset_combo.currentIndexChanged.connect(self._emit_changed)
         row.addWidget(QLabel(self.tr("Name"), page))
         row.addWidget(self.preset_combo, 1)
         return page
@@ -131,42 +127,38 @@ class GeometryEditor(QWidget):
 
     def set_value(self, expr: GeometryExpr) -> None:
         """Switch the mode + field values to reflect ``expr``."""
-        self.blockSignals(True)
-        try:
-            if isinstance(expr, AbsoluteGeometry):
-                self.mode_combo.setCurrentIndex(0)
-                self.abs_x.setValue(expr.x)
-                self.abs_y.setValue(expr.y)
-                self.abs_w.setValue(expr.w)
-                self.abs_h.setValue(expr.h)
-            elif isinstance(expr, PercentGeometry):
-                self.mode_combo.setCurrentIndex(1)
-                self.pct_x.setValue(expr.x_pct * 100.0)
-                self.pct_y.setValue(expr.y_pct * 100.0)
-                self.pct_w.setValue(expr.w_pct * 100.0)
-                self.pct_h.setValue(expr.h_pct * 100.0)
-            elif isinstance(expr, PresetGeometry):
-                self.mode_combo.setCurrentIndex(2)
+        if isinstance(expr, AbsoluteGeometry):
+            self._set_mode(MODE_ABSOLUTE)
+            self.abs_x.setValue(expr.x)
+            self.abs_y.setValue(expr.y)
+            self.abs_w.setValue(expr.w)
+            self.abs_h.setValue(expr.h)
+        elif isinstance(expr, PercentGeometry):
+            self._set_mode(MODE_PERCENT)
+            self.pct_x.setValue(expr.x_pct * 100.0)
+            self.pct_y.setValue(expr.y_pct * 100.0)
+            self.pct_w.setValue(expr.w_pct * 100.0)
+            self.pct_h.setValue(expr.h_pct * 100.0)
+        elif isinstance(expr, PresetGeometry):
+            self._set_mode(MODE_PRESET)
+            idx = self.preset_combo.findData(expr.name)
+            if idx < 0:
+                # Unknown preset name — add it so round-trip preserves
+                # it. The rules-engine will reject unknown names at
+                # apply time.
+                self.preset_combo.addItem(expr.name, expr.name)
                 idx = self.preset_combo.findData(expr.name)
-                if idx < 0:
-                    # Unknown preset name — add it so round-trip preserves
-                    # it. The rules-engine will reject unknown names at
-                    # apply time.
-                    self.preset_combo.addItem(expr.name, expr.name)
-                    idx = self.preset_combo.findData(expr.name)
-                self.preset_combo.setCurrentIndex(idx)
-            elif isinstance(expr, CenterKeepSize):
-                # Not a mode of its own: it is what the built-in
-                # ``center-in-place`` preset expands to, so edit it as that.
-                self.mode_combo.setCurrentIndex(2)
-                self.preset_combo.setCurrentIndex(
-                    self.preset_combo.findData("center-in-place")
-                )
-            else:
-                raise TypeError(f"unsupported geometry expression: {type(expr).__name__}")
-            self.stack.setCurrentIndex(self.mode_combo.currentIndex())
-        finally:
-            self.blockSignals(False)
+            self.preset_combo.setCurrentIndex(idx)
+        elif isinstance(expr, CenterKeepSize):
+            # Not a mode of its own: it is what the built-in
+            # ``center-in-place`` preset expands to, so edit it as that.
+            self._set_mode(MODE_PRESET)
+            self.preset_combo.setCurrentIndex(
+                self.preset_combo.findData("center-in-place")
+            )
+        else:
+            raise TypeError(f"unsupported geometry expression: {type(expr).__name__}")
+        self.stack.setCurrentIndex(self.mode_combo.currentIndex())
 
     def value(self) -> GeometryExpr:
         """Return the current :class:`GeometryExpr`."""
@@ -191,7 +183,6 @@ class GeometryEditor(QWidget):
     def _make_spin(self, minimum: int, maximum: int) -> QSpinBox:
         spin = QSpinBox(self)
         spin.setRange(minimum, maximum)
-        spin.valueChanged.connect(self._emit_changed)
         return spin
 
     def _make_pct_spin(self, default: float = 0.0) -> QDoubleSpinBox:
@@ -201,12 +192,10 @@ class GeometryEditor(QWidget):
         spin.setSingleStep(5.0)
         spin.setSuffix(" %")
         spin.setValue(default)
-        spin.valueChanged.connect(self._emit_changed)
         return spin
+
+    def _set_mode(self, mode: str) -> None:
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData(mode))
 
     def _on_mode_changed(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
-        self._emit_changed()
-
-    def _emit_changed(self, *_: object) -> None:
-        self.valueChanged.emit()

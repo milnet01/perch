@@ -299,4 +299,6 @@ __all__ = [
     "COL_MATCH",
     "COL_NAME",
     "RulesModel",
+    "summarise_apply",
+    "summarise_match",
 ]

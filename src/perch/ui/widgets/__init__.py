@@ -13,8 +13,9 @@ Each widget round-trips through a typed core dataclass:
 * :class:`~perch.ui.widgets.key_capture.HotkeyEdit` — a single-chord
   :class:`PySide6.QtGui.QKeySequence` in Portable Text form.
 
-Widgets emit ``valueChanged`` when their exposed value is modified so
-hosting dialogs can dirty-track. See ``docs/08-ui.md`` §Rules,
+Hosting dialogs read each value when they need it (on accept or at
+commit); a ``value()`` that cannot compose one raises
+:class:`~perch.ui.widgets.validation.FieldError`. See ``docs/08-ui.md`` §Rules,
 §Hotkeys, §Key-capture widget for the UI spec.
 """
 

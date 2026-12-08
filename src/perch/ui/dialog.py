@@ -2,7 +2,8 @@
 
 Layout per ``docs/08-ui.md`` §Config dialog. Pages:
 
-* General — the four toggles / combo edit-and-save round-trip.
+* General — three toggles, the theme and log-verbosity combos, and the
+  wizard and config-folder buttons.
 * Windows — live table of currently-open windows the active backend
   reports, with "Save as last-seen" / "Forget last-seen" actions that
   mutate :class:`~perch.core.state_store.StateStore`.
@@ -31,12 +32,15 @@ import asyncio
 import contextlib
 import copy
 import logging
+import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
 import shiboken6
+import tomlkit
+import tomlkit.exceptions
 from PySide6.QtCore import (
     QAbstractItemModel,
     QAbstractTableModel,
@@ -101,7 +105,8 @@ from perch.config.edit import (
     set_layout_description,
     update_rule,
 )
-from perch.config.schema import VALID_THEMES, GeneralSettings
+from perch.config.loader import ConfigError, validate_text
+from perch.config.schema import VALID_THEMES, GeneralSettings, SchemaError
 from perch.config.writer import document_digest, load_document, write_document
 from perch.core.engine import ApplyActionDecision, RestoreLastSeen
 from perch.core.identity import compute_identity
@@ -165,20 +170,33 @@ def _section_label(section: str) -> str:
     return labels[section]
 
 
-def _fit_columns_to_text(view: QTableView) -> None:
+def _fit_columns_to_text(view: QTableView, *, live: bool = False) -> None:
     """Size every column to its text; the last one takes the spare width.
 
     Qt's default leaves each column 100 px wide, which cut identities,
     rule names and geometries off at any ordinary font size (PERC-0087).
+
+    ``live`` is for a table the backend updates many times a second (the
+    Windows page): measuring every row on each update cost about 5.6 ms
+    with 60 windows. Its columns fit when rows come or go, and at most once
+    a second while cells change.
     """
-    header = _FittingHeader(view)
+    header = _FittingHeader(view, live=live)
     view.setHorizontalHeader(header)  # takes the view's model, if it has one
-    header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(
+        QHeaderView.ResizeMode.Interactive
+        if live
+        else QHeaderView.ResizeMode.ResizeToContents
+    )
     header.setStretchLastSection(True)
 
 
 class _FittingHeader(QHeaderView):
     """A horizontal header that re-fits its columns when the model changes.
+
+    Normally the columns stay in ResizeToContents mode and every change
+    re-fits them. A ``live`` header's columns are Interactive: rows coming
+    or going re-fit them at once, cell changes after a one-second settle.
 
     Qt sizes ResizeToContents columns when the header lays out, not when the
     model changes: a rule added or edited later kept the old, narrower
@@ -188,32 +206,45 @@ class _FittingHeader(QHeaderView):
     the header is deleted.
     """
 
-    def __init__(self, view: QTableView) -> None:
+    def __init__(self, view: QTableView, *, live: bool = False) -> None:
         super().__init__(Qt.Orientation.Horizontal, view)
         self._watched: QAbstractItemModel | None = None
+        self._live = live
+        # A live table's cell changes wait here, so a burst fits once.
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(1000)
+        self._settle.timeout.connect(self.refit)
 
     def setModel(self, model: QAbstractItemModel | None) -> None:
         old = self._watched
         if old is not None:
-            for signal in _refit_signals(old):
+            for signal in _row_signals(old):
                 signal.disconnect(self.refit)
+            old.dataChanged.disconnect(self._on_data_changed)
         super().setModel(model)
         self._watched = model
         if model is not None:
-            for signal in _refit_signals(model):
+            for signal in _row_signals(model):
                 signal.connect(self.refit)
+            model.dataChanged.connect(self._on_data_changed)
+
+    def _on_data_changed(self, *_: object) -> None:
+        if not self._live:
+            self.refit()
+        elif not self._settle.isActive():
+            self._settle.start()
 
     def refit(self, *_: object) -> None:
-        self.resizeSections()
+        if self._live:
+            # Interactive columns: fit them to their text once, now.
+            self.resizeSections(QHeaderView.ResizeMode.ResizeToContents)
+        else:
+            self.resizeSections()
 
 
-def _refit_signals(model: QAbstractItemModel) -> tuple[Any, ...]:
-    return (
-        model.rowsInserted,
-        model.rowsRemoved,
-        model.dataChanged,
-        model.modelReset,
-    )
+def _row_signals(model: QAbstractItemModel) -> tuple[Any, ...]:
+    return (model.rowsInserted, model.rowsRemoved, model.modelReset)
 
 
 # ── Working state held across edits ─────────────────────────────────────
@@ -223,7 +254,7 @@ class _DialogState:
     """Mutable state the dialog edits; committed to disk on Apply/OK."""
 
     config: Config
-    document: Any  # tomlkit TOMLDocument; Any to keep this module test-importable
+    document: Any  # tomlkit TOMLDocument
     # Tuple of the rules as they exist at open time (re-based after each
     # save). The Rules page diffs against it to find what changed.
     original_rules: tuple[Rule, ...] = ()
@@ -490,7 +521,7 @@ class WindowsPage(QWidget):
         self.view.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
-        _fit_columns_to_text(self.view)
+        _fit_columns_to_text(self.view, live=True)
         self.view.verticalHeader().setVisible(False)
 
         hint = QLabel(
@@ -1122,9 +1153,7 @@ class RulesPage(QWidget):
             user_snaps=tuple(config.snaps),
             parent=self,
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            return dialog.value()
-        return None
+        return _edited_value(dialog)
 
     def _on_add_clicked(self) -> None:
         rule = self._run_editor(None)
@@ -1296,13 +1325,10 @@ class RulesPage(QWidget):
                 update_rule(document, origin, rule)
 
         kept = {origin for origin in origins if origin is not None}
-        for index in sorted(set(range(len(originals))) - kept, reverse=True):
-            delete_rule(document, index)
-
-        # Where each kept rule sits once the deletes have compacted the array.
-        compacted = {
-            origin: i for i, origin in enumerate(sorted(kept))
-        }
+        compacted = _delete_originals(
+            document, delete_rule, len(originals),
+            set(range(len(originals))) - kept,
+        )
         order: list[int] = []
         appended = len(kept)
         for rule, origin in zip(current, origins, strict=True):
@@ -1385,20 +1411,7 @@ class ExclusionsPage(QWidget):
     def _repopulate(self) -> None:
         self.list.clear()
         for original_index in self._order:
-            pattern = self._original[original_index]
-            parts: list[str] = []
-            if pattern.catch_all:
-                parts.append("catch_all")
-            if pattern.app_id:
-                parts.append(f"app_id={pattern.app_id}")
-            if pattern.wm_class:
-                parts.append(f"wm_class={pattern.wm_class}")
-            if pattern.title is not None:
-                parts.append(f"title=~{pattern.title.pattern}")
-            if pattern.types:
-                parts.append("type=" + ",".join(t.value for t in pattern.types))
-            summary = " ".join(parts) or self.tr("<empty>")
-            item = QListWidgetItem(summary)
+            item = QListWidgetItem(summarise_match(self._original[original_index]))
             # Store the original index so rowsMoved can read back the new
             # order from the list's current rows.
             item.setData(Qt.ItemDataRole.UserRole, original_index)
@@ -1439,14 +1452,11 @@ class ExclusionsPage(QWidget):
     def commit(self) -> None:
         if not self.is_dirty():
             return
-        # Apply deletes relative to the original indices (high-first).
-        original_indices = set(range(len(self._original)))
-        deleted = sorted(original_indices - set(self._order), reverse=True)
-        for idx in deleted:
-            delete_exclusion(self._state.document, idx)
-
-        remaining = [i for i in range(len(self._original)) if i not in set(deleted)]
-        remap = {orig: new for new, orig in enumerate(remaining)}
+        count = len(self._original)
+        remap = _delete_originals(
+            self._state.document, delete_exclusion, count,
+            set(range(count)) - set(self._order),
+        )
         new_order = [remap[i] for i in self._order]
         if new_order and new_order != list(range(len(new_order))):
             reorder_exclusions(self._state.document, new_order)
@@ -1488,11 +1498,16 @@ class LayoutsPage(QWidget):
     ) -> None:
         super().__init__(parent)
         self._state = state
-        # Deep copy so Cancel doesn't leak back to the dialog's state.
+        # A shallow copy is enough: the page replaces a Layout, never edits
+        # one in place, so Cancel cannot leak back to the dialog's state.
         self._layouts: dict[str, Layout] = {
             name: layout for name, layout in state.config.layouts.items()
         }
         self._original_names = tuple(self._layouts.keys())
+        # What each layout held when last saved, by its name then. Commit
+        # rewrites only a layout that differs, so the rest keep their
+        # comments.
+        self._baseline: dict[str, Layout] = dict(self._layouts)
         # Track renames so the commit path can map between old↔new names.
         self._renames: dict[str, str] = {}  # original name → current name
         for name in self._original_names:
@@ -1553,7 +1568,13 @@ class LayoutsPage(QWidget):
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
         self.entries_view.doubleClicked.connect(lambda _i: self._on_edit_entry())
-        self._entries_model: _LayoutEntriesModel | None = None
+        # One model for the page's life: a new one per selected layout left
+        # the old model's selection model behind on every click.
+        self._entries_model = _LayoutEntriesModel([])
+        self.entries_view.setModel(self._entries_model)
+        self.entries_view.selectionModel().selectionChanged.connect(
+            lambda *_: self._update_button_state()
+        )
 
         self.add_entry_button = QPushButton(self.tr("Add entry"))
         self.edit_entry_button = QPushButton(self.tr("Edit"))
@@ -1616,8 +1637,7 @@ class LayoutsPage(QWidget):
     def _on_layout_selected(self, name: str) -> None:
         if not name or name not in self._layouts:
             self._current_layout = None
-            self._entries_model = _LayoutEntriesModel([])
-            self.entries_view.setModel(self._entries_model)
+            self._entries_model.set_entries([])
             self.description_edit.clear()
             self._update_button_state()
             return
@@ -1626,11 +1646,7 @@ class LayoutsPage(QWidget):
         self.description_edit.blockSignals(True)
         self.description_edit.setText(layout.description)
         self.description_edit.blockSignals(False)
-        self._entries_model = _LayoutEntriesModel(list(layout.windows))
-        self.entries_view.setModel(self._entries_model)
-        self.entries_view.selectionModel().selectionChanged.connect(
-            lambda *_: self._update_button_state()
-        )
+        self._entries_model.set_entries(list(layout.windows))
         self._update_button_state()
 
     # ── Layout CRUD ─────────────────────────────────────────────────────
@@ -1694,10 +1710,7 @@ class LayoutsPage(QWidget):
         rebuilt: dict[str, Layout] = {}
         for existing_name, layout in self._layouts.items():
             if existing_name == old:
-                rebuilt[new] = Layout(
-                    name=new, description=layout.description,
-                    windows=layout.windows,
-                )
+                rebuilt[new] = replace(layout, name=new)
             else:
                 rebuilt[existing_name] = layout
         self._layouts = rebuilt
@@ -1706,12 +1719,8 @@ class LayoutsPage(QWidget):
             if current == old:
                 self._renames[original] = new
                 break
-        # No lineage entry means this layout was ADDED in this session:
-        # _renames is seeded with every original name mapping to itself, so
-        # only an addition can miss. Registering it here made commit() treat
-        # it as a survivor and skip the add step, then write a description to
-        # a table that was never created; and where the new name collided
-        # with a renamed original, it overwrote that original's lineage.
+        # No lineage entry means the layout was added this session; it must
+        # not get one, or commit() would treat it as a survivor.
         # Refresh the list widget.
         row = self.layouts_list.currentRow()
         self.layouts_list.blockSignals(True)
@@ -1755,9 +1764,7 @@ class LayoutsPage(QWidget):
         if self._current_layout is None:
             return
         layout = self._layouts[self._current_layout]
-        self._layouts[self._current_layout] = Layout(
-            name=layout.name, description=text, windows=layout.windows,
-        )
+        self._layouts[self._current_layout] = replace(layout, description=text)
         self._dirty = True
 
     # ── Entry CRUD ──────────────────────────────────────────────────────
@@ -1769,12 +1776,9 @@ class LayoutsPage(QWidget):
     def _write_entries(self, entries: list[LayoutEntry]) -> None:
         assert self._current_layout is not None
         layout = self._layouts[self._current_layout]
-        self._layouts[self._current_layout] = Layout(
-            name=layout.name,
-            description=layout.description,
-            windows=tuple(entries),
+        self._layouts[self._current_layout] = replace(
+            layout, windows=tuple(entries)
         )
-        assert self._entries_model is not None
         self._entries_model.set_entries(entries)
         self._dirty = True
         self._update_button_state()
@@ -1790,11 +1794,11 @@ class LayoutsPage(QWidget):
         entries = self._current_entries()
         if entries is None:
             return
-        dialog = EntryEditorDialog(
-            None, user_snaps=self._user_snap_names, parent=self
+        entry = _edited_value(
+            EntryEditorDialog(None, user_snaps=self._user_snap_names, parent=self)
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            entries.append(dialog.value())
+        if entry is not None:
+            entries.append(entry)
             self._write_entries(entries)
 
     def _on_edit_entry(self) -> None:
@@ -1802,11 +1806,13 @@ class LayoutsPage(QWidget):
         row = self._selected_entry_row()
         if entries is None or row is None:
             return
-        dialog = EntryEditorDialog(
-            entries[row], user_snaps=self._user_snap_names, parent=self
+        entry = _edited_value(
+            EntryEditorDialog(
+                entries[row], user_snaps=self._user_snap_names, parent=self
+            )
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            entries[row] = dialog.value()
+        if entry is not None:
+            entries[row] = entry
             self._write_entries(entries)
 
     def _on_delete_entry(self) -> None:
@@ -1842,22 +1848,20 @@ class LayoutsPage(QWidget):
            applied first.
         2. Renames — original→current mapping for surviving names.
         3. Additions — names not present in the originals.
-        4. For every surviving layout: rewrite description if it
-           changed; rewrite the entries array wholesale.
+        4. For every new layout, and every one whose description or
+           entries changed since the last save: write what changed.
 
-        The layout-entry rewrite is the loud option — rather than
-        diffing per entry, we delete every existing entry and re-add
-        in order. That trades minor comment loss inside
-        ``[[layouts.*.windows]]`` for simpler code; top-level
-        ``[layouts.*]`` comments are still preserved because the
-        tables themselves aren't destroyed.
+        Changed entries are rewritten wholesale rather than diffed per
+        entry, which drops the comments inside that layout's
+        ``[[layouts.*.windows]]``. A layout the save did not change is
+        not rewritten and keeps them; ``[layouts.*]`` table comments
+        always survive.
         """
         if not self._dirty:
             return
         doc = self._state.document
 
-        # Build the final-current → current-name mapping so we know
-        # which originals still exist and under what name.
+        # Original name → current name, for the originals that still exist.
         survivors_by_original: dict[str, str] = {}
         for original, current in self._renames.items():
             if current in self._layouts:
@@ -1893,15 +1897,20 @@ class LayoutsPage(QWidget):
                 continue
             add_layout(doc, name, description=layout.description)
 
-        # 4. Description + entries rewrite per surviving or new layout.
+        # 4. Description + entries rewrite per new or changed layout.
+        original_of = {
+            current: original
+            for original, current in survivors_by_original.items()
+        }
         for name, layout in self._layouts.items():
-            # Idempotent description write — cheap and safe.
-            set_layout_description(doc, name, layout.description)
-
+            before = self._baseline.get(original_of.get(name, ""))
+            if before is None or before.description != layout.description:
+                set_layout_description(doc, name, layout.description)
+            if before is not None and before.windows == layout.windows:
+                continue
             # Rewrite the entries array wholesale. The AoT has no
-            # public "replace-all" so we delete and re-add. This is
-            # the only section whose internal comments don't survive;
-            # layout-entries are fully dialog-edited so it's acceptable.
+            # public "replace-all" so we delete and re-add, which drops
+            # the comments inside this layout's entries.
             existing_count = _existing_entry_count(doc, name)
             for _ in range(existing_count):
                 delete_layout_entry(doc, name, 0)
@@ -1913,7 +1922,49 @@ class LayoutsPage(QWidget):
         # don't re-diff against the pre-commit state.
         self._dirty = False
         self._original_names = tuple(self._layouts.keys())
+        self._baseline = dict(self._layouts)
         self._renames = {name: name for name in self._layouts}
+
+
+class _Editor[T](Protocol):
+    """A modal editor dialog: run it, then read what it produced."""
+
+    def exec(self) -> int: ...
+    def value(self) -> T: ...
+    def deleteLater(self) -> None: ...
+
+
+def _edited_value[T](dialog: _Editor[T]) -> T | None:
+    """Run ``dialog`` and return its value, or None if the user cancelled.
+
+    The dialog is freed either way; parented to its page, it would
+    otherwise live until Settings closes.
+    """
+    try:
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return dialog.value()
+        return None
+    finally:
+        dialog.deleteLater()
+
+
+def _delete_originals(
+    document: Any,
+    delete: Callable[[Any, int], None],
+    count: int,
+    deleted: set[int],
+) -> dict[int, int]:
+    """Delete the ``deleted`` entries of an array of ``count``, highest first.
+
+    Returns where each surviving original index sits once the array has
+    compacted. Rules, Exclusions and Profiles share it. A failed delete
+    raises and stops the save: reporting success with the entry still on
+    disk would be false, and the map would then point at the wrong entries.
+    """
+    for index in sorted(deleted, reverse=True):
+        delete(document, index)
+    survivors = (i for i in range(count) if i not in deleted)
+    return {original: new for new, original in enumerate(survivors)}
 
 
 _SPARE_PREFIX = "perch-rename-"
@@ -2104,7 +2155,12 @@ class ProfilesPage(QWidget):
         self.overrides_view.doubleClicked.connect(
             lambda _i: self._on_edit_override()
         )
-        self._overrides_model: _OverridesModel | None = None
+        # One model for the page's life, as on the Layouts page.
+        self._overrides_model = _OverridesModel([])
+        self.overrides_view.setModel(self._overrides_model)
+        self.overrides_view.selectionModel().selectionChanged.connect(
+            lambda *_: self._update_button_state()
+        )
 
         self.add_override_button = QPushButton(self.tr("Add override"))
         self.edit_override_button = QPushButton(self.tr("Edit"))
@@ -2224,8 +2280,7 @@ class ProfilesPage(QWidget):
             self.name_edit.clear()
             self.topology_edit.clear()
             self.default_layout_combo.setCurrentIndex(0)
-            self._overrides_model = _OverridesModel([])
-            self.overrides_view.setModel(self._overrides_model)
+            self._overrides_model.set_overrides([])
             self._update_button_state()
             return
         self._current_index = index
@@ -2239,11 +2294,7 @@ class ProfilesPage(QWidget):
         self.name_edit.blockSignals(False)
         self.topology_edit.blockSignals(False)
         self.default_layout_combo.blockSignals(False)
-        self._overrides_model = _OverridesModel(list(profile.overrides))
-        self.overrides_view.setModel(self._overrides_model)
-        self.overrides_view.selectionModel().selectionChanged.connect(
-            lambda *_: self._update_button_state()
-        )
+        self._overrides_model.set_overrides(list(profile.overrides))
         self._update_button_state()
 
     def _fill_layout_combo(self, current: str | None) -> None:
@@ -2431,12 +2482,7 @@ class ProfilesPage(QWidget):
                 return
         self._write_profile(
             self._current_index,
-            Profile(
-                name=new_name,
-                topology=profile.topology,
-                default_layout=profile.default_layout,
-                overrides=profile.overrides,
-            ),
+            replace(profile, name=new_name),
         )
 
     def _on_default_layout_changed(self, _idx: int) -> None:
@@ -2448,12 +2494,7 @@ class ProfilesPage(QWidget):
             return
         self._write_profile(
             self._current_index,
-            Profile(
-                name=profile.name,
-                topology=profile.topology,
-                default_layout=new_default,
-                overrides=profile.overrides,
-            ),
+            replace(profile, default_layout=new_default),
         )
 
     # ── Override-level actions ──────────────────────────────────────────
@@ -2467,14 +2508,8 @@ class ProfilesPage(QWidget):
         profile = self._profiles[self._current_index]
         self._write_profile(
             self._current_index,
-            Profile(
-                name=profile.name,
-                topology=profile.topology,
-                default_layout=profile.default_layout,
-                overrides=tuple(overrides),
-            ),
+            replace(profile, overrides=tuple(overrides)),
         )
-        assert self._overrides_model is not None
         self._overrides_model.set_overrides(overrides)
         self._update_button_state()
 
@@ -2487,14 +2522,16 @@ class ProfilesPage(QWidget):
         overrides = self._override_rows()
         if overrides is None:
             return
-        dialog = _OverrideEditorDialog(
-            override=None,
-            available_layouts=self._available_layouts,
-            user_snaps=self._user_snap_names,
-            parent=self,
+        override = _edited_value(
+            _OverrideEditorDialog(
+                override=None,
+                available_layouts=self._available_layouts,
+                user_snaps=self._user_snap_names,
+                parent=self,
+            )
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            overrides.append(dialog.value())
+        if override is not None:
+            overrides.append(override)
             self._write_overrides(overrides)
 
     def _on_edit_override(self) -> None:
@@ -2502,14 +2539,16 @@ class ProfilesPage(QWidget):
         row = self._selected_override_row()
         if overrides is None or row is None:
             return
-        dialog = _OverrideEditorDialog(
-            override=overrides[row],
-            available_layouts=self._available_layouts,
-            user_snaps=self._user_snap_names,
-            parent=self,
+        override = _edited_value(
+            _OverrideEditorDialog(
+                override=overrides[row],
+                available_layouts=self._available_layouts,
+                user_snaps=self._user_snap_names,
+                parent=self,
+            )
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            overrides[row] = dialog.value()
+        if override is not None:
+            overrides[row] = override
             self._write_overrides(overrides)
 
     def _on_delete_override(self) -> None:
@@ -2550,25 +2589,13 @@ class ProfilesPage(QWidget):
 
         doc = self._state.document
 
-        # 1. Deletions on the original array (high indices first so the
-        # remaining originals keep their positions).
-        # A delete that does NOT happen must not shift the remap below, or
-        # every later set_profile_field writes to the wrong profile. So record
-        # what actually went, rather than assuming the requested set did.
-        # A delete that fails stops the save: the user asked for it, and
-        # reporting success with the profile still on disk would be false.
-        deleted = set(self._deleted_originals)
-        for original_idx in sorted(deleted, reverse=True):
-            delete_profile(doc, original_idx)
+        # 1. Deletions, then where each surviving original now sits.
+        remap = _delete_originals(
+            doc, delete_profile, len(self._originals),
+            set(self._deleted_originals),
+        )
 
-        # 2. After deletions, the surviving-originals compact. Build a
-        # remap so we can still index into them for rewrites.
-        remaining = [
-            i for i in range(len(self._originals)) if i not in deleted
-        ]
-        remap = {orig: new_pos for new_pos, orig in enumerate(remaining)}
-
-        # 3. Apply field rewrites for each surviving profile. A name that
+        # 2. Apply field rewrites for each surviving profile. A name that
         # moves to another profile (a swap) would meet the uniqueness check
         # while the other still holds it, so every changed one first goes to
         # a spare name nothing else uses. A topology is never edited here.
@@ -2604,7 +2631,7 @@ class ProfilesPage(QWidget):
                 ],
             )
 
-        # 4. Additions (appended last so their final indices equal the
+        # 3. Additions (appended last so their final indices equal the
         # current doc length at that point).
         for ui_idx, profile in enumerate(self._profiles):
             if self._origin[ui_idx] is not None:
@@ -2798,22 +2825,24 @@ class _OverrideEditorDialog(QDialog):
         return rows[0] if rows else None
 
     def _on_add(self) -> None:
-        dialog = EntryEditorDialog(
-            None, user_snaps=self._user_snaps, parent=self
+        entry = _edited_value(
+            EntryEditorDialog(None, user_snaps=self._user_snaps, parent=self)
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._entries.append(dialog.value())
+        if entry is not None:
+            self._entries.append(entry)
             self._model.set_entries(self._entries)
 
     def _on_edit(self) -> None:
         row = self._selected_row()
         if row is None:
             return
-        dialog = EntryEditorDialog(
-            self._entries[row], user_snaps=self._user_snaps, parent=self
+        entry = _edited_value(
+            EntryEditorDialog(
+                self._entries[row], user_snaps=self._user_snaps, parent=self
+            )
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._entries[row] = dialog.value()
+        if entry is not None:
+            self._entries[row] = entry
             self._model.set_entries(self._entries)
 
     def _on_delete(self) -> None:
@@ -2954,13 +2983,10 @@ class HotkeysPage(QWidget):
 class ImportExportPage(QWidget):
     """File-picker based config transfer with a dry-run diff panel.
 
-    * **Export** — offers `QFileDialog.getSaveFileName`, writes the
-      current on-disk ``config.toml`` (serialised from the tomlkit
-      document so any pending edits from other panes are captured
-      once they commit — the export button saves what's currently
-      on disk, not the working copy).
-    * **Import** — lets the user pick a TOML file, parses it through
-      :func:`perch.config.loader._load_and_validate` to reject
+    * **Export** — offers `QFileDialog.getSaveFileName` and copies the
+      ``config.toml`` on disk, not the dialog's unsaved edits.
+    * **Import** — lets the user pick a TOML file, checks the text it read
+      with :func:`perch.config.loader.validate_text` to reject
       malformed input before a single byte touches disk, shows a
       unified diff of the current vs candidate file, and only on
       confirmation overwrites ``config.toml`` atomically.
@@ -3100,11 +3126,6 @@ class ImportExportPage(QWidget):
 
         # Validate the bytes just read, not the path — re-reading the file
         # would let one that changed in between be written unvalidated.
-        # Imported late so this page stays importable even when
-        # perch.config.loader pulls in heavy deps.
-        from perch.config.loader import ConfigError, validate_text
-        from perch.config.schema import SchemaError
-
         try:
             validate_text(candidate_text, str(source_path))
         except (SchemaError, ConfigError) as exc:
@@ -3114,7 +3135,7 @@ class ImportExportPage(QWidget):
                 as_plain(self.tr("Schema error: {err}").format(err=str(exc))),
             )
             return
-        except tomllib_exceptions() as exc:
+        except _TOML_ERRORS as exc:
             QMessageBox.critical(
                 self,
                 self.tr("Invalid TOML"),
@@ -3164,7 +3185,6 @@ class ImportExportPage(QWidget):
             return
         # The config-aware write: it validates again and will not rotate a
         # broken current file over the good backup.
-        from perch.config.loader import ConfigError
         from perch.config.writer import write_config_text
 
         try:
@@ -3220,31 +3240,14 @@ class ImportExportPage(QWidget):
 
 def _config_of(document: Any, config_path: Path) -> Config:
     """The :class:`Config` the loader reads from ``document``, or raise."""
-    import tomlkit
-
-    from perch.config.loader import validate_text
-
     return validate_text(tomlkit.dumps(document), str(config_path))
 
 
-def _empty_document() -> Any:
-    import tomlkit
-
-    return tomlkit.document()
-
-
-def tomllib_exceptions() -> tuple[type[BaseException], ...]:
-    """Return the tomllib/tomlkit exception classes used by import validation.
-
-    Kept as a helper so the page module doesn't unconditionally import
-    ``tomllib`` / ``tomlkit`` at load time — those pull in non-trivial
-    bytecode on Python 3.12+.
-    """
-    import tomllib
-
-    import tomlkit.exceptions
-
-    return (tomllib.TOMLDecodeError, tomlkit.exceptions.TOMLKitError)
+#: What reading a TOML file can raise, for import validation.
+_TOML_ERRORS: tuple[type[BaseException], ...] = (
+    tomllib.TOMLDecodeError,
+    tomlkit.exceptions.TOMLKitError,
+)
 
 
 # ── Dialog shell ────────────────────────────────────────────────────────
@@ -3266,8 +3269,8 @@ class ConfigDialog(QDialog):
 
     Constructed with a loaded :class:`Config` and a path to the
     ``config.toml`` on disk. OK / Apply commits every dirty page into
-    the tomlkit document (loaded lazily the first time a section
-    commits) and calls ``writer.write_document`` to persist atomically.
+    the tomlkit document (parsed from the file when the dialog opens) and
+    calls ``writer.write_document`` to persist atomically.
     Cancel drops the working copy and leaves disk untouched.
 
     ``saved`` fires after a successful write so the tray controller can
@@ -3314,7 +3317,7 @@ class ConfigDialog(QDialog):
         except Exception as exc:
             log.warning("config dialog: %s does not load: %s", config_path, exc)
             self._load_error = str(exc)
-            document = _empty_document()
+            document = tomlkit.document()
         self._state = _DialogState(config=config, document=document)
         # Fingerprint of the file the document above was parsed from. Apply
         # replaces config.toml whole, so anything edited on disk in the
@@ -3422,6 +3425,9 @@ class ConfigDialog(QDialog):
         # OK, Cancel and the window's close button all end in done(), which
         # emits finished: dry run must not outlive the dialog.
         self.finished.connect(self._on_finished)
+        # Free the window when it closes. Kept alive, its Windows page stays
+        # connected to the backend and updates a table nobody sees.
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
     # ── Page factory ────────────────────────────────────────────────────
     def _build_page(self, section: str) -> _Page:
@@ -3664,10 +3670,6 @@ class ConfigDialog(QDialog):
         # Check the result as the loader will read it. A document it rejects
         # (a profile naming a deleted layout, say) would make the next start
         # fall back to config.toml.bak and drop this save.
-        import tomlkit
-
-        from perch.config.loader import ConfigError, validate_text
-
         try:
             validate_text(tomlkit.dumps(staged), str(self._config_path))
         except (ValueError, ConfigError) as exc:

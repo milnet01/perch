@@ -77,6 +77,25 @@ def test_resolve_effective_theme_auto_is_always_system(
 # ── apply_theme ────────────────────────────────────────────────────────
 
 
+def test_reapplying_the_same_theme_does_nothing(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PERC-0140: every save re-applied the theme, re-styling every open
+    widget (about 9 ms with Settings open) when nothing had changed."""
+    del qtbot
+    app = _app()
+    apply_theme(app, "dark")
+    calls: list[object] = []
+    # A context of its own: the fixture's restore must see the real methods.
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "setStyle", calls.append)
+        patch.setattr(app, "setPalette", calls.append)
+        apply_theme(app, "dark")
+        assert calls == []
+        apply_theme(app, "light")
+    assert calls, "a changed theme is still applied"
+
+
 def test_apply_theme_dark_sets_dark_palette(qtbot: QtBot) -> None:
     del qtbot
     app = _app()

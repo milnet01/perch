@@ -16,9 +16,8 @@ use. Only rows 1 and 3 are checks; **Start Perch at login** is a
 off is a valid choice, not a fault.
 
 This module names backends by ``type(backend).__name__`` rather than
-importing them. :mod:`perch.ui` never imports :mod:`perch.backend` at
-runtime (see that package's docstring); :mod:`perch.ui.status` sets the
-same precedent with a ``TYPE_CHECKING``-only import.
+importing them: :mod:`perch.ui` never imports a concrete backend (see that
+package's docstring).
 """
 
 from __future__ import annotations
@@ -382,15 +381,19 @@ def run_setup_wizard(
       no system setting is touched.
     """
     wizard = SetupWizard(config, backend, parent, have_host=have_host, gnome=gnome)
-    accepted = wizard.exec() == QDialog.DialogCode.Accepted
-    return _finish_setup_wizard(
-        wizard,
-        config,
-        accepted=accepted,
-        config_path=config_path,
-        load_document_callback=load_document_callback,
-        save_callback=save_callback,
-    )
+    try:
+        accepted = wizard.exec() == QDialog.DialogCode.Accepted
+        return _finish_setup_wizard(
+            wizard,
+            config,
+            accepted=accepted,
+            config_path=config_path,
+            load_document_callback=load_document_callback,
+            save_callback=save_callback,
+        )
+    finally:
+        # Parented to Settings, it would otherwise live until that closes.
+        wizard.deleteLater()
 
 
 async def run_setup_wizard_async(

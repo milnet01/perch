@@ -246,6 +246,33 @@ def test_the_entries_table_refits_after_an_edit(
     assert view.columnWidth(0) >= view.sizeHintForColumn(0)
 
 
+def test_saving_one_layout_leaves_the_others_untouched(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path
+) -> None:
+    """PERC-0140: any layout edit rewrote every layout's entries, which cost
+    40 ms with 30 layouts and dropped every comment inside them."""
+    dialog = _open_dialog(
+        tmp_path,
+        xdg_env,
+        '[layouts.a]\ndescription = "A"\n'
+        '[[layouts.a.windows]]\nmatch = { app_id = "x" }  # keep me\n'
+        'geometry = "maximize"\n'
+        '[layouts.b]\ndescription = "B"\n'
+        '[[layouts.b.windows]]\nmatch = { app_id = "y" }  # edited layout\n'
+        'geometry = "maximize"\n',
+    )
+    qtbot.addWidget(dialog)
+    dialog.select_section(SECTION_LAYOUTS)
+    page = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(page, LayoutsPage)
+    _select(page, "b")
+    page.description_edit.setText("B, renamed")
+    page._on_description_edited("B, renamed")
+    saved = _saved(xdg_env, dialog)
+    assert "# keep me" in saved
+    assert 'description = "B, renamed"' in saved
+
+
 # ── PERC-0109: a layout captured from the tray ─────────────────────────────
 
 

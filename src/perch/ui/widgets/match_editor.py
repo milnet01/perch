@@ -13,7 +13,6 @@ offending field. :meth:`value` returns a fresh ``MatchPattern`` or raises
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -39,14 +38,7 @@ class MatchEditor(QWidget):
         pid           → MatchPattern.pid       (int, optional)
         types check-grid → MatchPattern.types  (tuple of WindowType)
         catch_all     → MatchPattern.catch_all (bool)
-
-    Emits :attr:`valueChanged` whenever any field changes so dialogs
-    can dirty-track; :attr:`validityChanged` fires when the overall
-    validity of the compound value flips.
     """
-
-    valueChanged = Signal()
-    validityChanged = Signal(bool)
 
     def __init__(
         self,
@@ -108,13 +100,12 @@ class MatchEditor(QWidget):
             edit.textChanged.connect(self._on_field_changed)
         self.catch_all_checkbox.toggled.connect(self._on_field_changed)
 
-        self._last_validity: bool = True
         if pattern is not None:
             self.set_pattern(pattern)
 
     # ── Public API ──────────────────────────────────────────────────────
     def set_pattern(self, pattern: MatchPattern) -> None:
-        """Replace every field from ``pattern`` without re-emitting signals."""
+        """Replace every field from ``pattern`` without running the change handlers."""
         with _block(self):
             self.app_id_edit.setText(pattern.app_id or "")
             self.wm_class_edit.setText(pattern.wm_class or "")
@@ -128,20 +119,12 @@ class MatchEditor(QWidget):
             for wt, cb in self.type_checkboxes.items():
                 cb.setChecked(wt in selected)
             self.catch_all_checkbox.setChecked(pattern.catch_all)
-        self._emit_validity_change()
-
-    def is_valid(self) -> bool:
-        """Return True if the current field values compose a valid pattern."""
-        return (
-            self._title_regex_error() is None
-            and self._pid_error() is None
-        )
 
     def value(self) -> MatchPattern:
         """Return the current :class:`MatchPattern`.
 
-        Raises :class:`ValueError` if the current fields do not compose
-        a valid pattern; callers should guard with :meth:`is_valid`.
+        Raises :class:`ValueError` (a :class:`FieldError` naming the field)
+        if the current fields do not compose a valid pattern.
         """
         err = self._title_regex_error()
         if err is not None:
@@ -224,11 +207,9 @@ class MatchEditor(QWidget):
             return self.tr("must be non-negative")
         return None
 
-    # ── Signal plumbing ─────────────────────────────────────────────────
+    # ── Validation display ──────────────────────────────────────────────
     def _on_field_changed(self, *_: object) -> None:
         self._paint_validation()
-        self.valueChanged.emit()
-        self._emit_validity_change()
 
     def _paint_validation(self) -> None:
         """Outline invalid title / pid edits and carry the error as text.
@@ -240,15 +221,9 @@ class MatchEditor(QWidget):
         mark_field(self.title_edit, self._title_regex_error())
         mark_field(self.pid_edit, self._pid_error())
 
-    def _emit_validity_change(self) -> None:
-        new_validity = self.is_valid()
-        if new_validity != self._last_validity:
-            self._last_validity = new_validity
-            self.validityChanged.emit(new_validity)
-
 
 class _block:
-    """Context manager: block ``valueChanged`` while set_pattern refreshes."""
+    """Context manager: block the fields' signals while set_pattern refreshes."""
 
     def __init__(self, widget: MatchEditor) -> None:
         self._children = (

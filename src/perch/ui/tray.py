@@ -1,7 +1,7 @@
 """Tray icon + dynamic menu.
 
 Menu structure follows ``docs/08-ui.md`` §Menu structure. The module is
-split into three responsibilities so the Qt-heavy pieces stay testable:
+split into four responsibilities so the Qt-heavy pieces stay testable:
 
 * :class:`TrayState` — the snapshot of reducer state the menu reads from.
   A frozen dataclass keeps tests declarative.
@@ -287,8 +287,8 @@ def _add_layout_tools(
 class TrayController(QObject):
     """State owner + intent emitter for the tray.
 
-    The tray icon, menu builder and first-run dialog all talk to this
-    controller rather than to the core directly. The core subscribes to
+    The tray icon and the menu builder talk to this controller rather than
+    to the core directly. The core subscribes to
     :attr:`intent` once and translates each emitted value into reducer
     or backend work.
     """

@@ -16,6 +16,7 @@ updates.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -138,15 +139,15 @@ class WindowsTableModel(QAbstractTableModel):
         info = self._info.get(wid)
         if info is None:
             return
-        from dataclasses import replace
-
         self._info[wid] = replace(
             info, geometry=geom, monitor=monitor, desktop=desktop
         )
         row = self._order.index(wid)
-        top = self.index(row, COL_MONITOR)
-        bottom = self.index(row, COL_DESKTOP)
-        self.dataChanged.emit(top, bottom)
+        # The cells this method changes, wherever the columns sit.
+        changed = (COL_MONITOR, COL_GEOMETRY, COL_DESKTOP)
+        self.dataChanged.emit(
+            self.index(row, min(changed)), self.index(row, max(changed))
+        )
 
     def refresh_last_seen(self) -> None:
         """Repaint the Last-seen column — called after record/forget actions."""

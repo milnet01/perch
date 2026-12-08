@@ -140,16 +140,23 @@ def _apply_saved_config(
     reducer: Reducer,
     app: QApplication,
     hotkeys: SnapHotkeys | None = None,
+    synced_login: bool | None = None,
 ) -> None:
-    """Make a just-saved config live (docs/08 §When a save takes effect)."""
+    """Make a just-saved config live (docs/08 §When a save takes effect).
+
+    ``synced_login`` is the "Start at login" value autostart was last
+    synced to, or None if it never was (a start on a broken config skips
+    the sync).
+    """
     reducer.set_config(config)
     apply_log_level(config.general.log_level)
     if hotkeys is not None:
         _spawn(_sync_hotkeys(hotkeys, config))
     controller.set_state(_with_config(controller.state, config))
-    # Toggle autostart in sync with the just-saved config so the
-    # "Start at login" checkbox has immediate effect — no restart needed.
-    autostart.sync_from_config(config)
+    # Toggle autostart when "Start at login" changed, so it takes effect
+    # with no restart. Only then: on Flatpak each sync is a portal call.
+    if config.general.start_at_login != synced_login:
+        autostart.sync_from_config(config)
     # Re-apply the theme so a light↔dark flip on Apply takes effect live.
     # Qt propagates the new palette to every top-level widget, so open
     # dialogs re-paint without a reconstruction. ``"auto"`` re-probes the
@@ -693,23 +700,34 @@ def _dialog_opener(
     controller: TrayController,
     reducer: Reducer,
     hotkeys: SnapHotkeys,
+    synced_login: bool | None,
 ) -> DialogOpener:
     """Return ``open_dialog(section)`` for the tray and ``perch --settings``.
 
     Each call closes the open dialog, if any, and builds a fresh one from
-    the config on disk, so the working copy starts clean. The reference
-    held here keeps the dialog alive between opens.
+    the config on disk, so the working copy starts clean. The dialog frees
+    itself when it closes (``WA_DeleteOnClose``); the reference held here
+    names the open one, and is dropped when it closes.
     """
     dialog_ref: list[ConfigDialog | None] = [None]
+    # What autostart was last synced to; see _apply_saved_config.
+    last_login: list[bool | None] = [synced_login]
+
+    def forget(dialog: ConfigDialog) -> None:
+        if dialog_ref[0] is dialog:
+            dialog_ref[0] = None
 
     def on_saved() -> None:
+        config = load_or_create()
         _apply_saved_config(
-            load_or_create(),
+            config,
             controller=controller,
             reducer=reducer,
             app=app,
             hotkeys=hotkeys,
+            synced_login=last_login[0],
         )
+        last_login[0] = config.general.start_at_login
 
     def open_dialog(
         section: str | None,
@@ -720,7 +738,6 @@ def _dialog_opener(
         current = dialog_ref[0]
         if current is not None:
             current.close()
-            current.deleteLater()
         dialog = ConfigDialog(
             _config_for_dialog(reducer),
             paths.config_file(),
@@ -733,6 +750,7 @@ def _dialog_opener(
         elif section is not None:
             dialog.select_section(section)
         dialog.saved.connect(on_saved)
+        dialog.finished.connect(lambda _result: forget(dialog))
         dialog_ref[0] = dialog
         dialog.show()
         dialog.raise_()
@@ -955,6 +973,9 @@ async def main(
             controller=controller,
             reducer=reducer,
             hotkeys=hotkeys,
+            synced_login=(
+                config.general.start_at_login if load_error is None else None
+            ),
         )
         # "Show me what else Perch can do" on the wizard's last page,
         # `perch --settings` starting this copy, or a config.toml the user

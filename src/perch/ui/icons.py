@@ -84,8 +84,8 @@ def load_tray_icons() -> TrayIcons:
     """Load the three tray-state icons with ``fromTheme`` → bundled fallback.
 
     The theme lookup is best-effort and usually misses, so the bundled
-    SVG is what normally renders. It is searched for under the install
-    prefix first and the dev checkout second, which is what keeps the
+    SVG is what normally renders. It is searched for under the XDG data
+    directories first and the dev checkout second, which is what keeps the
     tray icon from coming out null on a Flatpak or RPM install.
     """
     return TrayIcons(

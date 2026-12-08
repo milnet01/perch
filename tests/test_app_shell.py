@@ -249,6 +249,7 @@ class _Requests(QObject):
 
 class _FakeDialog(QObject):
     saved = Signal()
+    finished = Signal(int)
     opened: ClassVar[list[_FakeDialog]] = []
 
     def __init__(self, *_args: Any, **_kwargs: Any) -> None:

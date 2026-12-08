@@ -70,21 +70,20 @@ def test_unknown_preset_name_is_preserved(qtbot: QtBot) -> None:
     assert editor.value() == expr
 
 
-def test_value_changed_fires_on_spinbox_edit(qtbot: QtBot) -> None:
+def test_spinbox_edit_is_read_back(qtbot: QtBot) -> None:
     editor = GeometryEditor()
     qtbot.addWidget(editor)
-    with qtbot.waitSignal(editor.valueChanged, timeout=500):
-        editor.abs_w.setValue(1280)
+    editor.abs_w.setValue(1280)
     got = editor.value()
     assert isinstance(got, AbsoluteGeometry)
     assert got.w == 1280
 
 
-def test_mode_switch_fires_value_changed(qtbot: QtBot) -> None:
+def test_mode_switch_changes_page_and_value(qtbot: QtBot) -> None:
     editor = GeometryEditor()
     qtbot.addWidget(editor)
-    with qtbot.waitSignal(editor.valueChanged, timeout=500):
-        editor.mode_combo.setCurrentIndex(1)  # percent
+    editor.mode_combo.setCurrentIndex(1)  # percent
+    assert editor.stack.currentIndex() == 1
     assert isinstance(editor.value(), PercentGeometry)
 
 

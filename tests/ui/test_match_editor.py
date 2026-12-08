@@ -9,6 +9,7 @@ import pytest
 from perch.backend.types import WindowType
 from perch.core.matching import MatchPattern, compile_title
 from perch.ui.widgets.match_editor import MatchEditor
+from perch.ui.widgets.validation import FieldError
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
@@ -49,21 +50,19 @@ def test_catch_all_round_trips(qtbot: QtBot) -> None:
     assert editor.value().catch_all is True
 
 
-def test_value_changed_fires_on_app_id_edit(qtbot: QtBot) -> None:
+def test_app_id_edit_is_read_back(qtbot: QtBot) -> None:
     editor = MatchEditor()
     qtbot.addWidget(editor)
-    with qtbot.waitSignal(editor.valueChanged, timeout=500):
-        editor.app_id_edit.setText("chromium")
+    editor.app_id_edit.setText("chromium")
     assert editor.value().app_id == "chromium"
 
 
 def test_invalid_regex_marks_editor_invalid(qtbot: QtBot) -> None:
     editor = MatchEditor()
     qtbot.addWidget(editor)
-    with qtbot.waitSignal(editor.validityChanged, timeout=500) as sig:
-        editor.title_edit.setText("(")  # unterminated group
-    assert sig.args == [False]
-    assert not editor.is_valid()
+    editor.title_edit.setText("(")  # unterminated group
+    with pytest.raises(FieldError):
+        editor.value()
     assert editor.title_edit.toolTip()  # error tooltip set
 
 
@@ -71,26 +70,25 @@ def test_fixing_invalid_regex_restores_validity(qtbot: QtBot) -> None:
     editor = MatchEditor()
     qtbot.addWidget(editor)
     editor.title_edit.setText("(")
-    assert not editor.is_valid()
-
-    with qtbot.waitSignal(editor.validityChanged, timeout=500) as sig:
-        editor.title_edit.setText("ok")
-    assert sig.args == [True]
-    assert editor.is_valid()
+    editor.title_edit.setText("ok")
+    assert editor.value().title is not None
+    assert not editor.title_edit.toolTip()
 
 
 def test_invalid_pid_text_marks_invalid(qtbot: QtBot) -> None:
     editor = MatchEditor()
     qtbot.addWidget(editor)
     editor.pid_edit.setText("not-a-number")
-    assert not editor.is_valid()
+    with pytest.raises(FieldError):
+        editor.value()
 
 
 def test_negative_pid_rejected(qtbot: QtBot) -> None:
     editor = MatchEditor()
     qtbot.addWidget(editor)
     editor.pid_edit.setText("-1")
-    assert not editor.is_valid()
+    with pytest.raises(FieldError):
+        editor.value()
 
 
 def test_type_checkboxes_translate_to_tuple(qtbot: QtBot) -> None:

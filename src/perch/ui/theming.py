@@ -17,7 +17,10 @@ Per ``[general].theme`` (``"auto" | "light" | "dark"`` — see
 The palettes are deliberately conservative: they match the colours
 Plasma's Breeze-Dark / Breeze-Light ships with, which most users will
 already have as muscle memory. Qt's default Fusion palette is too
-washed-out for serious use, so we override every role explicitly.
+washed-out for serious use, so each palette sets the window, text, base,
+button, tooltip, highlight and link roles, plus the disabled text colours.
+The bevel roles (Light, Midlight, Mid, Dark, Shadow) and PlaceholderText
+keep Fusion's values.
 """
 
 from __future__ import annotations
@@ -100,7 +103,10 @@ def resolve_effective_theme(theme: Theme) -> Literal["light", "dark", "system"]:
 #: The style the platform chose, recorded before Perch first forces Fusion,
 #: so a live switch back to ``"auto"`` can hand it back.
 _platform_style: str | None = None
-_overridden = False
+#: The theme Perch forced ("light" or "dark"), or False while the platform's
+#: own is in use. Re-applying the same one re-styles every open widget for
+#: nothing, so it is skipped.
+_overridden: str | bool = False
 
 
 def apply_theme(app: QApplication, theme: Theme) -> None:
@@ -130,11 +136,14 @@ def apply_theme(app: QApplication, theme: Theme) -> None:
             log.debug("apply_theme: restored platform style %s", _platform_style)
         return
 
+    if effective == _overridden:
+        return
+
     style = QStyleFactory.create("Fusion")
     if style is not None:
         app.setStyle(style)
 
     palette = _dark_palette() if effective == "dark" else _light_palette()
     app.setPalette(palette)
-    _overridden = True
+    _overridden = effective
     log.debug("apply_theme: applied %s palette via Fusion style", effective)

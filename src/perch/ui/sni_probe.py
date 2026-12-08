@@ -98,11 +98,10 @@ def sni_host_available(probe: Callable[[], bool] = _sdbus_probe) -> bool:
 def is_gnome_wayland() -> bool:
     """Detect whether the current session is GNOME on Wayland.
 
-    Used to gate the "install the AppIndicator extension" first-run dialog
-    to the one environment where it is actionable. Every other desktop
-    either ships a tray host by default (KDE, Xfce, LXQt, Cinnamon, MATE)
-    or has no standard extension story (tiling WMs). A negative probe
-    elsewhere just logs a warning.
+    GNOME on Wayland is the one desktop where a missing tray host has a
+    standard fix (the AppIndicator extension), so the caller can offer it.
+    Every other desktop either ships a tray host by default (KDE, Xfce,
+    LXQt, Cinnamon, MATE) or has no standard extension story (tiling WMs).
     """
     current = os.environ.get("XDG_CURRENT_DESKTOP", "")
     session = os.environ.get("XDG_SESSION_TYPE", "")

@@ -50,12 +50,11 @@ def test_clear_button_is_enabled(qtbot: QtBot) -> None:
     assert widget.isClearButtonEnabled()
 
 
-def test_setting_valid_chord_emits_accel_changed(qtbot: QtBot) -> None:
+def test_setting_valid_chord_is_read_as_portable_text(qtbot: QtBot) -> None:
     widget = HotkeyEdit()
     qtbot.addWidget(widget)
-    with qtbot.waitSignal(widget.accelChanged, timeout=500) as sig:
-        widget.setKeySequence(QKeySequence("Ctrl+A"))
-    assert sig.args == ["Ctrl+A"]
+    widget.setKeySequence(QKeySequence("Ctrl+A"))
+    assert widget.accel() == "Ctrl+A"
 
 
 def test_bare_printable_key_is_rejected(qtbot: QtBot) -> None:
@@ -113,13 +112,10 @@ def test_wayland_hyper_keypress_is_filtered(qtbot: QtBot) -> None:
 
 
 def test_a_bare_key_keeps_the_previous_binding(qtbot: QtBot) -> None:
-    """Rejecting a bare key cleared the box and emitted '', which deleted the
-    binding the user already had."""
+    """Rejecting a bare key cleared the box, which deleted the binding the
+    user already had."""
     widget = HotkeyEdit()
     qtbot.addWidget(widget)
     widget.set_accel("Meta+Left")
-    seen: list[str] = []
-    widget.accelChanged.connect(seen.append)
     widget.setKeySequence(QKeySequence("A"))
     assert widget.accel() == "Meta+Left"
-    assert "" not in seen

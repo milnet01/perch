@@ -213,6 +213,39 @@ def test_page_geometry_changed_updates_row(
     assert page.model.data(page.model.index(0, COL_GEOMETRY)) == "500x500 @ (50, 50)"
 
 
+def test_a_burst_of_moves_refits_the_columns_once(
+    qtbot: QtBot,
+    backend: MockBackend,
+    store: StateStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERC-0140: every geometry event re-measured every row of the live
+    table (about 5.6 ms each with 60 windows), so a window being dragged
+    cost that per frame. A burst now refits once, after it settles."""
+    page = WindowsPage(backend=backend, state_store=store)
+    qtbot.addWidget(page)
+    assert page.view is not None
+    backend._spawn_window(_window("1", "firefox", "t"))
+    header = page.view.horizontalHeader()
+    fits: list[object] = []
+    real_resize = header.resizeSections
+
+    def counting_resize(*args: object) -> None:
+        fits.append(args)
+        real_resize(*args)
+
+    monkeypatch.setattr(header, "resizeSections", counting_resize)
+    for x in range(20):
+        backend._move_window("1", Geometry(x, 50, 500 + x, 500))
+    assert fits == []
+    long_geometry = Geometry(10_000_000, 10_000_000, 10_000_000, 10_000_000)
+    backend._move_window("1", long_geometry)
+    qtbot.waitUntil(lambda: len(fits) == 1, timeout=3000)
+    assert page.view.columnWidth(COL_GEOMETRY) >= page.view.sizeHintForColumn(
+        COL_GEOMETRY
+    )
+
+
 def test_save_button_records_last_seen_and_dirties_page(
     qtbot: QtBot, backend: MockBackend, store: StateStore
 ) -> None:

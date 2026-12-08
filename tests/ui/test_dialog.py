@@ -391,6 +391,20 @@ def test_exclusions_page_delete_drops_entry_and_persists(
     assert "# Exclusions section — mid-document comment." in saved
 
 
+def test_exclusions_page_summarises_a_pid_only_pattern(qtbot: QtBot) -> None:
+    """A pattern matching only by process id shows the id, not "<empty>"."""
+    from types import SimpleNamespace
+
+    from perch.core.matching import MatchPattern
+
+    state: Any = SimpleNamespace(
+        config=SimpleNamespace(exclusions=[MatchPattern(pid=4242)])
+    )
+    page = ExclusionsPage(state)
+    qtbot.addWidget(page)
+    assert page.list.item(0).text() == "pid=4242"
+
+
 # ── Save-failure recovery ───────────────────────────────────────────────
 
 

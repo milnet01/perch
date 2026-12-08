@@ -8,7 +8,7 @@ Meta / Super key arrives as ``Key_Super_L`` rather than
 ``Qt::Key_Meta`` (QTBUG-62102; KWin patches this at the compositor
 level, other Wayland stacks do not).
 
-Emits :attr:`accelChanged` with the sequence in
+:meth:`HotkeyEdit.accel` returns the sequence in
 ``QKeySequence.PortableText`` form (``"Meta+Left"``, ``"Ctrl+Alt+T"``)
 or the empty string when cleared. Portable Text is the internal
 format; a backend that needs another form translates at its own
@@ -18,7 +18,7 @@ accelerators).
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QKeySequenceEdit, QWidget
 
@@ -50,7 +50,7 @@ def _combined_to_int(combo: object) -> int:
 
     PySide6 returns either a ``QKeyCombination`` (Qt 6.1+) or a raw
     ``int`` depending on the version. Both support ``int(x)``; this
-    thin helper keeps the mypy suppression isolated to one line.
+    helper hides that difference from the caller.
     """
     if hasattr(combo, "toCombined"):
         return int(combo.toCombined())
@@ -59,8 +59,6 @@ def _combined_to_int(combo: object) -> int:
 
 class HotkeyEdit(QKeySequenceEdit):
     """Capture a single-chord hotkey with Wayland-Super correctness."""
-
-    accelChanged = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -109,29 +107,18 @@ class HotkeyEdit(QKeySequenceEdit):
     def _on_sequence_changed(self, seq: QKeySequence) -> None:
         if seq.isEmpty():
             self._accepted = seq
-            self.accelChanged.emit("")
             return
-        # ``QKeySequence.__getitem__`` exists at runtime (returns a
-        # ``QKeyCombination`` or int depending on the PySide6 version)
-        # but its type stub is incomplete; keep the runtime access
-        # behind an indirection so mypy sees ``int``.
-        # ``seq[0]`` returns either a ``QKeyCombination`` (Qt 6.1+) or a
-        # raw int depending on the PySide6 version. Both are callable
-        # with ``int()`` via ``SupportsInt``; hide the version difference
-        # behind a single integer extraction.
+        # ``seq[0]`` exists at runtime but its type stub is incomplete;
+        # _combined_to_int hides the QKeyCombination / int difference.
         key_int: int = _combined_to_int(seq[0])  # type: ignore[index]
         modifier_bits = key_int & _MODIFIER_MASK
         key_only = key_int & ~_MODIFIER_MASK
         is_function_key = _FUNCTION_KEY_MIN <= key_only <= _FUNCTION_KEY_MAX
         if modifier_bits == 0 and not is_function_key:
             # A bare printable key is not a valid global hotkey: put the
-            # previous binding back without reporting a change, or the
-            # dialog would read it as the user clearing the binding.
+            # previous binding back, so the user does not lose it.
             blocker = QSignalBlocker(self)
             self.setKeySequence(self._accepted)
             blocker.unblock()
             return
         self._accepted = seq
-        self.accelChanged.emit(
-            seq.toString(QKeySequence.SequenceFormat.PortableText)
-        )
