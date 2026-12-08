@@ -1557,7 +1557,7 @@ the promise.
 
 ### Speed and memory
 
-- 📋 [PERC-0139] **Free the Settings window and its sub-dialogs when they close.**
+- ✅ [PERC-0139] **Free the Settings window and its sub-dialogs when they close.**
   MEDIUM, unmeasured. app.py:563-567 deletes the old ConfigDialog only
   on the next open; WindowsPage stays connected to 4 backend signals
   (dialog.py:422-425) and updates a hidden table per event
@@ -1566,12 +1566,15 @@ the promise.
   and never deleted; setModel per click leaves selection models
   (:1097, :1617). Remedy: WA_DeleteOnClose / deleteLater; reuse one
   model. Records: review-code p2, p6, p7 (cross-lane theme).
+  Shipped 2026-12-08: Settings sets WA_DeleteOnClose; the rule, entry
+  and override editors and the setup wizard are freed after use; the
+  Layouts and Profiles pages keep one table model each.
   **Layman:** After you open Settings once, Perch keeps it alive in the background and keeps doing work for it all session.
   Kind: perf.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0140] **Cut the avoidable Settings costs: theme reapply, live column refit, commit loops.**
+- ✅ [PERC-0140] **Cut the avoidable Settings costs: theme reapply, live column refit, commit loops.**
   Unmeasured; measure before and after. theming.py:134 rebuilds Fusion
   + palette on every save even when the theme is unchanged (early
   return on same theme). dialog.py:371 ResizeToContents on the live
@@ -1584,6 +1587,11 @@ the promise.
   Flatpak a portal call), and _on_saved (:581) re-reads and re-validates
   config.toml right after the dialog wrote it. LOW, unmeasured. Records:
   review-code p2.
+  Shipped 2026-12-08, measured offscreen: unchanged theme 9.2 ms to
+  ~0; a window move in the live table 5.6 ms to 0.014 ms; a Layouts save
+  (30x10) 40 ms to 0.3 ms, keeping untouched layouts' comments;
+  autostart syncs only when Start at login changed. The open-time extra
+  parse (~8 ms) and post-save re-read (~8 ms) were measured and left.
   **Layman:** Clicking Apply in Settings does more redrawing and work than it needs to.
   Kind: optimize.
   Source: review-codebase-2026-11-30.
@@ -1720,7 +1728,7 @@ the promise.
 
 ### Readability and dead code
 
-- 📋 [PERC-0141] **Remove the drifted copies in the Settings dialog code.**
+- ✅ [PERC-0141] **Remove the drifted copies in the Settings dialog code.**
   dialog.py:874-890 ExclusionsPage._repopulate copies summarise_match
   and omits pid (a pid-only exclusion shows "<empty>"): call
   summarise_match. Profile rebuilt field by field at 4 sites (~1701-
@@ -1728,12 +1736,15 @@ the promise.
   logic in 3 commit()s with different failure policy: one helper.
   geometry_editor.py:137-161 uses combo index: findData. Records:
   readability lane 10, check-code clone list.
+  Shipped 2026-12-08: exclusions use summarise_match (pid shows);
+  replace() for Layout and Profile; one delete_originals helper;
+  GeometryEditor picks its mode by data.
   **Layman:** Copied code in Settings has drifted; one result is an exclusion matched only by process id showing as empty.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0142] **Correct the false or stale comments and docstrings in src/perch/ui.**
+- ✅ [PERC-0142] **Correct the false or stale comments and docstrings in src/perch/ui.**
   Comment-only. dialog.py: 15 (hotkeys re-register), 167/2328/2445
   (late-import reasons), 2193 (_load_and_validate, Export), 2475
   (lazily), 5/180 (four toggles), 818/1169 (history), 1317, 959. key_
@@ -1742,6 +1753,8 @@ the promise.
   imports); rules_model.py:4/8 (shallow, must stay); windows_model.py
   :145 range; tray.py:4, :153; theming.py:20; icons.py:88; sni_probe
   :99. Records: readability lanes 10/11.
+  Shipped 2026-12-08: the listed comments corrected; dialog.py's late
+  imports moved to the top.
   **Layman:** Several notes in the settings code describe things it does not do, which would mislead the next person to change it.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1760,19 +1773,22 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: ui, app.
 
-- 📋 [PERC-0144] **Drop or use the UI widget signals nothing in Perch connects.**
+- ✅ [PERC-0144] **Drop or use the UI widget signals nothing in Perch connects.**
   LOW. MatchEditor.valueChanged/validityChanged, GeometryEditor.
   valueChanged, HotkeyEdit.accelChanged and MatchEditor.is_valid are
   connected only in tests (grep of src). Also rules_model.__all__ omits
   summarise_match/summarise_apply (imported by dialog.py:101); a
   function-local import at windows_model.py:139. Records: readability
   lanes 10/11.
+  Shipped 2026-12-08: the four unconnected signals and
+  MatchEditor.is_valid removed; rules_model exported summarise_*
+  (since moved to ui/summaries.py).
   **Layman:** Some settings-widget code is only used by tests, not by Perch itself.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0145] **Decide whether to split src/perch/ui/dialog.py into one module per page.**
+- ✅ [PERC-0145] **Decide whether to split src/perch/ui/dialog.py into one module per page.**
   Decision needed: 2753 lines mixing the live WindowsPage with the
   TOML-editing pages. Split is pinned by docs/08-ui.md file list and
   docs/ui-standards.md (dialog.py holds every page), so both docs
@@ -1781,6 +1797,10 @@ the promise.
   User decision 2026-11-30: split dialog.py into one module per page, as
   the last Settings batch after its bug fixes and features land; update
   docs/08-ui.md and docs/ui-standards.md with it.
+  Shipped 2026-12-08: dialog.py holds the window; each page is in
+  src/perch/ui/pages/<section>.py, shared helpers in pages/shared.py,
+  summarise_* in ui/summaries.py. docs/08-ui.md and docs/ui-standards.md
+  changed with it.
   **Layman:** The settings window's code is one very long file; splitting it would make changes safer.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
