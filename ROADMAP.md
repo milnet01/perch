@@ -1266,7 +1266,7 @@ the promise.
   Source: document-verify-delivery-2026-11-30.
   Lanes: ui, core.
 
-- 📋 [PERC-0111] **Build "Name this profile…" so Perch fills in the monitor topology itself.**
+- ✅ [PERC-0111] **Build "Name this profile…" so Perch fills in the monitor topology itself.**
   Promised: docs/09-layouts-profiles.md §Profiles (current topology at
   the top, a Name this profile… button, "The user does not type a
   topology key"). Verified: ProfilesPage has a free-text topology
@@ -1274,35 +1274,43 @@ the promise.
   it is typed. Remedy: button that reads the live topology from the
   backend's outputs. Also update docs/08-ui.md §Profiles.
   Records: verify-delivery, review-code lane 10 (low).
+  Shipped 2026-12-08 in 726c6e8: Profiles shows the live topology
+  (re-read once output signals settle) with Name this profile…; topology
+  is read-only and Add profile is gone; docs/08 and docs/09.
   **Layman:** Creating a monitor profile will no longer need you to type a cryptic monitor code by hand.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0112] **Add "Log verbosity (Info / Debug)" to Settings → General.**
+- ✅ [PERC-0112] **Add "Log verbosity (Info / Debug)" to Settings → General.**
   Promised: docs/08-ui.md §Sections item 1. Verified: GeneralPage
   (src/perch/ui/dialog.py 228-237) has no such control, and the
   config schema has no log-level key. Needs a [general] key (config/
   schema + edit.apply_general), the combo, and applying it to the
   root logger on save. Records: verify-delivery, review-code lanes 10
   and p6.
+  Shipped 2026-12-08 in 726c6e8: [general] log_level (info/debug), the
+  General combo, applied at startup and after each save; PERCH_DEBUG
+  only raises it; docs/02 §Log file.
   **Layman:** You will be able to turn on detailed logging from the settings window instead of the command line.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
   Lanes: ui, config.
 
-- 📋 [PERC-0113] **Add the "Open config folder" button to Settings → General.**
+- ✅ [PERC-0113] **Add the "Open config folder" button to Settings → General.**
   Promised: docs/08-ui.md §Sections item 1; docs/02-state-format.md
   (the location is shown via this button). Verified: absent from
   GeneralPage (src/perch/ui/dialog.py 228-237); the tray already has
   Open config folder (tray.py OpenUrl intent) to reuse. Records:
   verify-delivery, review-code lanes 10 and p6.
+  Shipped 2026-12-08 in 726c6e8: General has Open config folder, through
+  the tray's opener (now hostenv.open_in_file_manager).
   **Layman:** A button in the settings window will open the folder where Perch keeps its settings file.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
   Lanes: ui.
 
-- 📋 [PERC-0114] **Open Settings with an error banner when config.toml fails to parse at startup.**
+- ✅ [PERC-0114] **Open Settings with an error banner when config.toml fails to parse at startup.**
   Promised: docs/08-ui.md:344 (parse errors at startup open the dialog
   with a banner). Verified: with no .bak, src/perch/__main__.py ~170
   catches ConfigError, prints to stderr and exits 1. Remedy: start on
@@ -1312,6 +1320,11 @@ the promise.
   loader is unchanged. Records: verify-delivery.
   2026-12-04: the banner should also list Config.warnings, the entries
   skipped at load for an empty name (PERC-0161).
+  Shipped 2026-12-08 in 726c6e8: with no loadable config or backup Perch
+  runs on in-memory defaults, writes nothing, and opens Settings
+  read-only with the error; Settings lists skipped entries
+  (Config.warnings) and opens at startup while any exist; docs/08
+  §Validation and error surfacing.
   **Layman:** If your settings file gets damaged, Perch will open and tell you what is wrong instead of silently failing to start.
   Kind: feature.
   Source: document-verify-delivery-2026-11-30.
