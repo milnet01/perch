@@ -1595,11 +1595,16 @@ class LayoutsPage(QWidget):
 
     # ── Layout CRUD ─────────────────────────────────────────────────────
     def _on_add_layout(self) -> None:
-        name, ok = QInputDialog.getText(
-            self,
-            self.tr("Add layout"),
-            self.tr("Layout name:"),
-        )
+        self._add_layout(self.tr("Add layout"), ())
+
+    def add_captured_layout(self, entries: tuple[LayoutEntry, ...]) -> None:
+        """Ask for a name and add ``entries`` as a new layout, unsaved, so
+        the user can trim them before OK (the tray's "Save current as new
+        layout…", docs/09-layouts-profiles.md §"Save current as layout")."""
+        self._add_layout(self.tr("Save current as new layout"), entries)
+
+    def _add_layout(self, title: str, entries: tuple[LayoutEntry, ...]) -> None:
+        name, ok = QInputDialog.getText(self, title, self.tr("Layout name:"))
         if not ok:
             return
         name = name.strip()
@@ -1617,7 +1622,7 @@ class LayoutsPage(QWidget):
                 self.tr("A layout with that name already exists."),
             )
             return
-        self._layouts[name] = Layout(name=name, description="", windows=())
+        self._layouts[name] = Layout(name=name, description="", windows=entries)
         self.layouts_list.addItem(name)
         self.layouts_list.setCurrentRow(self.layouts_list.count() - 1)
         self._dirty = True
@@ -3325,6 +3330,15 @@ class ConfigDialog(QDialog):
         if section not in SECTION_ORDER:
             raise ValueError(f"unknown section: {section!r}")
         self._sidebar.setCurrentRow(SECTION_ORDER.index(section))
+
+    def capture_layout(self, entries: tuple[LayoutEntry, ...]) -> None:
+        """Show Layouts and offer ``entries`` as a new layout to name (the
+        tray's "Save current as new layout…"). A read-only dialog, whose
+        config.toml does not load, shows the page but cannot save one."""
+        self.select_section(SECTION_LAYOUTS)
+        page = self._pages[SECTION_LAYOUTS]
+        if isinstance(page, LayoutsPage) and self._load_error is None:
+            page.add_captured_layout(entries)
 
     def select_window(self, window_id: WindowId) -> None:
         """Show the Windows section with ``window_id`` selected (the tray's

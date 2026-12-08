@@ -244,3 +244,72 @@ def test_the_entries_table_refits_after_an_edit(
     page._write_entries([long, long])
     view = page.entries_view
     assert view.columnWidth(0) >= view.sizeHintForColumn(0)
+
+
+# ── PERC-0109: a layout captured from the tray ─────────────────────────────
+
+
+def _captured() -> tuple[Any, ...]:
+    from perch.core.actions import PercentGeometry
+    from perch.core.layouts import LayoutEntry
+
+    return (
+        LayoutEntry(
+            match=MatchPattern(app_id="kate"),
+            apply=ApplyAction(
+                geometry=PercentGeometry(0.0, 0.0, 0.5, 1.0), monitor="DP-1"
+            ),
+        ),
+    )
+
+
+def test_a_captured_layout_is_named_shown_and_saved(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_a, **_k: ("Desk", True))
+    dialog.capture_layout(_captured())
+
+    page = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(page, LayoutsPage)
+    assert dialog._stack.currentWidget() is page
+    assert page._current_layout == "Desk"
+    assert page._current_entries() == list(_captured())
+
+    saved = load_or_create_from_text(_saved(xdg_env, dialog), tmp_path)
+    assert saved.layouts["Desk"].windows == _captured()
+
+
+def test_cancelling_the_name_adds_no_layout(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_a, **_k: ("Desk", False))
+    dialog.capture_layout(_captured())
+    page = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(page, LayoutsPage)
+    assert list(page._layouts) == ["coding", "media"]
+    assert not page.is_dirty()
+
+
+def test_a_captured_layout_cannot_take_an_existing_name(
+    qtbot: QtBot, tmp_path: Path, xdg_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_a, **_k: ("coding", True))
+    warned: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **_k: warned.append(a[1]))
+    dialog.capture_layout(_captured())
+    page = dialog._pages[SECTION_LAYOUTS]
+    assert isinstance(page, LayoutsPage)
+    assert warned == ["Duplicate name"]
+    assert page._layouts["coding"].windows != _captured()
+
+
+def load_or_create_from_text(text: str, tmp_path: Path) -> Any:
+    path = tmp_path / "reloaded.toml"
+    path.write_text(text, encoding="utf-8")
+    return load_or_create(path)

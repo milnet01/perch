@@ -1749,3 +1749,200 @@ async def test_pause_wins_over_dry_run_in_the_trace(tmp_path: Path) -> None:
     entry = reducer.trace[-1]
     assert entry.paused
     assert not entry.dry_run
+
+
+# ── PERC-0110: Revert layout ───────────────────────────────────────────────
+_CODE_LAYOUTS = {
+    "layouts": {
+        "coding": {
+            "windows": [
+                {"match": {"app_id": "code"}, "geometry": "left-half", "monitor": "DP-1"}
+            ]
+        },
+        "review": {
+            "windows": [
+                {"match": {"app_id": "code"}, "geometry": "right-half", "monitor": "DP-1"}
+            ]
+        },
+        "unmax": {
+            "windows": [
+                {
+                    "match": {"app_id": "code"},
+                    "geometry": "left-half",
+                    "monitor": "DP-1",
+                    "maximized": False,
+                }
+            ]
+        },
+    }
+}
+
+
+def _geometry_calls(backend: MockBackend) -> list[tuple[Any, ...]]:
+    return [args for name, args in backend.commands.entries if name == "set_geometry"]
+
+
+async def test_revert_puts_moved_windows_back_and_switches_the_layout_off(
+    tmp_path: Path,
+) -> None:
+    backend, reducer, store = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    backend._spawn_window(_window("f", app_id="firefox"))
+    offered_before = reducer.can_revert
+    await reducer.activate_layout("coding")
+    offered_after = reducer.can_revert
+    assert (offered_before, offered_after) == (False, True)
+    backend.commands.clear()
+
+    await reducer.revert_layout()
+
+    # Only the window the layout moved goes back; firefox was never touched.
+    assert _geometry_calls(backend) == [("c", Geometry(100, 100, 800, 600), "DP-1", None)]
+    assert reducer.active_layout is None
+    assert store.state.active_layout is None
+    assert not reducer.can_revert
+
+
+async def test_revert_tells_the_tray(tmp_path: Path) -> None:
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    seen: list[bool] = []
+    reducer.on_active_changed = lambda r: seen.append(r.can_revert)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    seen.clear()
+    await reducer.activate_layout("coding")
+    assert seen[-1] is True
+    await reducer.revert_layout()
+    assert seen[-1] is False
+
+
+async def test_revert_is_still_offered_after_choosing_none(tmp_path: Path) -> None:
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    await reducer.activate_layout("coding")
+    await reducer.activate_layout(None)
+    assert reducer.can_revert
+    backend.commands.clear()
+    await reducer.revert_layout()
+    assert _geometry_calls(backend) == [("c", Geometry(100, 100, 800, 600), "DP-1", None)]
+
+
+async def test_a_new_layout_replaces_what_revert_restores(tmp_path: Path) -> None:
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    await reducer.activate_layout("coding")
+    await reducer.activate_layout("review")
+    backend.commands.clear()
+    await reducer.revert_layout()
+    # Back to where "coding" put it, not to before "coding".
+    assert _geometry_calls(backend) == [("c", Geometry(0, 0, 1280, 1400), "DP-1", None)]
+
+
+async def test_revert_restores_a_maximized_window(tmp_path: Path) -> None:
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(replace(_window("c", app_id="code"), state=WindowState.MAXIMIZED))
+    await reducer.activate_layout("unmax")
+    assert (await backend.get_window("c")).state is WindowState.NORMAL
+    await reducer.revert_layout()
+    assert (await backend.get_window("c")).state is WindowState.MAXIMIZED
+
+
+async def test_revert_skips_a_window_closed_since(tmp_path: Path) -> None:
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    await reducer.activate_layout("coding")
+    backend._fire_close("c")
+    backend.commands.clear()
+    await reducer.revert_layout()
+    assert _geometry_calls(backend) == []
+    assert reducer.active_layout is None
+
+
+async def test_a_layout_chosen_while_paused_leaves_nothing_to_revert(
+    tmp_path: Path,
+) -> None:
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    reducer.toggle_pause()
+    await reducer.activate_layout("coding")
+    assert not reducer.can_revert
+
+
+# ── PERC-0109: Save current as new layout ──────────────────────────────────
+async def test_capture_layout_covers_managed_main_windows_only(tmp_path: Path) -> None:
+    backend, reducer, _ = await _make(
+        {"exclusions": {"patterns": [{"app_id": "signal"}]}}, tmp_path
+    )
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    backend._spawn_window(_window("s", app_id="signal"))
+    backend._spawn_window(_window("d", app_id="kate", type_=WindowType.DIALOG))
+    entries = await reducer.capture_layout()
+    assert [e.match.app_id for e in entries] == ["code"]
+
+
+async def test_a_window_the_layout_could_not_place_is_not_noted(
+    tmp_path: Path,
+) -> None:
+    """Review: noted before the move, so a window skipped for an absent
+    monitor would be put back over wherever the user moved it since."""
+    backend, reducer, _ = await _make(
+        {"layouts": {"away": {"windows": [
+            {"match": {"app_id": "code"}, "geometry": "left-half", "monitor": "HDMI-9"}
+        ]}}},
+        tmp_path,
+    )
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    await reducer.activate_layout("away")
+    assert not reducer.can_revert
+
+
+async def test_revert_waits_for_a_running_activation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: revert read the note before the activation pass had stored it."""
+    import asyncio
+
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    real_set = backend.set_geometry
+
+    async def slow_set(*args: Any, **kwargs: Any) -> None:
+        await asyncio.sleep(0.01)  # the activation is mid-move
+        await real_set(*args, **kwargs)
+
+    monkeypatch.setattr(backend, "set_geometry", slow_set)
+    activation = asyncio.create_task(reducer.activate_layout("coding"))
+    await asyncio.sleep(0)
+    await reducer.revert_layout()
+    await activation
+    assert reducer.active_layout is None
+    assert not reducer.can_revert
+    assert (await backend.get_window("c")).geometry == Geometry(100, 100, 800, 600)
+
+
+async def test_revert_keeps_its_note_when_the_window_list_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perch.backend.base import BackendError
+
+    backend, reducer, _ = await _make(_CODE_LAYOUTS, tmp_path)
+    await reducer.start()
+    backend._spawn_window(_window("c", app_id="code"))
+    await reducer.activate_layout("coding")
+
+    async def broken() -> list[WindowInfo]:
+        raise BackendError("transport gone")
+
+    monkeypatch.setattr(backend, "list_windows", broken)
+    await reducer.revert_layout()
+    assert reducer.can_revert
+    assert reducer.active_layout is not None

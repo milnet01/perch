@@ -57,18 +57,27 @@ A layout entry whose `match` includes only `app_id = "firefox"` matches any Fire
 
 ### "Save current as layout"
 
-The tray's *Save current window arrangement as new layout* does:
+The tray's *Layouts → Save current as new layout…*:
 
-1. Snapshots every managed window's current geometry.
-2. Builds a `match = { app_id = … }` entry per window.
-3. Offers the user the generated TOML in a preview pane — they can edit match criteria and delete entries they don't want captured.
-4. On OK, writes the new layout block into `config.toml`.
+1. Lists the open windows Perch manages, leaving out dialogs and other secondary windows.
+2. Builds one entry per application, from the first of its windows (in the order the desktop lists them) that is on a monitor Perch knows, matched by `app_id` (`wm_class` when it has none). Two entries with one match would both go to the same window. A window with neither name is left out.
+3. Saves position and size as percentages of the monitor's work area, with `monitor` set to that output's name, so the layout survives a resolution change. A maximized window is saved as `maximized = true`; any other gets `maximized = false`, so applying the layout un-maximizes it. The virtual desktop is not saved.
+4. Opens Settings → Layouts and asks for a name. The new layout appears with its entries, unsaved: the user can edit an entry's match (for example, add a `title` to tell two windows of one app apart) and delete entries.
+5. OK or Apply writes it to `config.toml`; Cancel drops it.
+
+*Layouts → Manage layouts…* opens Settings → Layouts.
 
 ### Activating / deactivating
 
 - Activating a layout sets `state.active_layout = "<name>"` and applies it to the windows it covers (§Apply semantics). Rules and last-seen restore are not re-run.
-- Selecting "(none)" in the tray sets `active_layout = None` — *no windows are moved* (Perch doesn't try to invert the layout). If the user wants their windows "back to before", they use "Revert layout" which is only available within the same activation (held in RAM, dropped on Perch quit).
+- Selecting "(none)" in the tray sets `active_layout = None` — *no windows are moved* (Perch doesn't try to invert the layout). To put windows back, the user picks *Revert layout* (below).
 - Activating a different layout simply applies the new one on top; windows under the new layout's matches are moved, others are not touched.
+
+### Revert layout
+
+Activating a layout notes each window it moves as it was just before: position, size, monitor, desktop and maximized state. A window the layout could not place (its monitor is absent, or the desktop refused) is not noted. The note is held in RAM and lost when Perch quits. Activating another layout replaces it; a profile switching to a different default layout drops it; selecting "(none)" keeps it. A layout activated while Perch is paused moves nothing, so it leaves nothing to revert.
+
+*Layouts → Revert layout* is greyed out while there is no note. It waits for an activation still moving windows, then puts each noted window back, skips any closed since, clears the note, and switches the layout off (`active_layout = None`), so a window opened afterwards is not placed by it. If Perch cannot read the window list, nothing changes and the note is kept. It works while Perch is paused, as a snap does: the user is moving the windows, not Perch.
 
 ## Profiles
 
@@ -161,6 +170,7 @@ This allows one layout name ("coding") to mean different pixel-precise arrangeme
 ## Implementation pointers
 
 - [`src/perch/core/profiles.py`](../src/perch/core/profiles.py) — `Profile` and `ProfileOverride` dataclasses, `compute_topology_key(outputs)`, `parse_profiles(raw)` (validates duplicate names, duplicate topologies, malformed segment strings, and unknown keys in a profile or its overrides), and `select_profile(profiles, key)` (first-match-wins). `src/perch/config/schema.py::validate` delegates `[[profiles]]` parsing to this module.
-- [`src/perch/core/layouts.py`](../src/perch/core/layouts.py) — `Layout` / `LayoutEntry` dataclasses, `parse_layouts(raw)`. The engine emits an `ApplyActionDecision` per layout-matched window, taking the **last** entry that matches it (`engine.layout_entry_index`). The reducer's apply pass (`Reducer._evaluate_all_open_windows`) groups the windows whose decision came from the layout by that entry and keeps one per group, per §Apply semantics step 2.
+- [`src/perch/core/layouts.py`](../src/perch/core/layouts.py) — `Layout` / `LayoutEntry` dataclasses, `parse_layouts(raw)`, and `capture_entries(windows, outputs)` for §"Save current as layout" (`Reducer.capture_layout` feeds it the managed main windows). The engine emits an `ApplyActionDecision` per layout-matched window, taking the **last** entry that matches it (`engine.layout_entry_index`). The reducer's apply pass (`Reducer._evaluate_all_open_windows`) groups the windows whose decision came from the layout by that entry and keeps one per group, per §Apply semantics step 2.
+- `Reducer.activate_layout` records the windows its pass moves; `Reducer.revert_layout` puts them back (§Revert layout) and `Reducer.can_revert` tells the tray whether to enable the entry.
 - Entries skipped for an absent output are collected across one apply pass by `Reducer._evaluate_all_open_windows` and handed to the `notify_skipped` callback that the composition root wires to the tray balloon ([`src/perch/ui/status.py`](../src/perch/ui/status.py)). The pass is the unit — a lone window event logs and does not notify — and the reducer builds no user-facing string, so wording and translation stay in the UI.
 - Both sit above the rules engine and below the UI. They emit the same decision types the rules engine does, so the final "push to backend" code is one function either way.

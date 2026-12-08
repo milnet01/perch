@@ -107,61 +107,61 @@
 <context>
     <name>ConfigDialog</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3173"/>
+        <location filename="../src/perch/ui/dialog.py" line="3177"/>
         <source>Perch — Preferences</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3203"/>
+        <location filename="../src/perch/ui/dialog.py" line="3207"/>
         <source>Sections</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3252"/>
+        <location filename="../src/perch/ui/dialog.py" line="3256"/>
         <source>config.toml has an error, so Perch is not using it. What is shown here is the copy Perch is running on, and nothing can be saved from this window. Fix the file, or replace it from Import / Export, then reopen this window.
 
 {error}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3262"/>
+        <location filename="../src/perch/ui/dialog.py" line="3266"/>
         <source>Config error</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3423"/>
+        <location filename="../src/perch/ui/dialog.py" line="3436"/>
         <source>Perch — config.toml changed on disk</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3425"/>
+        <location filename="../src/perch/ui/dialog.py" line="3438"/>
         <source>config.toml has been edited since this window opened. Saving now replaces that file with what is shown here, and the other edit is lost.
 
 Cancel, then close and reopen this window to work from the current file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3495"/>
-        <location filename="../src/perch/ui/dialog.py" line="3506"/>
-        <location filename="../src/perch/ui/dialog.py" line="3528"/>
-        <location filename="../src/perch/ui/dialog.py" line="3547"/>
+        <location filename="../src/perch/ui/dialog.py" line="3508"/>
+        <location filename="../src/perch/ui/dialog.py" line="3519"/>
+        <location filename="../src/perch/ui/dialog.py" line="3541"/>
+        <location filename="../src/perch/ui/dialog.py" line="3560"/>
         <source>Perch — save failed</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3496"/>
+        <location filename="../src/perch/ui/dialog.py" line="3509"/>
         <source>{reason}
 
 Your changes were not saved.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3508"/>
+        <location filename="../src/perch/ui/dialog.py" line="3521"/>
         <source>Could not apply your changes to the config. See the log for details. Your changes were not saved.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3530"/>
+        <location filename="../src/perch/ui/dialog.py" line="3543"/>
         <source>These changes would leave config.toml invalid:
 
 {reason}
@@ -170,7 +170,7 @@ Your changes were not saved.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3549"/>
+        <location filename="../src/perch/ui/dialog.py" line="3562"/>
         <source>Could not write config.toml. See the log for details. Your changes were not saved.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -201,27 +201,27 @@ Your changes were not saved.</source>
 <context>
     <name>ExclusionsPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1307"/>
+        <location filename="../src/perch/ui/dialog.py" line="1306"/>
         <source>Exclusion patterns</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1310"/>
+        <location filename="../src/perch/ui/dialog.py" line="1309"/>
         <source>Windows matching any pattern are ignored by Perch. Use Delete or Backspace to remove the selected pattern, and Ctrl+Up or Ctrl+Down to move it.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1323"/>
+        <location filename="../src/perch/ui/dialog.py" line="1322"/>
         <source>Delete pattern</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1338"/>
+        <location filename="../src/perch/ui/dialog.py" line="1337"/>
         <source>Windows matching any of these patterns are ignored by Perch.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1361"/>
+        <location filename="../src/perch/ui/dialog.py" line="1360"/>
         <source>&lt;empty&gt;</source>
         <translation type="unfinished"></translation>
     </message>
@@ -229,43 +229,43 @@ Your changes were not saved.</source>
 <context>
     <name>GeneralPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="262"/>
+        <location filename="../src/perch/ui/dialog.py" line="261"/>
         <source>Start Perch at login</source>
         <extracomment>Emitted by &quot;Run setup wizard again…&quot;. :class:`ConfigDialog` owns what happens next; this page knows nothing of the wizard or the backend.</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="267"/>
+        <location filename="../src/perch/ui/dialog.py" line="266"/>
         <source>Restore remembered geometry when a window reopens</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="273"/>
+        <location filename="../src/perch/ui/dialog.py" line="272"/>
         <source>Show a notification when Perch restores a window</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="286"/>
+        <location filename="../src/perch/ui/dialog.py" line="285"/>
         <source>Run setup wizard again…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="294"/>
+        <location filename="../src/perch/ui/dialog.py" line="293"/>
         <source>Theme:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="320"/>
+        <location filename="../src/perch/ui/dialog.py" line="319"/>
         <source>Auto</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="321"/>
+        <location filename="../src/perch/ui/dialog.py" line="320"/>
         <source>Light</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="322"/>
+        <location filename="../src/perch/ui/dialog.py" line="321"/>
         <source>Dark</source>
         <translation type="unfinished"></translation>
     </message>
@@ -341,23 +341,23 @@ Your changes were not saved.</source>
 <context>
     <name>HotkeysPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2761"/>
+        <location filename="../src/perch/ui/dialog.py" line="2765"/>
         <source>This desktop does not let Perch register global hotkeys. Bind keys to Perch in the compositor&apos;s own settings instead.</source>
         <extracomment>&quot;Load suggested bindings&quot; on the Hotkeys page (docs/08-ui.md §Default bindings), in Qt&apos;s own spelling of each chord. Ctrl+Alt+Meta keeps clear of the keys desktops bind by default: KDE uses Meta+arrows for its own tiling, GNOME Ctrl+Alt+arrows for workspaces.</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2769"/>
+        <location filename="../src/perch/ui/dialog.py" line="2773"/>
         <source>New bindings take effect when you press OK or Apply.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2786"/>
+        <location filename="../src/perch/ui/dialog.py" line="2790"/>
         <source>Load suggested bindings</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2788"/>
+        <location filename="../src/perch/ui/dialog.py" line="2792"/>
         <source>Fill empty rows with a common set of keys. Nothing is saved until OK.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -365,117 +365,117 @@ Your changes were not saved.</source>
 <context>
     <name>ImportExportPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2867"/>
+        <location filename="../src/perch/ui/dialog.py" line="2871"/>
         <source>Export writes the current config.toml to a file of your choice. Import loads a file, validates it, and shows a diff before replacing your current config.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2874"/>
+        <location filename="../src/perch/ui/dialog.py" line="2878"/>
         <source>Export…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2875"/>
+        <location filename="../src/perch/ui/dialog.py" line="2879"/>
         <source>Import…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2886"/>
-        <location filename="../src/perch/ui/dialog.py" line="3082"/>
+        <location filename="../src/perch/ui/dialog.py" line="2890"/>
+        <location filename="../src/perch/ui/dialog.py" line="3086"/>
         <source>Pick a file with Import… to see what would change.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2894"/>
+        <location filename="../src/perch/ui/dialog.py" line="2898"/>
         <source>Dry-run diff appears here after you pick a file.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2896"/>
+        <location filename="../src/perch/ui/dialog.py" line="2900"/>
         <source>Import differences</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2901"/>
+        <location filename="../src/perch/ui/dialog.py" line="2905"/>
         <source>Confirm import</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2902"/>
+        <location filename="../src/perch/ui/dialog.py" line="2906"/>
         <source>Cancel</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2929"/>
+        <location filename="../src/perch/ui/dialog.py" line="2933"/>
         <source>Export config</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2931"/>
-        <location filename="../src/perch/ui/dialog.py" line="2963"/>
+        <location filename="../src/perch/ui/dialog.py" line="2935"/>
+        <location filename="../src/perch/ui/dialog.py" line="2967"/>
         <source>TOML files (*.toml);;All files (*)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2939"/>
-        <location filename="../src/perch/ui/dialog.py" line="2946"/>
+        <location filename="../src/perch/ui/dialog.py" line="2943"/>
+        <location filename="../src/perch/ui/dialog.py" line="2950"/>
         <source>Export failed</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2951"/>
+        <location filename="../src/perch/ui/dialog.py" line="2955"/>
         <source>Export complete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2952"/>
+        <location filename="../src/perch/ui/dialog.py" line="2956"/>
         <source>Wrote {target}.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2961"/>
+        <location filename="../src/perch/ui/dialog.py" line="2965"/>
         <source>Import config</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2973"/>
-        <location filename="../src/perch/ui/dialog.py" line="3051"/>
+        <location filename="../src/perch/ui/dialog.py" line="2977"/>
+        <location filename="../src/perch/ui/dialog.py" line="3055"/>
         <source>Import failed</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2989"/>
-        <location filename="../src/perch/ui/dialog.py" line="2996"/>
+        <location filename="../src/perch/ui/dialog.py" line="2993"/>
+        <location filename="../src/perch/ui/dialog.py" line="3000"/>
         <source>Invalid TOML</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2990"/>
+        <location filename="../src/perch/ui/dialog.py" line="2994"/>
         <source>Schema error: {err}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2997"/>
+        <location filename="../src/perch/ui/dialog.py" line="3001"/>
         <source>Parse error: {err}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3018"/>
+        <location filename="../src/perch/ui/dialog.py" line="3022"/>
         <source>(no differences — current file and import are identical)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3029"/>
+        <location filename="../src/perch/ui/dialog.py" line="3033"/>
         <source>Pending import: {source}. Click Confirm import to replace the current config, or Cancel to discard.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3057"/>
+        <location filename="../src/perch/ui/dialog.py" line="3061"/>
         <source>Import complete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="3059"/>
+        <location filename="../src/perch/ui/dialog.py" line="3063"/>
         <source>Imported from {source}. This dialog will close; reopen it to edit the new config.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -483,117 +483,122 @@ Your changes were not saved.</source>
 <context>
     <name>LayoutsPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1470"/>
-        <location filename="../src/perch/ui/dialog.py" line="1492"/>
+        <location filename="../src/perch/ui/dialog.py" line="1469"/>
+        <location filename="../src/perch/ui/dialog.py" line="1491"/>
         <source>Layouts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1472"/>
+        <location filename="../src/perch/ui/dialog.py" line="1471"/>
         <source>User-defined named layouts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1478"/>
-        <location filename="../src/perch/ui/dialog.py" line="1601"/>
+        <location filename="../src/perch/ui/dialog.py" line="1477"/>
+        <location filename="../src/perch/ui/dialog.py" line="1598"/>
         <source>Add layout</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1479"/>
+        <location filename="../src/perch/ui/dialog.py" line="1478"/>
         <source>Rename</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1480"/>
-        <location filename="../src/perch/ui/dialog.py" line="1521"/>
+        <location filename="../src/perch/ui/dialog.py" line="1479"/>
+        <location filename="../src/perch/ui/dialog.py" line="1520"/>
         <source>Delete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1499"/>
+        <location filename="../src/perch/ui/dialog.py" line="1498"/>
         <source>Short description of this layout (optional)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1504"/>
+        <location filename="../src/perch/ui/dialog.py" line="1503"/>
         <source>Layout entries</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1519"/>
+        <location filename="../src/perch/ui/dialog.py" line="1518"/>
         <source>Add entry</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1520"/>
+        <location filename="../src/perch/ui/dialog.py" line="1519"/>
         <source>Edit</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1522"/>
+        <location filename="../src/perch/ui/dialog.py" line="1521"/>
         <source>Move up</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1523"/>
+        <location filename="../src/perch/ui/dialog.py" line="1522"/>
         <source>Move down</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1539"/>
+        <location filename="../src/perch/ui/dialog.py" line="1538"/>
         <source>&amp;Description:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1543"/>
+        <location filename="../src/perch/ui/dialog.py" line="1542"/>
         <source>Entries:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1602"/>
+        <location filename="../src/perch/ui/dialog.py" line="1604"/>
+        <source>Save current as new layout</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/dialog.py" line="1607"/>
         <source>Layout name:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1610"/>
+        <location filename="../src/perch/ui/dialog.py" line="1614"/>
         <source>Invalid name</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1611"/>
+        <location filename="../src/perch/ui/dialog.py" line="1615"/>
         <source>Layout name must not be empty.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1617"/>
-        <location filename="../src/perch/ui/dialog.py" line="1645"/>
+        <location filename="../src/perch/ui/dialog.py" line="1621"/>
+        <location filename="../src/perch/ui/dialog.py" line="1649"/>
         <source>Duplicate name</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1618"/>
-        <location filename="../src/perch/ui/dialog.py" line="1646"/>
+        <location filename="../src/perch/ui/dialog.py" line="1622"/>
+        <location filename="../src/perch/ui/dialog.py" line="1650"/>
         <source>A layout with that name already exists.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1633"/>
+        <location filename="../src/perch/ui/dialog.py" line="1637"/>
         <source>Rename layout</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1634"/>
+        <location filename="../src/perch/ui/dialog.py" line="1638"/>
         <source>New name:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1689"/>
+        <location filename="../src/perch/ui/dialog.py" line="1693"/>
         <source>Delete layout</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1690"/>
+        <location filename="../src/perch/ui/dialog.py" line="1694"/>
         <source>Delete layout {name}?</source>
         <translation type="unfinished"></translation>
     </message>
@@ -684,118 +689,118 @@ Your changes were not saved.</source>
 <context>
     <name>ProfilesPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2001"/>
-        <location filename="../src/perch/ui/dialog.py" line="2016"/>
+        <location filename="../src/perch/ui/dialog.py" line="2005"/>
+        <location filename="../src/perch/ui/dialog.py" line="2020"/>
         <source>Profiles</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2005"/>
-        <location filename="../src/perch/ui/dialog.py" line="2212"/>
+        <location filename="../src/perch/ui/dialog.py" line="2009"/>
+        <location filename="../src/perch/ui/dialog.py" line="2216"/>
         <source>Add profile</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2006"/>
-        <location filename="../src/perch/ui/dialog.py" line="2058"/>
+        <location filename="../src/perch/ui/dialog.py" line="2010"/>
+        <location filename="../src/perch/ui/dialog.py" line="2062"/>
         <source>Delete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2022"/>
+        <location filename="../src/perch/ui/dialog.py" line="2026"/>
         <source>Profile name</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2027"/>
+        <location filename="../src/perch/ui/dialog.py" line="2031"/>
         <source>name:WxH@X,Y;name:WxH@X,Y (sorted, joined by ;)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2156"/>
+        <location filename="../src/perch/ui/dialog.py" line="2160"/>
         <source>&lt;none&gt;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2039"/>
+        <location filename="../src/perch/ui/dialog.py" line="2043"/>
         <source>Layout overrides</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2056"/>
+        <location filename="../src/perch/ui/dialog.py" line="2060"/>
         <source>Add override</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2057"/>
+        <location filename="../src/perch/ui/dialog.py" line="2061"/>
         <source>Edit</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2072"/>
+        <location filename="../src/perch/ui/dialog.py" line="2076"/>
         <source>Name:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2073"/>
+        <location filename="../src/perch/ui/dialog.py" line="2077"/>
         <source>Topology:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2075"/>
+        <location filename="../src/perch/ui/dialog.py" line="2079"/>
         <source>Default layout:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2080"/>
+        <location filename="../src/perch/ui/dialog.py" line="2084"/>
         <source>Per-layout overrides:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2100"/>
-        <location filename="../src/perch/ui/dialog.py" line="2206"/>
+        <location filename="../src/perch/ui/dialog.py" line="2104"/>
+        <location filename="../src/perch/ui/dialog.py" line="2210"/>
         <source>&lt;unnamed&gt;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2160"/>
+        <location filename="../src/perch/ui/dialog.py" line="2164"/>
         <source>{name} (missing)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2213"/>
+        <location filename="../src/perch/ui/dialog.py" line="2217"/>
         <source>Profile name:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2223"/>
-        <location filename="../src/perch/ui/dialog.py" line="2272"/>
+        <location filename="../src/perch/ui/dialog.py" line="2227"/>
+        <location filename="../src/perch/ui/dialog.py" line="2276"/>
         <source>Duplicate name</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2224"/>
-        <location filename="../src/perch/ui/dialog.py" line="2273"/>
+        <location filename="../src/perch/ui/dialog.py" line="2228"/>
+        <location filename="../src/perch/ui/dialog.py" line="2277"/>
         <source>A profile with that name already exists.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2241"/>
+        <location filename="../src/perch/ui/dialog.py" line="2245"/>
         <source>Delete profile</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2242"/>
+        <location filename="../src/perch/ui/dialog.py" line="2246"/>
         <source>Delete this profile?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2408"/>
+        <location filename="../src/perch/ui/dialog.py" line="2412"/>
         <source>A profile is missing a name. Fill in the Name field or delete the row before saving.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2415"/>
+        <location filename="../src/perch/ui/dialog.py" line="2419"/>
         <source>Profile {name!r} is missing a topology. Topology has the form &apos;name:WxH@X,Y;…&apos; — fill it in or delete the profile before saving.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -914,157 +919,157 @@ Your changes were not saved.</source>
 <context>
     <name>RulesPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="947"/>
+        <location filename="../src/perch/ui/dialog.py" line="946"/>
         <source>Rules table</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="973"/>
+        <location filename="../src/perch/ui/dialog.py" line="972"/>
         <source>Add rule…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="975"/>
+        <location filename="../src/perch/ui/dialog.py" line="974"/>
         <source>Edit…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="997"/>
+        <location filename="../src/perch/ui/dialog.py" line="996"/>
         <source>Dry run: show what rules would do, without moving windows</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1000"/>
+        <location filename="../src/perch/ui/dialog.py" line="999"/>
         <source>Rules trace</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1010"/>
+        <location filename="../src/perch/ui/dialog.py" line="1009"/>
         <source>Time</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1010"/>
+        <location filename="../src/perch/ui/dialog.py" line="1009"/>
         <source>Window</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1010"/>
+        <location filename="../src/perch/ui/dialog.py" line="1009"/>
         <source>Chosen by</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1010"/>
+        <location filename="../src/perch/ui/dialog.py" line="1009"/>
         <source>Decision</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1012"/>
+        <location filename="../src/perch/ui/dialog.py" line="1011"/>
         <source>Rules trace table</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1015"/>
+        <location filename="../src/perch/ui/dialog.py" line="1014"/>
         <source>The last {count} times Perch checked a window against the rules, newest first.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1028"/>
+        <location filename="../src/perch/ui/dialog.py" line="1027"/>
         <source>Dry run and the Rules trace work only while Perch is running.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1046"/>
+        <location filename="../src/perch/ui/dialog.py" line="1045"/>
         <source>Rules are evaluated top-to-bottom; first match wins. Drag a row, or use Move up and Move down, to change the order.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1147"/>
+        <location filename="../src/perch/ui/dialog.py" line="1146"/>
         <source>Hide rules trace</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1147"/>
+        <location filename="../src/perch/ui/dialog.py" line="1146"/>
         <source>Show rules trace</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1164"/>
+        <location filename="../src/perch/ui/dialog.py" line="1163"/>
         <source>{identity} — &quot;{title}&quot;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1178"/>
+        <location filename="../src/perch/ui/dialog.py" line="1177"/>
         <source>Would apply {action} (dry run)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1202"/>
+        <location filename="../src/perch/ui/dialog.py" line="1201"/>
         <source>Unnamed rule {number} in the saved file</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1176"/>
+        <location filename="../src/perch/ui/dialog.py" line="1175"/>
         <source>Not applied: Perch is paused</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="950"/>
+        <location filename="../src/perch/ui/dialog.py" line="949"/>
         <source>Rules in evaluation order. Press Enter or double-click a rule, or use Edit, to change it. Use Delete or Backspace to remove the selected rule, and Ctrl+Up or Ctrl+Down to move it.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1182"/>
+        <location filename="../src/perch/ui/dialog.py" line="1181"/>
         <source>Apply {action}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1184"/>
+        <location filename="../src/perch/ui/dialog.py" line="1183"/>
         <source>Last position</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1186"/>
+        <location filename="../src/perch/ui/dialog.py" line="1185"/>
         <source>Not restored: Perch is paused</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1188"/>
+        <location filename="../src/perch/ui/dialog.py" line="1187"/>
         <source>Restore last position</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1192"/>
+        <location filename="../src/perch/ui/dialog.py" line="1191"/>
         <source>Leave alone</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1205"/>
+        <location filename="../src/perch/ui/dialog.py" line="1204"/>
         <source>Rule: {name}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1207"/>
+        <location filename="../src/perch/ui/dialog.py" line="1206"/>
         <source>Layout: {name}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1209"/>
+        <location filename="../src/perch/ui/dialog.py" line="1208"/>
         <source>Never managed (system window)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1210"/>
+        <location filename="../src/perch/ui/dialog.py" line="1209"/>
         <source>Excluded</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1211"/>
+        <location filename="../src/perch/ui/dialog.py" line="1210"/>
         <source>Nothing matched</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="977"/>
+        <location filename="../src/perch/ui/dialog.py" line="976"/>
         <source>Delete rule</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1080,71 +1085,71 @@ Your changes were not saved.</source>
 <context>
     <name>WindowsPage</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="419"/>
+        <location filename="../src/perch/ui/dialog.py" line="418"/>
         <source>No backend attached; the Windows pane is inactive.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="436"/>
+        <location filename="../src/perch/ui/dialog.py" line="435"/>
         <source>Managed windows</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="439"/>
+        <location filename="../src/perch/ui/dialog.py" line="438"/>
         <source>Live list of windows Perch is tracking. Select a row and use the buttons below to save or forget the remembered geometry for that window&apos;s identity.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="459"/>
+        <location filename="../src/perch/ui/dialog.py" line="458"/>
         <source>Windows tracked by the active backend. Pick a preset below and click Apply preset to resize/reposition the selected window. Save as last-seen records the current geometry so Perch restores it on next open.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="471"/>
+        <location filename="../src/perch/ui/dialog.py" line="470"/>
         <source>Apply preset</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="476"/>
+        <location filename="../src/perch/ui/dialog.py" line="475"/>
         <source>&amp;Preset:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="482"/>
+        <location filename="../src/perch/ui/dialog.py" line="481"/>
         <source>Save as last-seen</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="483"/>
+        <location filename="../src/perch/ui/dialog.py" line="482"/>
         <source>Forget last-seen</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="642"/>
+        <location filename="../src/perch/ui/dialog.py" line="641"/>
         <source>{name} (snap)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="675"/>
-        <location filename="../src/perch/ui/dialog.py" line="691"/>
-        <location filename="../src/perch/ui/dialog.py" line="700"/>
-        <location filename="../src/perch/ui/dialog.py" line="707"/>
-        <location filename="../src/perch/ui/dialog.py" line="719"/>
+        <location filename="../src/perch/ui/dialog.py" line="674"/>
+        <location filename="../src/perch/ui/dialog.py" line="690"/>
+        <location filename="../src/perch/ui/dialog.py" line="699"/>
+        <location filename="../src/perch/ui/dialog.py" line="706"/>
+        <location filename="../src/perch/ui/dialog.py" line="718"/>
         <source>Apply preset failed</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="677"/>
+        <location filename="../src/perch/ui/dialog.py" line="676"/>
         <source>Could not read outputs: {err}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="708"/>
+        <location filename="../src/perch/ui/dialog.py" line="707"/>
         <source>Preset resolved to an empty placement.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="721"/>
+        <location filename="../src/perch/ui/dialog.py" line="720"/>
         <source>Backend rejected set_geometry: {err}</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1216,47 +1221,47 @@ Your changes were not saved.</source>
 <context>
     <name>_OverrideEditorDialog</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2594"/>
+        <location filename="../src/perch/ui/dialog.py" line="2598"/>
         <source>Edit override</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2596"/>
+        <location filename="../src/perch/ui/dialog.py" line="2600"/>
         <source>Add override</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2616"/>
+        <location filename="../src/perch/ui/dialog.py" line="2620"/>
         <source>Override entries</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2632"/>
+        <location filename="../src/perch/ui/dialog.py" line="2636"/>
         <source>Add entry</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2633"/>
+        <location filename="../src/perch/ui/dialog.py" line="2637"/>
         <source>Edit</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2634"/>
+        <location filename="../src/perch/ui/dialog.py" line="2638"/>
         <source>Delete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2658"/>
+        <location filename="../src/perch/ui/dialog.py" line="2662"/>
         <source>Add a layout on the Layouts page first.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2662"/>
+        <location filename="../src/perch/ui/dialog.py" line="2666"/>
         <source>Layout:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2666"/>
+        <location filename="../src/perch/ui/dialog.py" line="2670"/>
         <source>Override entries:</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1277,22 +1282,22 @@ Your changes were not saved.</source>
 <context>
     <name>parent</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="894"/>
+        <location filename="../src/perch/ui/dialog.py" line="893"/>
         <source>Move up</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="895"/>
+        <location filename="../src/perch/ui/dialog.py" line="894"/>
         <source>Move down</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="896"/>
+        <location filename="../src/perch/ui/dialog.py" line="895"/>
         <source>Ctrl+Up</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="897"/>
+        <location filename="../src/perch/ui/dialog.py" line="896"/>
         <source>Ctrl+Down</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1300,38 +1305,38 @@ Your changes were not saved.</source>
 <context>
     <name>perch.app</name>
     <message>
-        <location filename="../src/perch/app.py" line="104"/>
+        <location filename="../src/perch/app.py" line="107"/>
         <source>Perch — tray icon unavailable</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="111"/>
+        <location filename="../src/perch/app.py" line="114"/>
         <source>Perch will continue running in the background; the config dialog is still reachable from &lt;code&gt;perch --settings&lt;/code&gt;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="339"/>
+        <location filename="../src/perch/app.py" line="354"/>
         <source>About Perch</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="344"/>
+        <location filename="../src/perch/app.py" line="359"/>
         <source>&lt;h3&gt;Perch {version}&lt;/h3&gt;&lt;p&gt;Persistent, compositor-aware window geometry manager for Linux desktops.&lt;/p&gt;&lt;p&gt;License: GPL-3.0-or-later&lt;br&gt;Home: &lt;a href=&quot;https://github.com/milnet01/perch&quot;&gt;github.com/milnet01/perch&lt;/a&gt;&lt;/p&gt;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="374"/>
+        <location filename="../src/perch/app.py" line="400"/>
         <source>Snap window: {name}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="638"/>
+        <location filename="../src/perch/app.py" line="666"/>
         <source>This window has no application name, so Perch cannot exclude it.</source>
         <extracomment>Quiet period before the tray&apos;s Windows menu is rebuilt. A terminal or a browser can retitle itself many times a second; one rebuild per burst.</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="657"/>
+        <location filename="../src/perch/app.py" line="685"/>
         <source>Could not exclude {app}: {reason}
 Fix config.toml, or use Settings → Exclusions.</source>
         <translation type="unfinished"></translation>
@@ -1378,22 +1383,22 @@ Fix config.toml, or use Settings → Exclusions.</source>
 <context>
     <name>perch.ui.dialog</name>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1950"/>
+        <location filename="../src/perch/ui/dialog.py" line="1954"/>
         <source>Match</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="1951"/>
+        <location filename="../src/perch/ui/dialog.py" line="1955"/>
         <source>Apply</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2557"/>
+        <location filename="../src/perch/ui/dialog.py" line="2561"/>
         <source>Layout</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/dialog.py" line="2558"/>
+        <location filename="../src/perch/ui/dialog.py" line="2562"/>
         <source>Entries</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1488,173 +1493,189 @@ Fix config.toml, or use Settings → Exclusions.</source>
 <context>
     <name>perch.ui.tray</name>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="95"/>
+        <location filename="../src/perch/ui/tray.py" line="99"/>
         <source>idle</source>
+        <extracomment>&quot;Revert layout&quot; has windows to put back (Reducer.can_revert).</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="98"/>
+        <location filename="../src/perch/ui/tray.py" line="102"/>
         <source>no layout</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="101"/>
+        <location filename="../src/perch/ui/tray.py" line="105"/>
         <source>Perch — {profile} / {layout}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="118"/>
+        <location filename="../src/perch/ui/tray.py" line="122"/>
         <source>Perch — no compatible compositor detected</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="122"/>
+        <location filename="../src/perch/ui/tray.py" line="126"/>
         <source>Perch — backend disconnected</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="126"/>
+        <location filename="../src/perch/ui/tray.py" line="130"/>
         <source>Perch — install the GNOME Shell extension to enable window management</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="141"/>
+        <location filename="../src/perch/ui/tray.py" line="145"/>
         <source>Maximize on this monitor</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="142"/>
+        <location filename="../src/perch/ui/tray.py" line="146"/>
         <source>Left half</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="143"/>
+        <location filename="../src/perch/ui/tray.py" line="147"/>
         <source>Right half</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="144"/>
+        <location filename="../src/perch/ui/tray.py" line="148"/>
         <source>Top-left quarter</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="145"/>
+        <location filename="../src/perch/ui/tray.py" line="149"/>
         <source>Top-right quarter</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="146"/>
+        <location filename="../src/perch/ui/tray.py" line="150"/>
         <source>Bottom-left quarter</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="147"/>
+        <location filename="../src/perch/ui/tray.py" line="151"/>
         <source>Bottom-right quarter</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="151"/>
+        <location filename="../src/perch/ui/tray.py" line="155"/>
         <source>Centre (keep size)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="152"/>
+        <location filename="../src/perch/ui/tray.py" line="156"/>
         <source>Centre (60%)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="169"/>
+        <location filename="../src/perch/ui/tray.py" line="173"/>
         <source>unknown app</source>
         <extracomment>The most windows the Windows submenu lists; the rest are a click away in Settings → Windows. A menu taller than the screen scrolls awkwardly. Longer titles are cut, so one browser tab cannot make the menu screen-wide.</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="185"/>
+        <location filename="../src/perch/ui/tray.py" line="189"/>
         <source>{app} — &quot;{title}&quot;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="218"/>
+        <location filename="../src/perch/ui/tray.py" line="222"/>
         <source>Windows</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="226"/>
+        <location filename="../src/perch/ui/tray.py" line="230"/>
         <source>(no windows)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="196"/>
+        <location filename="../src/perch/ui/tray.py" line="200"/>
         <source>Forget this window</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="205"/>
+        <location filename="../src/perch/ui/tray.py" line="209"/>
         <source>Exclude this window from Perch</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="235"/>
+        <location filename="../src/perch/ui/tray.py" line="239"/>
         <source>Show in settings</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="246"/>
+        <location filename="../src/perch/ui/tray.py" line="250"/>
         <source>{count} more — show all in settings…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="313"/>
+        <location filename="../src/perch/ui/tray.py" line="266"/>
+        <source>Revert layout</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/tray.py" line="273"/>
+        <source>Save current as new layout…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/tray.py" line="279"/>
+        <source>Manage layouts…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/tray.py" line="344"/>
         <source>Layouts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="320"/>
+        <location filename="../src/perch/ui/tray.py" line="351"/>
         <source>(none)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="341"/>
+        <location filename="../src/perch/ui/tray.py" line="373"/>
         <source>Snap focused window</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="371"/>
+        <location filename="../src/perch/ui/tray.py" line="403"/>
         <source>Pause Perch</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="380"/>
+        <location filename="../src/perch/ui/tray.py" line="412"/>
         <source>Reapply rules now</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="390"/>
+        <location filename="../src/perch/ui/tray.py" line="422"/>
         <source>Configure Perch…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="396"/>
+        <location filename="../src/perch/ui/tray.py" line="428"/>
         <source>Open config folder</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="406"/>
+        <location filename="../src/perch/ui/tray.py" line="438"/>
         <source>Donate</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="417"/>
+        <location filename="../src/perch/ui/tray.py" line="449"/>
         <source>Report an issue</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="424"/>
+        <location filename="../src/perch/ui/tray.py" line="456"/>
         <source>About Perch</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/tray.py" line="430"/>
+        <location filename="../src/perch/ui/tray.py" line="462"/>
         <source>Quit Perch</source>
         <translation type="unfinished"></translation>
     </message>

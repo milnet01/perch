@@ -22,7 +22,13 @@ from perch import app as perch_app
 from perch import autostart, hostenv
 from perch.backend import BackendError
 from perch.backend.mock import MockBackend
-from perch.backend.types import Geometry, WindowInfo, WindowState, WindowType
+from perch.backend.types import (
+    Geometry,
+    OutputInfo,
+    WindowInfo,
+    WindowState,
+    WindowType,
+)
 from perch.config import Config, load_or_create
 from perch.core.layouts import Layout
 from perch.core.reducer import Reducer
@@ -31,6 +37,8 @@ from perch.ui.intents import (
     ExcludeWindow,
     ForgetWindow,
     OpenConfigFolder,
+    RevertLayout,
+    SaveCurrentLayout,
     ShowWindowInSettings,
     TogglePause,
 )
@@ -663,3 +671,95 @@ def test_excluding_a_nameless_window_tells_the_user(
     exclude(replace(_app_window("w1", ""), wm_class=""))
     assert len(told) == 1 and applied == []
     assert path.read_text(encoding="utf-8") == text
+
+
+# ── PERC-0109 / PERC-0110: Save current as new layout, Revert layout ───────
+
+
+def _desk_output() -> OutputInfo:
+    return OutputInfo(
+        name="DP-1",
+        geometry=Geometry(0, 0, 1600, 1200),
+        work_area=Geometry(0, 0, 1600, 1200),
+        scale=1.0,
+        refresh_mhz=60000,
+        is_primary=True,
+        is_connected=True,
+    )
+
+
+async def test_save_current_layout_opens_settings_with_the_windows_captured(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    del qtbot, xdg_env
+    from perch.core.layouts import LayoutEntry
+
+    class Dialog(_FakeDialog):
+        made: ClassVar[list[Dialog]] = []
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.captured: list[tuple[LayoutEntry, ...]] = []
+            self.inside: list[bool] = []
+            Dialog.made.append(self)
+
+        def capture_layout(self, entries: tuple[LayoutEntry, ...]) -> None:
+            # Its name prompt runs a nested event loop: never inside a task
+            # step of the capture (perch.ui.modal explains why).
+            task = asyncio.current_task()
+            self.inside.append(
+                task is not None and task.get_coro().__name__ == "_save_current_layout"  # type: ignore[union-attr]
+            )
+            self.captured.append(entries)
+
+    monkeypatch.setattr(perch_app, "ConfigDialog", Dialog)
+    backend = MockBackend()
+    backend._add_output(_desk_output())
+    backend._spawn_window(_app_window("w1", "kate"))
+
+    async def drive(controller: TrayController) -> None:
+        controller.emit_intent(SaveCurrentLayout())
+        assert await _wait_for(lambda: bool(Dialog.made) and bool(Dialog.made[0].captured))
+
+    await _run_main(monkeypatch, controllers, drive, config=_config(), backend=backend)
+    (entries,) = Dialog.made[0].captured
+    assert [e.match.app_id for e in entries] == ["kate"]
+    assert Dialog.made[0].inside == [False]
+
+
+async def test_revert_layout_from_the_tray_puts_the_window_back(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    del qtbot, xdg_env
+    from perch.config.schema import validate
+
+    config = replace(
+        _config(),
+        layouts=validate(
+            {"layouts": {"full": {"windows": [
+                {"match": {"app_id": "kate"}, "geometry": "maximize", "monitor": "DP-1"}
+            ]}}}
+        ).layouts,
+    )
+    backend = MockBackend()
+    backend._add_output(_desk_output())
+    backend._spawn_window(_app_window("w1", "kate"))
+
+    async def drive(controller: TrayController) -> None:
+        controller.emit_intent(ActivateLayout("full"))
+        assert await _wait_for(lambda: controller.state.can_revert)
+        assert (await backend.get_window("w1")).geometry == Geometry(0, 0, 1600, 1200)
+        controller.emit_intent(RevertLayout())
+        assert await _wait_for(
+            lambda: not controller.state.can_revert
+            and controller.state.active_layout is None
+        )
+        assert (await backend.get_window("w1")).geometry == Geometry(0, 0, 400, 300)
+
+    await _run_main(monkeypatch, controllers, drive, config=config, backend=backend)

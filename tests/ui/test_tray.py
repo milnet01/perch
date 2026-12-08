@@ -25,6 +25,8 @@ from perch.ui.intents import (
     OpenUrl,
     Quit,
     ReapplyRules,
+    RevertLayout,
+    SaveCurrentLayout,
     ShowAbout,
     ShowWindowInSettings,
     SnapFocused,
@@ -134,7 +136,16 @@ def test_layouts_submenu_lists_available_layouts_with_active_checked(
 
     layouts = _submenu(menu, "Layouts")
     sub_texts = [a.text() for a in layouts.actions()]
-    assert sub_texts == ["(none)", "coding", "writing", "media"]
+    assert sub_texts == [
+        "(none)",
+        "coding",
+        "writing",
+        "media",
+        "",
+        "Revert layout",
+        "Save current as new layout…",
+        "Manage layouts…",
+    ]
 
     active = next(a for a in layouts.actions() if a.text() == "coding")
     assert active.isCheckable()
@@ -452,7 +463,7 @@ def test_ampersands_in_names_are_shown_literally(qtbot: QtBot) -> None:
     controller = TrayController(state)
     menu = build_tray_menu(state, controller)
     assert "P&&Q" in menu.actions()[0].text()
-    assert [a.text() for a in _layouts_submenu(menu).actions()][1:] == ["R&&D"]
+    assert [a.text() for a in _layouts_submenu(menu).actions()][1:2] == ["R&&D"]
     snap_texts = [
         a.text() for action in menu.actions() if isinstance(sub := action.menu(), QMenu)
         for a in sub.actions()
@@ -574,3 +585,43 @@ def test_control_characters_in_names_become_spaces(qtbot: QtBot) -> None:
     """Review C7: a tab or newline in a title must not reach a menu label."""
     windows, _, _menu = _windows_menu(qtbot, _win("w1", "app\x07", "a\tb\nc\r"))
     assert _window_menus(windows)[0].title() == 'app  — "a b c "'
+
+
+# ── PERC-0109 / PERC-0110: Save, Manage and Revert in the Layouts menu ────
+
+
+def test_save_current_layout_emits_its_intent(qtbot: QtBot) -> None:
+    controller = TrayController(_empty_state())
+    menu = build_tray_menu(controller.state, controller)
+    qtbot.addWidget(menu)
+    with qtbot.waitSignal(controller.intent, timeout=500) as blocker:
+        _trigger_sub(menu, "Layouts", "Save current as new layout…")
+    assert isinstance(blocker.args[0], SaveCurrentLayout)
+
+
+def test_manage_layouts_opens_settings_on_layouts(qtbot: QtBot) -> None:
+    controller = TrayController(_empty_state())
+    menu = build_tray_menu(controller.state, controller)
+    qtbot.addWidget(menu)
+    with qtbot.waitSignal(controller.intent, timeout=500) as blocker:
+        _trigger_sub(menu, "Layouts", "Manage layouts…")
+    assert blocker.args[0] == OpenConfigDialog("layouts")
+
+
+def test_revert_layout_is_greyed_out_until_there_is_something_to_revert(
+    qtbot: QtBot,
+) -> None:
+    controller = TrayController(_empty_state())
+    menu = build_tray_menu(controller.state, controller)
+    qtbot.addWidget(menu)
+    revert = next(
+        a for a in _submenu(menu, "Layouts").actions() if a.text() == "Revert layout"
+    )
+    assert not revert.isEnabled()
+
+    controller = TrayController(replace(_empty_state(), can_revert=True))
+    menu = build_tray_menu(controller.state, controller)
+    qtbot.addWidget(menu)
+    with qtbot.waitSignal(controller.intent, timeout=500) as blocker:
+        _trigger_sub(menu, "Layouts", "Revert layout")
+    assert isinstance(blocker.args[0], RevertLayout)

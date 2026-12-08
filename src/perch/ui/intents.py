@@ -26,6 +26,19 @@ class ActivateLayout:
 
 
 @dataclass(frozen=True, slots=True)
+class SaveCurrentLayout:
+    """Capture the open windows as a new layout and open Settings → Layouts
+    with it filled in (``docs/09-layouts-profiles.md`` §"Save current as
+    layout")."""
+
+
+@dataclass(frozen=True, slots=True)
+class RevertLayout:
+    """Put back the windows the last layout activation moved, and switch the
+    layout off (``docs/09-layouts-profiles.md`` §Revert layout)."""
+
+
+@dataclass(frozen=True, slots=True)
 class SnapFocused:
     """Apply a snap preset (builtin or user-defined) to the focused window."""
 
@@ -106,6 +119,8 @@ class Quit:
 
 Intent = (
     ActivateLayout
+    | SaveCurrentLayout
+    | RevertLayout
     | SnapFocused
     | TogglePause
     | ReapplyRules

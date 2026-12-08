@@ -49,7 +49,6 @@ from perch.config.schema import Config
 from .engine import (
     ApplyActionDecision,
     Decision,
-    Ignore,
     RestoreLastSeen,
     TriggerEvent,
     evaluate,
@@ -57,7 +56,7 @@ from .engine import (
 )
 from .exclusions import is_builtin_excluded, is_main_window, is_user_excluded
 from .identity import UNKNOWN_IDENTITY, compute_identity
-from .layouts import Layout
+from .layouts import Layout, LayoutEntry, capture_entries
 from .profiles import (
     Profile,
     compute_topology_key,
@@ -164,6 +163,10 @@ class Reducer:
         # window_changed does not re-apply the same one (docs/07 §Reactive
         # evaluation). Kept until the window closes.
         self._applied_source: dict[WindowId, str] = {}
+        # "Revert layout" (docs/09 §Revert layout): each window
+        # the last layout activation moved, as it was just before the move. Held in
+        # RAM only; None when there is nothing to revert.
+        self._revert_to: dict[WindowId, WindowInfo] | None = None
         self._topology_task: asyncio.Task[None] | None = None
 
         # One apply pass at a time (docs/01 §Failure modes).
@@ -257,11 +260,11 @@ class Reducer:
     # ── Managed windows (the tray's Windows menu) ──────────────────────────
     def managed_windows(self) -> tuple[WindowInfo, ...]:
         """The open windows Perch manages: every one no exclusion covers."""
-        return tuple(
-            w
-            for w in self._windows.values()
-            if not is_builtin_excluded(w)
-            and not is_user_excluded(w, self.config.exclusions)
+        return tuple(w for w in self._windows.values() if self._is_managed(w))
+
+    def _is_managed(self, window: WindowInfo) -> bool:
+        return not is_builtin_excluded(window) and not is_user_excluded(
+            window, self.config.exclusions
         )
 
     def _track(self, info: WindowInfo, *, notify: bool = True) -> bool:
@@ -460,9 +463,9 @@ class Reducer:
 
         Per ``docs/09-layouts-profiles.md`` §Activating / deactivating,
         activation moves only the windows the layout places: rules and
-        last-seen restore are not re-run. Deactivating moves nothing — moving
-        windows back would be a "Revert layout" action held in RAM, which
-        Perch does not implement.
+        last-seen restore are not re-run. Each window it moves is noted as it
+        was, for :meth:`revert_layout`; a later activation replaces the
+        note. Deactivating moves nothing and keeps the note.
         """
         if name is None:
             self.active_layout = None
@@ -474,7 +477,72 @@ class Reducer:
         self._recompute_effective_layout()
         self._save_active()
         if name is not None:
-            await self._evaluate_all_open_windows(only_source=f"layout:{name}")
+            before: dict[WindowId, WindowInfo] = {}
+            try:
+                await self._evaluate_all_open_windows(
+                    only_source=f"layout:{name}", before=before
+                )
+            finally:
+                self._revert_to = before or None
+                self._report_active()
+
+    @property
+    def can_revert(self) -> bool:
+        """Whether "Revert layout" has windows to put back."""
+        return self._revert_to is not None
+
+    async def revert_layout(self) -> None:
+        """Put back the windows the last layout activation moved, and switch
+        the layout off (docs/09 §Revert layout).
+
+        A window closed since is skipped. Runs while paused too: like a
+        snap, it is the user moving windows, not Perch. Waits for a running
+        apply pass, so an activation still moving windows is noted first.
+        When the window list cannot be read, nothing changes.
+        """
+        async with self._pass_lock:
+            try:
+                windows = await self.backend.list_windows()
+            except BackendError as exc:
+                log.warning("revert layout: could not list windows: %s", exc)
+                return
+            before, self._revert_to = self._revert_to, None
+            self.active_layout = None
+            self._recompute_effective_layout()
+            self._save_active()
+            for window in windows:
+                old = (before or {}).get(window.id)
+                if old is None:
+                    continue
+                try:
+                    await self._put_back(window, old)
+                except BackendError as exc:
+                    log.warning("revert layout: %s not put back: %s", window.id, exc)
+
+    async def _put_back(self, window: WindowInfo, old: WindowInfo) -> None:
+        was_maximized = old.state is WindowState.MAXIMIZED
+        if window.state is WindowState.MAXIMIZED:
+            if was_maximized and window.monitor == old.monitor:
+                return
+            await self._set_state_safe(window, WindowState.NORMAL)
+        # A desktop only when it changed, so a backend that cannot set one
+        # still restores the rest (as in _apply_action).
+        desktop = old.desktop if old.desktop != window.desktop else None
+        await self._set_geometry_safe(window, old.geometry, old.monitor, desktop)
+        if was_maximized:
+            await self._set_state_safe(
+                window, WindowState.MAXIMIZED, fallback_monitor=old.monitor
+            )
+
+    async def capture_layout(self) -> tuple[LayoutEntry, ...]:
+        """Entries for "Save current as new layout…": the open main windows
+        Perch manages, where they are now (docs/09 §"Save current as layout")."""
+        windows = [
+            w
+            for w in await self.backend.list_windows()
+            if self._is_managed(w) and is_main_window(w)
+        ]
+        return capture_entries(windows, self._outputs.values())
 
     async def reapply(self) -> None:
         """Re-evaluate every open window under the current profile + layout.
@@ -487,7 +555,11 @@ class Reducer:
         """
         await self._evaluate_all_open_windows()
 
-    async def _evaluate_all_open_windows(self, only_source: str | None = None) -> None:
+    async def _evaluate_all_open_windows(
+        self,
+        only_source: str | None = None,
+        before: dict[WindowId, WindowInfo] | None = None,
+    ) -> None:
         """Re-evaluate every open window as one apply pass.
 
         The pass is the unit ``docs/09-layouts-profiles.md`` §Apply
@@ -495,13 +567,16 @@ class Reducer:
         are listed in a single notification at the end, rather than one
         per window. Passes run one at a time; a pass cancelled mid-way (a
         monitor change) releases the next. With ``only_source``, only
-        decisions from that source are carried out.
+        decisions from that source are carried out. With ``before``, each
+        window about to be moved is recorded there as it was.
         """
         async with self._pass_lock:
             skipped: list[str] = []
             self._closed_in_pass = set()
             try:
-                await self._run_pass(only_source, skipped, self._closed_in_pass)
+                await self._run_pass(
+                    only_source, skipped, self._closed_in_pass, before
+                )
             finally:
                 self._closed_in_pass = None
                 self._pass_first_of_app = None
@@ -509,7 +584,11 @@ class Reducer:
             self.notify_skipped(skipped)
 
     async def _run_pass(
-        self, only_source: str | None, skipped: list[str], closed: set[WindowId]
+        self,
+        only_source: str | None,
+        skipped: list[str],
+        closed: set[WindowId],
+        before: dict[WindowId, WindowInfo] | None = None,
     ) -> None:
         windows = [w for w in await self.backend.list_windows() if w.id not in closed]
         # One tray update for the whole list, not one per window.
@@ -543,9 +622,11 @@ class Reducer:
                 # hand the entry to this window on top of the winner.
                 log.debug("layout: %s left alone, entry taken", window.id)
             else:
-                await self._execute(
+                moved = await self._execute(
                     window, compute_identity(window), decision, skipped
                 )
+                if moved and before is not None:
+                    before.setdefault(window.id, window)
             self._note_applied(window.id, decision)
 
     async def _layout_entry_losers(
@@ -595,8 +676,7 @@ class Reducer:
         """
         self.paused = not self.paused
         log.info("pause %s", "enabled" if self.paused else "disabled")
-        if self.on_active_changed is not None:
-            self.on_active_changed(self)
+        self._report_active()
         return self.paused
 
     # ── Profile default layout ────────────────────────────────────────────
@@ -623,6 +703,9 @@ class Reducer:
                 self.active_profile.name, name,
             )
             return
+        if self.active_layout is None or self.active_layout.name != name:
+            # The note describes windows before a layout now replaced.
+            self._revert_to = None
         self.active_layout = layout
 
     # ── Config reload ──────────────────────────────────────────────────────
@@ -653,6 +736,9 @@ class Reducer:
             profile=self.active_profile.name if self.active_profile else None,
             layout=self.active_layout.name if self.active_layout else None,
         )
+        self._report_active()
+
+    def _report_active(self) -> None:
         if self.on_active_changed is not None:
             self.on_active_changed(self)
 
@@ -679,33 +765,33 @@ class Reducer:
         identity: str,
         decision: Decision,
         skipped: list[str] | None = None,
-    ) -> None:
+    ) -> bool:
+        """Carry out ``decision``; return whether a backend call moved or
+        resized the window (Revert layout notes only those)."""
         if self.paused:
             # "Pause Perch" panic toggle — suppress every placement
             # decision (rules, layouts, last-seen restore) so no window is
             # moved automatically. Manual snap bypasses the reducer, so it
             # stays live. See docs/08-ui.md §Menu structure.
             log.debug("placement suppressed (paused): %s", identity)
-            return
+            return False
         if self._held_by_dry_run(decision):
             assert isinstance(decision, ApplyActionDecision)
             log.info("dry run: %s would apply to %s", decision.source, identity)
-            return
-        if isinstance(decision, Ignore):
-            return
+            return False
         if isinstance(decision, RestoreLastSeen):
-            await self._restore_last_seen(window, identity)
-            return
+            return await self._restore_last_seen(window, identity)
         if isinstance(decision, ApplyActionDecision):
-            await self._apply_action(window, identity, decision, skipped)
+            return await self._apply_action(window, identity, decision, skipped)
+        return False  # Ignore
 
     async def _restore_last_seen(
         self, window: WindowInfo, identity: str
-    ) -> None:
+    ) -> bool:
         record = self.state_store.get_last_seen(identity)
         if record is None:
-            return
-        await self._set_geometry_safe(
+            return False
+        return await self._set_geometry_safe(
             window, record.geometry, record.monitor, record.desktop
         )
 
@@ -715,7 +801,7 @@ class Reducer:
         identity: str,
         decision: ApplyActionDecision,
         skipped: list[str] | None = None,
-    ) -> None:
+    ) -> bool:
         """``skipped`` collects layout entries skipped for an absent output
         (the apply pass's list); a lone window event passes none."""
         action, source = decision.action, decision.source
@@ -735,35 +821,37 @@ class Reducer:
             log.warning("resolve failed for %s: %s", identity, exc)
             if skipped is not None and decision.from_layout:
                 skipped.append(f"{identity}: {exc}")
-            return
+            return False
 
         target_monitor = placement.monitor or window.monitor
         # docs/07 §Apply order step 2: a desktop only when the rule sets one,
         # so a backend without can_set_desktop still places the window.
         target_desktop = placement.desktop
 
+        moved = False
         if placement.unmaximize_first:
-            await self._set_state_safe(window, WindowState.NORMAL)
+            moved |= await self._set_state_safe(window, WindowState.NORMAL)
 
         if placement.geometry is not None:
-            await self._set_geometry_safe(
+            moved |= await self._set_geometry_safe(
                 window, placement.geometry, target_monitor, target_desktop
             )
         elif placement.monitor is not None or placement.desktop is not None:
             # Monitor / desktop moves without a geometry: pass through the
             # window's current geometry so the backend has something to place.
-            await self._set_geometry_safe(
+            moved |= await self._set_geometry_safe(
                 window, window.geometry, target_monitor, target_desktop
             )
 
         if placement.maximized is True:
-            await self._set_state_safe(
+            moved |= await self._set_state_safe(
                 window,
                 WindowState.MAXIMIZED,
                 fallback_monitor=target_monitor,
                 fallback_desktop=target_desktop,
                 source=source,
             )
+        return moved
 
     # ── Backend wrappers with fallback ─────────────────────────────────────
     async def _set_geometry_safe(
@@ -772,7 +860,9 @@ class Reducer:
         geometry: Geometry,
         monitor: OutputName,
         desktop: DesktopIndex | None,
-    ) -> None:
+    ) -> bool:
+        """Place ``window``; False when the backend refused or the window or
+        output is gone."""
         self._expected_geometry[window.id] = geometry
         try:
             await self.backend.set_geometry(
@@ -781,23 +871,24 @@ class Reducer:
         except UnknownWindow:
             # Raced with a close event — discard the expectation and move on.
             self._expected_geometry.pop(window.id, None)
-            return
+            return False
         except UnknownOutput as exc:
             log.warning(
                 "set_geometry: %s (window=%s); skipping placement", exc, window.id
             )
             self._expected_geometry.pop(window.id, None)
-            return
+            return False
         except BackendUnsupported as exc:
             log.warning(
                 "set_geometry: backend rejected request (%s); skipping", exc
             )
             self._expected_geometry.pop(window.id, None)
-            return
+            return False
 
         self._remember(
             window, geometry, monitor, desktop if desktop is not None else window.desktop
         )
+        return True
 
     async def _set_state_safe(
         self,
@@ -807,7 +898,8 @@ class Reducer:
         fallback_monitor: OutputName | None = None,
         fallback_desktop: DesktopIndex | None = None,
         source: str | None = None,
-    ) -> None:
+    ) -> bool:
+        """Set ``state``; False when nothing changed."""
         try:
             await self.backend.set_state(window.id, state)
         except BackendUnsupported as exc:
@@ -829,13 +921,15 @@ class Reducer:
                 )
                 output = self._outputs.get(monitor)
                 if output is not None:
-                    await self._set_geometry_safe(
+                    return await self._set_geometry_safe(
                         window, output.work_area, monitor, desktop
                     )
-                return
+                return False
             log.warning("set_state failed: %s", exc)
+            return False
         except UnknownWindow:
-            return
+            return False
+        return True
 
     # ── state.json writes ──────────────────────────────────────────────────
     def _remember(

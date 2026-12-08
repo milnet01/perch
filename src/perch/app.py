@@ -50,13 +50,14 @@ from .config.writer import load_document, write_document
 from .core.actions import ApplyAction, PresetGeometry
 from .core.exclusions import exclusion_for_window
 from .core.hotkeys import SnapHotkeys
+from .core.layouts import LayoutEntry
 from .core.reducer import Reducer
 from .core.resolver import ResolveError, resolve_action
 from .core.state_store import StateStore
 from .i18n import install_translators
 from .instance import InstanceChannel
 from .tasks import spawn
-from .ui.dialog import SECTION_WINDOWS, ConfigDialog
+from .ui.dialog import SECTION_LAYOUTS, SECTION_WINDOWS, ConfigDialog
 from .ui.icons import load_tray_icons
 from .ui.intents import (
     ActivateLayout,
@@ -68,6 +69,8 @@ from .ui.intents import (
     OpenUrl,
     Quit,
     ReapplyRules,
+    RevertLayout,
+    SaveCurrentLayout,
     ShowAbout,
     ShowWindowInSettings,
     SnapFocused,
@@ -239,11 +242,16 @@ async def _cancel_remaining_tasks() -> None:
 
 
 class DialogOpener(Protocol):
-    """Opens the config dialog on a section, or on one window of the
-    Windows section (the tray's "Show in settings")."""
+    """Opens the config dialog on a section, on one window of the Windows
+    section (the tray's "Show in settings"), or on Layouts with a captured
+    layout to name (the tray's "Save current as new layout…")."""
 
     def __call__(
-        self, section: str | None, window_id: WindowId | None = None
+        self,
+        section: str | None,
+        window_id: WindowId | None = None,
+        *,
+        layout_entries: tuple[LayoutEntry, ...] | None = None,
     ) -> None: ...
 
 
@@ -277,6 +285,13 @@ def _handle_intent(
             _spawn(reducer.reapply())
         case ActivateLayout(name):
             _spawn(reducer.activate_layout(name))
+        case RevertLayout():
+            _spawn(reducer.revert_layout())
+        case SaveCurrentLayout():
+            if open_dialog is not None:
+                _spawn(_save_current_layout(reducer, open_dialog))
+            else:
+                log.info("save current layout (no dialog wired)")
         case SnapFocused(preset):
             _spawn(_snap_active_window(reducer, preset))
         case OpenConfigDialog(section):
@@ -359,6 +374,21 @@ def _show_about_dialog() -> None:
         label.linkActivated.connect(_open_url)
     _about_box[:] = [box]
     box.show()
+
+
+async def _save_current_layout(reducer: Reducer, open_dialog: DialogOpener) -> None:
+    """Capture the open windows and open Settings → Layouts to name them
+    (docs/09-layouts-profiles.md §"Save current as layout")."""
+    try:
+        entries = await reducer.capture_layout()
+    except BackendError as exc:
+        log.warning("save current layout: could not list windows: %s", exc)
+        return
+    # From Qt's loop, not this task: the name prompt runs a nested event
+    # loop, which inside a task stops every other task (perch.ui.modal).
+    QTimer.singleShot(
+        0, lambda: open_dialog(SECTION_LAYOUTS, layout_entries=entries)
+    )
 
 
 async def _sync_hotkeys(hotkeys: SnapHotkeys, config: Config) -> None:
@@ -560,7 +590,8 @@ async def _start_backend(
 
 def _tray_feed(controller: TrayController) -> Callable[[Reducer], None]:
     """The reducer's ``on_active_changed``: copy its active profile,
-    layout and pause flag into the tray state."""
+    layout, pause flag and whether a layout can be reverted into the tray
+    state."""
 
     def update(reducer: Reducer) -> None:
         profile, layout = reducer.active_profile, reducer.active_layout
@@ -570,6 +601,7 @@ def _tray_feed(controller: TrayController) -> Callable[[Reducer], None]:
                 active_profile=profile.name if profile is not None else None,
                 active_layout=layout.name if layout is not None else None,
                 paused=reducer.paused,
+                can_revert=reducer.can_revert,
             )
         )
 
@@ -695,7 +727,12 @@ def _dialog_opener(
             hotkeys=hotkeys,
         )
 
-    def open_dialog(section: str | None, window_id: WindowId | None = None) -> None:
+    def open_dialog(
+        section: str | None,
+        window_id: WindowId | None = None,
+        *,
+        layout_entries: tuple[LayoutEntry, ...] | None = None,
+    ) -> None:
         current = dialog_ref[0]
         if current is not None:
             current.close()
@@ -716,6 +753,9 @@ def _dialog_opener(
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
+        if layout_entries is not None:
+            # After show(): the name prompt is the dialog's child.
+            dialog.capture_layout(layout_entries)
 
     return open_dialog
 

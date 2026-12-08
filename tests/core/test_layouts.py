@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 import pytest
+import tomlkit
 
+from perch.backend.types import (
+    Geometry,
+    OutputInfo,
+    WindowInfo,
+    WindowState,
+    WindowType,
+)
+from perch.config.edit import add_layout, add_layout_entry
 from perch.core.actions import (
     ApplyAction,
     PercentGeometry,
@@ -13,6 +22,7 @@ from perch.core.layouts import (
     Layout,
     LayoutEntry,
     LayoutValidationError,
+    capture_entries,
     parse_layouts,
 )
 from perch.core.matching import MatchPattern
@@ -229,3 +239,136 @@ def test_with_overrides_match_compared_by_signature_not_identity() -> None:
     merged = base.with_overrides((override,))
     assert len(merged.windows) == 1
     assert merged.windows[0].apply.geometry == PresetGeometry(name="maximize")
+
+
+# ── docs/09 §"Save current as layout" (PERC-0109) ─────────────────────────
+
+
+def _output(name: str, x: int, w: int, h: int) -> OutputInfo:
+    return OutputInfo(
+        name=name,
+        geometry=Geometry(x, 0, w, h),
+        work_area=Geometry(x, 0, w, h),
+        scale=1.0,
+        refresh_mhz=60000,
+        is_primary=x == 0,
+        is_connected=True,
+    )
+
+
+_OUTPUTS = (_output("DP-1", 0, 2000, 1000), _output("HDMI-1", 2000, 1200, 900))
+
+
+def _open(
+    wid: str,
+    app_id: str,
+    geometry: Geometry,
+    *,
+    monitor: str = "DP-1",
+    wm_class: str | None = None,
+    state: WindowState = WindowState.NORMAL,
+) -> WindowInfo:
+    return WindowInfo(
+        id=wid,
+        app_id=app_id,
+        wm_class=app_id if wm_class is None else wm_class,
+        title=wid,
+        pid=None,
+        type=WindowType.NORMAL,
+        state=state,
+        geometry=geometry,
+        monitor=monitor,
+        desktop=0,
+    )
+
+
+def test_capture_records_each_window_as_a_share_of_its_monitor() -> None:
+    entries = capture_entries(
+        [
+            _open("a", "code", Geometry(0, 0, 1000, 500)),
+            _open("b", "firefox", Geometry(2400, 300, 800, 600), monitor="HDMI-1"),
+        ],
+        _OUTPUTS,
+    )
+    assert entries == (
+        LayoutEntry(
+            match=MatchPattern(app_id="code"),
+            apply=ApplyAction(
+                geometry=PercentGeometry(0.0, 0.0, 0.5, 0.5),
+                monitor="DP-1",
+                maximized=False,
+            ),
+        ),
+        LayoutEntry(
+            match=MatchPattern(app_id="firefox"),
+            apply=ApplyAction(
+                # As config.toml's "33.33%" and "66.67%" read back.
+                geometry=PercentGeometry(33.33 / 100, 33.33 / 100, 66.67 / 100, 66.67 / 100),
+                monitor="HDMI-1",
+                maximized=False,
+            ),
+        ),
+    )
+
+
+def test_capture_keeps_the_first_window_of_each_app() -> None:
+    """Two entries with one match would both go to the same window."""
+    entries = capture_entries(
+        [
+            _open("a", "konsole", Geometry(0, 0, 1000, 500)),
+            _open("b", "konsole", Geometry(1000, 500, 1000, 500)),
+        ],
+        _OUTPUTS,
+    )
+    assert len(entries) == 1
+    assert entries[0].apply.geometry == PercentGeometry(0.0, 0.0, 0.5, 0.5)
+
+
+def test_capture_matches_by_wm_class_when_there_is_no_app_id() -> None:
+    entries = capture_entries(
+        [
+            _open("a", "", Geometry(0, 0, 1000, 500), wm_class="xterm"),
+            _open("b", "", Geometry(0, 0, 1000, 500), wm_class=""),
+        ],
+        _OUTPUTS,
+    )
+    assert [e.match for e in entries] == [MatchPattern(wm_class="xterm")]
+
+
+def test_capture_saves_a_maximized_window_as_maximized() -> None:
+    entries = capture_entries(
+        [_open("a", "code", Geometry(0, 0, 2000, 1000), state=WindowState.MAXIMIZED)],
+        _OUTPUTS,
+    )
+    assert entries[0].apply == ApplyAction(monitor="DP-1", maximized=True)
+
+
+def test_capture_skips_a_window_on_an_unknown_monitor() -> None:
+    entries = capture_entries(
+        [_open("a", "code", Geometry(0, 0, 100, 100), monitor="gone")], _OUTPUTS
+    )
+    assert entries == ()
+
+
+def test_capture_keeps_a_part_off_screen_window_inside_its_monitor() -> None:
+    entries = capture_entries(
+        [_open("a", "code", Geometry(-200, 900, 2400, 300))], _OUTPUTS
+    )
+    assert entries[0].apply.geometry == PercentGeometry(0.0, 0.9, 1.0, 0.3)
+
+
+def test_captured_entries_survive_a_save_and_reload() -> None:
+    entries = capture_entries(
+        [
+            _open("a", "code", Geometry(0, 0, 1000, 500)),
+            _open("b", "firefox", Geometry(2400, 300, 800, 600), monitor="HDMI-1"),
+            _open("c", "kate", Geometry(0, 0, 1, 1), state=WindowState.MAXIMIZED),
+        ],
+        _OUTPUTS,
+    )
+    document = tomlkit.document()
+    add_layout(document, "saved")
+    for entry in entries:
+        add_layout_entry(document, "saved", entry)
+    reloaded = tomlkit.parse(tomlkit.dumps(document)).unwrap()
+    assert parse_layouts(reloaded["layouts"])["saved"].windows == entries

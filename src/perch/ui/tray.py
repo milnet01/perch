@@ -42,6 +42,8 @@ from .intents import (
     OpenUrl,
     Quit,
     ReapplyRules,
+    RevertLayout,
+    SaveCurrentLayout,
     ShowAbout,
     ShowWindowInSettings,
     SnapFocused,
@@ -86,6 +88,8 @@ class TrayState:
     user_snaps: tuple[SnapPreset, ...] = ()
     windows: tuple[WindowInfo, ...] = ()
     paused: bool = False
+    #: "Revert layout" has windows to put back (Reducer.can_revert).
+    can_revert: bool = False
     backend_degraded: bool = False
     awaiting_extension: bool = False
     compositor_missing: bool = False
@@ -253,6 +257,33 @@ def _add_windows_menu(
         )
 
 
+def _add_layout_tools(
+    layouts_menu: QMenu, state: TrayState, controller: TrayController
+) -> None:
+    """Revert, Save current and Manage, below the layout list."""
+    layouts_menu.addSeparator()
+    revert = layouts_menu.addAction(
+        QCoreApplication.translate("perch.ui.tray", "Revert layout")
+    )
+    revert.setEnabled(state.can_revert)
+    revert.triggered.connect(
+        lambda _checked=False: controller.emit_intent(RevertLayout())
+    )
+    save = layouts_menu.addAction(
+        QCoreApplication.translate("perch.ui.tray", "Save current as new layout…")
+    )
+    save.triggered.connect(
+        lambda _checked=False: controller.emit_intent(SaveCurrentLayout())
+    )
+    manage = layouts_menu.addAction(
+        QCoreApplication.translate("perch.ui.tray", "Manage layouts…")
+    )
+    # "layouts" is dialog.SECTION_LAYOUTS; the dialog imports this module.
+    manage.triggered.connect(
+        lambda _checked=False: controller.emit_intent(OpenConfigDialog("layouts"))
+    )
+
+
 class TrayController(QObject):
     """State owner + intent emitter for the tray.
 
@@ -335,6 +366,7 @@ def build_tray_menu(
                 ActivateLayout(_n)
             )
         )
+    _add_layout_tools(layouts_menu, state, controller)
 
     # Snap focused submenu -------------------------------------------------
     snap_menu = menu.addMenu(

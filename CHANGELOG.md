@@ -10,6 +10,16 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Added
 
+- **Save your window arrangement as a layout from the tray** (PERC-0109)
+  *Layouts → Save current as new layout…* asks for a name and opens
+  Settings → Layouts with one line per open app, where each window is
+  now. Delete or edit lines, then press OK to save. *Manage layouts…*
+  opens the same page.
+- **Revert layout** (PERC-0110)
+  After choosing a layout, *Layouts → Revert layout* puts the windows it
+  moved back where they were and switches the layout off. It is
+  available until you choose another layout or quit Perch.
+
 - **Snap hotkeys work** (PERC-0218)
   A hotkey set on the Hotkeys page now snaps the focused window, on KDE
   and on X11 desktops. It takes effect as soon as you press OK or Apply.

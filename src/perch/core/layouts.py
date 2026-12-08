@@ -12,10 +12,19 @@ it to the focused one if it is among them, else to the first
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .actions import ACTION_KEYS, ActionValidationError, ApplyAction, parse_action
+from perch.backend.types import OutputInfo, WindowInfo, WindowState
+
+from .actions import (
+    ACTION_KEYS,
+    ActionValidationError,
+    ApplyAction,
+    PercentGeometry,
+    parse_action,
+)
 from .matching import (
     MatchPattern,
     MatchValidationError,
@@ -72,6 +81,62 @@ class Layout:
         return Layout(
             name=self.name, description=self.description, windows=tuple(merged)
         )
+
+
+def capture_entries(
+    windows: Iterable[WindowInfo], outputs: Iterable[OutputInfo]
+) -> tuple[LayoutEntry, ...]:
+    """Layout entries that put ``windows`` back where they are now.
+
+    ``docs/09-layouts-profiles.md`` §"Save current as layout": one entry per
+    application, matched by ``app_id`` (``wm_class`` when it has none), for
+    the first of its windows that is on a monitor in ``outputs``. Two
+    entries with one match would both go to that window. Geometry is a
+    share of the monitor's work area, so the layout survives a resolution
+    change; a maximized window is saved as maximized, any other as not, so
+    applying the layout un-maximizes it.
+    A window with neither name is left out.
+    """
+    work_areas = {o.name: o.work_area for o in outputs}
+    seen: set[MatchPattern] = set()
+    entries: list[LayoutEntry] = []
+    for window in windows:
+        if window.app_id:
+            match = MatchPattern(app_id=window.app_id)
+        elif window.wm_class:
+            match = MatchPattern(wm_class=window.wm_class)
+        else:
+            continue
+        area = work_areas.get(window.monitor)
+        if match in seen or area is None or area.w <= 0 or area.h <= 0:
+            continue
+        seen.add(match)
+        if window.state is WindowState.MAXIMIZED:
+            action = ApplyAction(monitor=window.monitor, maximized=True)
+        else:
+            g = window.geometry
+            action = ApplyAction(
+                geometry=PercentGeometry(
+                    x_pct=_share(g.x - area.x, area.w),
+                    y_pct=_share(g.y - area.y, area.h),
+                    w_pct=_share(g.w, area.w),
+                    h_pct=_share(g.h, area.h),
+                ),
+                monitor=window.monitor,
+                maximized=False,
+            )
+        entries.append(LayoutEntry(match=match, apply=action))
+    return tuple(entries)
+
+
+def _share(part: int, whole: int) -> float:
+    """``part`` as a fraction of ``whole``, kept within 0 to 1 and rounded to
+    a hundredth of a percent, so config.toml reads ``33.33%``, not 18 digits.
+
+    Computed as the config reader turns ``"33.33%"`` back into a fraction,
+    so a saved layout reloads equal to the one captured.
+    """
+    return round(min(max(part / whole, 0.0), 1.0) * 100, 2) / 100
 
 
 def parse_layouts(raw: dict[str, Any]) -> dict[str, Layout]:
