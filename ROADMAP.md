@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=239 -->
+<!-- ants-roadmap-id-high-water: PERC=240 -->
 
 # Perch — Roadmap
 
@@ -1229,6 +1229,17 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: ui.
+
+- ✅ [PERC-0240] **Leave windows alone while every monitor is off.**
+  With every monitor off, KWin lists a stand-in output, Placeholder-1,
+  and parks windows on it. Perch remembered those positions and, when
+  the screen came back, reapplied them to every window. KWin's
+  list_outputs now leaves the placeholder out; the reducer neither
+  remembers nor reapplies while no monitor is connected, and keeps the
+  old topology key. Docs: 05 §Outputs, 09 §Edge cases.
+  **Layman:** Turning your screen off and on no longer shrinks and moves your windows.
+  Kind: fix.
+  Source: user-report-2026-12-17.
 
 ### Promised features not yet built
 

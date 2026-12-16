@@ -406,6 +406,12 @@ class Reducer:
             # an-info (shouldn't happen; backends emit window_opened before
             # geometry_changed per docs/03). Drop — there's no identity to key on.
             return
+        if not self._outputs:
+            # Every monitor is off: the compositor is parking windows on a
+            # stand-in screen, which is not where they belong (docs/09
+            # §Edge cases).
+            log.debug("not remembering %s: no monitor is connected", wid)
+            return
         self._remember(info, geometry, monitor, desktop)
 
     # ── Output / topology handlers ─────────────────────────────────────────
@@ -445,6 +451,12 @@ class Reducer:
         Exposed publicly so tests can bypass the debounce delay.
         """
         outputs = list(self._outputs.values())
+        if not outputs:
+            # Every monitor off (a screen powered down) is not a new setup:
+            # keep the old key, so the same monitors coming back changes
+            # nothing and moves no window (docs/09 §Edge cases).
+            log.info("no monitor connected; leaving windows where they are")
+            return
         new_key = compute_topology_key(outputs)
         if new_key == self._topology_key and self._topology_settled:
             return

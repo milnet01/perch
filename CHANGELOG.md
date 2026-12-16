@@ -32,6 +32,12 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Fixed
 
+- **Turning your screen off no longer moves your windows** (PERC-0240)
+  While the monitor was off, KDE parked windows on a smaller stand-in
+  screen. Perch saved those squeezed positions and, when the screen came
+  back on, moved every window to them. Now Perch leaves windows alone
+  while no monitor is connected, and the screen coming back changes
+  nothing.
 - **GNOME: Perch can reach its Shell extension** (PERC-0212, PERC-0213, PERC-0214)
   Perch called the extension by the wrong method names, so it never
   connected. The extension now works on GNOME 49 to 51, names monitors

@@ -115,7 +115,7 @@ This is a deliberate trade-off. If two different physical monitors report identi
 
 ### Activation
 
-On every `output_added` / `output_removed` / `output_changed` event (debounced 300 ms):
+On every `output_added` / `output_removed` / `output_changed` event (debounced 300 ms), unless no monitor is connected at all, Perch runs these steps:
 
 1. Recompute the topology key.
 2. If it matches an existing profile, activate it: `state.active_profile = "<name>"`. If the profile declares a `default_layout`, apply that layout too — the config loader rejects a `default_layout` that names no declared layout, so the name always resolves. A profile declaring none leaves the current layout in force: step 3 keeps layouts working without a named profile, so a topology change must not silently drop one the user activated by hand.
@@ -156,6 +156,7 @@ This allows one layout name ("coding") to mean different pixel-precise arrangeme
 
 ## Edge cases
 
+- **Every monitor off** (a screen powered down to save energy): not a new setup. The topology key keeps its old value and no window moves, so the same monitors coming back changes nothing. Window moves while no monitor is connected are not remembered: the compositor is parking windows on a stand-in screen, not the user placing them.
 - **Rapid dock/undock** (cable wiggle): the 300 ms output debounce prevents thrash. Profile activation is idempotent anyway.
 - **Profile matches but monitors are in a temporary "reconfiguring" state** (KWin reports outputs mid-transition): the backend queues topology changes until a 200 ms quiet period; Perch only sees the settled state.
 - **User has two profiles with the same topology key**: the config loader rejects the file. Two profiles claiming one topology are two answers to one question, and picking one silently is not a choice Perch makes. The dialog refuses to write it — both when adding a profile and when editing an existing one — so the rejection is reached only by hand-editing.

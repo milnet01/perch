@@ -435,6 +435,30 @@ async def test_list_outputs_marks_first_as_primary(started_backend: Any) -> None
     assert outs[0].is_connected is True
 
 
+async def test_list_outputs_leaves_out_kwins_placeholder(started_backend: Any) -> None:
+    """KWin adds a stand-in output named Placeholder-N while every monitor
+    is off (docs/05 §Outputs); it is not a monitor."""
+    b = await started_backend()
+    assert b._service is not None
+    b._service.execute = AsyncMock(
+        return_value={
+            "ok": True,
+            "outputs": [
+                {
+                    "name": "Placeholder-1",
+                    "x": 0,
+                    "y": 0,
+                    "w": 1920,
+                    "h": 1080,
+                    "scale": 1.0,
+                    "refresh_mhz": 60000,
+                },
+            ],
+        }
+    )
+    assert await b.list_outputs() == []
+
+
 async def test_current_desktop_and_count(started_backend: Any) -> None:
     b = await started_backend()
     assert b._service is not None

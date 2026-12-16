@@ -466,6 +466,53 @@ async def test_output_removed_deactivates_profile(tmp_path: Path) -> None:
     assert reducer.active_profile is None
 
 
+# ── Every monitor off (screen powered down) ────────────────────────────────
+async def _go_dark_and_back(reducer: Reducer) -> None:
+    """Every monitor goes away, then the same ones come back."""
+    for o in _outputs():
+        await reducer.handle_output_removed(o.name)
+    await reducer.recompute_topology()
+    for o in _outputs():
+        await reducer.handle_output_added(o)
+    await reducer.recompute_topology()
+
+
+async def test_screen_off_and_on_moves_no_window(tmp_path: Path) -> None:
+    """Turning the screen off and on is not a new monitor setup: the
+    windows stay where they are (docs/09 §Edge cases)."""
+    backend, reducer, store = await _make({}, tmp_path)
+    store.record_window("app:firefox", Geometry(500, 300, 1200, 800), "DP-1", 0)
+    await reducer.start()
+    window = _window()
+    backend._spawn_window(window)
+    await reducer.handle_window_opened(window)
+    placed = len(backend.commands.entries)
+
+    await _go_dark_and_back(reducer)
+
+    assert backend.commands.entries[placed:] == []
+
+
+async def test_window_moves_while_every_monitor_is_off_are_not_remembered(
+    tmp_path: Path,
+) -> None:
+    """The compositor squeezes windows onto a stand-in screen while the
+    monitor is off; that is not where they belong."""
+    backend, reducer, store = await _make({}, tmp_path)
+    await reducer.start()
+    window = _window()
+    backend._spawn_window(window)
+    await reducer.handle_window_opened(window)
+    dragged = Geometry(200, 200, 900, 700)
+    reducer.handle_geometry_changed("w1", dragged, "DP-1", 0)
+
+    for o in _outputs():
+        await reducer.handle_output_removed(o.name)
+    reducer.handle_geometry_changed("w1", Geometry(0, 0, 640, 480), "Placeholder-1", 0)
+
+    assert store.state.windows["app:firefox"].geometry == dragged
+
+
 # ── Layout activation ──────────────────────────────────────────────────────
 async def test_activate_layout_applies_to_matching_windows(
     tmp_path: Path,

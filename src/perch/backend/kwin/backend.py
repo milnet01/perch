@@ -110,6 +110,10 @@ POLL_WATCHDOG_S = POLL_CEILING_SECONDS + 5.0
 #: dropped (``window_closed`` is terminal, docs/03 §Event ordering).
 CLOSED_IDS_KEPT = 256
 
+#: KWin names the stand-in output it creates while every monitor is off
+#: "Placeholder-N"; it is not a monitor, so list_outputs leaves it out.
+PLACEHOLDER_OUTPUT_PREFIX = "Placeholder-"
+
 
 #: Releases what a ``_BusSetup`` claimed.
 _ReleaseName = ReleaseName
@@ -524,6 +528,9 @@ class KWinBackend(WindowBackend):
                     summarize_keys(entry),
                     exc,
                 )
+                continue
+            if decoded["name"].startswith(PLACEHOLDER_OUTPUT_PREFIX):
+                # docs/05 §Outputs: KWin's stand-in while every monitor is off.
                 continue
             outputs.append(
                 OutputInfo(

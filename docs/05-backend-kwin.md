@@ -205,6 +205,8 @@ is broken or filesystem intervened).
 
 `workspace.screens` on Plasma 6 returns `QList<KWin::Output*>`. Perch reads it with the `queryOutputs` command, and the script sends `OutputsChanged` on `workspace.screensChanged`. Perch then re-queries once (a change arriving meanwhile runs it once more) and announces each difference from the outputs it last announced, so a change is reported once whatever other queries ran. A window event naming an output not yet announced is held until that re-query has announced it ([03-backend-interface.md](03-backend-interface.md) §Event ordering guarantees).
 
+While every monitor is off, KWin lists a stand-in output named `Placeholder-1` and moves windows onto it. It is not a monitor, so `list_outputs` leaves out any output whose name starts `Placeholder-`, and the core sees no monitor connected ([09-layouts-profiles.md](09-layouts-profiles.md) §Edge cases).
+
 The legacy `org.kde.KWin.Management.screens` D-Bus interface exists but is less complete than the script-sourced path; prefer the script.
 
 ### Virtual desktops
