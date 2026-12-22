@@ -32,6 +32,10 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Fixed
 
+- **The AppImage shows its tray icon** (PERC-0242)
+  Perch started, but its tray icon was blank, because it did not look
+  where the AppImage keeps its pictures. The same was true of a pip
+  install in a virtual environment.
 - **Turning your screen off no longer moves your windows** (PERC-0240)
   While the monitor was off, KDE parked windows on a smaller stand-in
   screen. Perch saved those squeezed positions and, when the screen came

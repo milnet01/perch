@@ -136,9 +136,9 @@ def test_fallback_resolves_from_the_xdg_data_dirs(
     ``/app/lib/pythonX.Y/site-packages/perch/ui``, so walking up to a
     ``data/`` sibling of the source tree lands on a path that does not
     exist and the tray icon comes out null. ``XDG_DATA_DIRS`` is what
-    names the real location in every install mode — and it is not
-    ``sys.prefix``, which inside a Flatpak points at the runtime's
-    ``/usr`` while Perch's data sits under ``/app``.
+    names the real location there, not ``sys.prefix``, which inside a
+    Flatpak points at the runtime's ``/usr`` while Perch's data sits
+    under ``/app``.
     """
     del qtbot
     installed = tmp_path / "app" / "share" / "icons" / "hicolor" / "symbolic" / "status"
@@ -149,6 +149,28 @@ def test_fallback_resolves_from_the_xdg_data_dirs(
     monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'app' / 'share'}:{_no_host_icons}")
     monkeypatch.setattr(sys, "prefix", "/usr")
     # Simulate the installed layout: the dev-checkout path is not there.
+    monkeypatch.setattr(
+        icons_module, "_dev_icon_dir", lambda: tmp_path / "no-such-checkout"
+    )
+
+    assert not icons_module._load_fallback("perch-tray-symbolic").isNull()
+
+
+def test_fallback_resolves_from_the_interpreter_prefix(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    _no_host_icons: Path,
+) -> None:
+    """The AppImage and a venv keep the icons under ``sys.prefix`` only, so
+    the 2.0.2 AppImage's tray icon was blank (PERC-0242)."""
+    del qtbot
+    installed = tmp_path / "opt" / "share" / "icons" / "hicolor" / "symbolic" / "status"
+    installed.mkdir(parents=True)
+    (installed / "perch-tray-symbolic.svg").write_bytes(
+        (icons_module._dev_icon_dir() / "perch-tray-symbolic.svg").read_bytes()
+    )
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "opt"))
     monkeypatch.setattr(
         icons_module, "_dev_icon_dir", lambda: tmp_path / "no-such-checkout"
     )

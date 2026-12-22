@@ -1255,7 +1255,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: check-dependencies-2026-12-22.
   Lanes: packaging, tooling.
 
-- 📋 [PERC-0242] **Show the tray icon in the AppImage.**
+- ✅ [PERC-0242] **Show the tray icon in the AppImage.**
   Released 2.0.2 AppImage logs "tray icon perch-tray-symbolic not found"
   and "QSystemTrayIcon::setVisible: No Icon set". The SVGs are in the
   image at opt/python3.12/share/icons/hicolor/symbolic/status, but
@@ -1263,6 +1263,8 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   checkout, and packaging/appimage/entrypoint.sh sets no XDG_DATA_DIRS.
   Likely fix: also search sys.prefix/share. A pip install in a venv
   should have the same fault (not tested). Prove with a build.sh check.
+  Fixed: ui/icons.py also searches sys.prefix/share, and
+  packaging/appimage/build.sh fails when an icon is missing there.
   **Layman:** In the AppImage download, Perch runs but its tray icon is blank, and the tray is the main way to use it.
   Kind: fix.
   Source: in-session-2026-12-22 (found recording the 2.0.2 AppImage).

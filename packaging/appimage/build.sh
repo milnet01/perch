@@ -137,5 +137,14 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
       exit 1
     fi
     echo "   self-contained: the xcb plugin and Qt core resolve"
+
+    # src/perch/ui/icons.py finds the tray icons under sys.prefix here; a miss
+    # makes the tray, Perch only visible part, blank.
+    PREFIX=$("$APPDIR/usr/bin/$PYVER" -c "import sys; print(sys.prefix)")
+    for icon in perch-tray perch-tray-warning perch-tray-error; do
+      f="$PREFIX/share/icons/hicolor/symbolic/status/$icon-symbolic.svg"
+      [ -e "$f" ] || { echo "ERROR: tray icon $f is not in the bundle" >&2; exit 1; }
+    done
+    echo "   tray icons found under $PREFIX"
   '
 echo ">> done: $DIST/$OUT"

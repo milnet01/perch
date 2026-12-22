@@ -12,14 +12,15 @@ not relied on: measured on a live Plasma session with ``breeze-dark``,
 :meth:`QIcon.hasThemeIcon` returns ``False`` for all three names even
 where the SVGs are installed under ``share/icons/hicolor/symbolic/status/``.
 The bundled SVGs are therefore the load-bearing path, and they are looked
-for across the XDG data directories as well as in a dev checkout — Qt's
-SVG renderer handles every HiDPI scale factor without raster variants.
+for across the XDG data directories, the interpreter's prefix and a dev
+checkout — Qt's SVG renderer handles every HiDPI scale factor without raster variants.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,11 +55,9 @@ def _dev_icon_dir() -> Path:
 def _xdg_icon_dirs() -> tuple[Path, ...]:
     """Installed paths, taken from the XDG data-directory search path.
 
-    This is where every packaging recipe puts the SVGs, and it is the one
-    lookup that is right in all of them. ``sys.prefix`` is not: inside a
-    Flatpak the interpreter comes from the runtime, so ``sys.prefix`` is
-    ``/usr`` while Perch's data is under ``/app`` — which
-    ``XDG_DATA_DIRS`` lists and ``sys.prefix`` cannot see.
+    Right for the Flatpak and the distro packages. Inside a Flatpak
+    ``sys.prefix`` is ``/usr`` while Perch's data is under ``/app``, which
+    only ``XDG_DATA_DIRS`` lists.
     """
     raw = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
     # Relative entries are invalid per the XDG spec and are skipped.
@@ -67,9 +66,18 @@ def _xdg_icon_dirs() -> tuple[Path, ...]:
     return tuple(root / _ICON_SUBPATH for root in roots)
 
 
+def _prefix_icon_dir() -> Path:
+    """Where pip puts the wheel's shared data: under the interpreter's prefix.
+
+    The AppImage and a virtual environment keep the SVGs here, and neither
+    is on the XDG search path.
+    """
+    return Path(sys.prefix) / "share" / _ICON_SUBPATH
+
+
 def _bundled_icon_dirs() -> tuple[Path, ...]:
     """Fallback search order: installed locations first, dev checkout last."""
-    return (*_xdg_icon_dirs(), _dev_icon_dir())
+    return (*_xdg_icon_dirs(), _prefix_icon_dir(), _dev_icon_dir())
 
 
 def _load_fallback(basename: str) -> QIcon:
@@ -85,8 +93,8 @@ def load_tray_icons() -> TrayIcons:
 
     The theme lookup is best-effort and usually misses, so the bundled
     SVG is what normally renders. It is searched for under the XDG data
-    directories first and the dev checkout second, which is what keeps the
-    tray icon from coming out null on a Flatpak or RPM install.
+    directories (Flatpak, RPM), then the interpreter's prefix (AppImage,
+    virtual environment), then the dev checkout.
     """
     return TrayIcons(
         normal=_load("perch-tray-symbolic"),
