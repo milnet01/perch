@@ -12,7 +12,7 @@ and anything it still reports is new. Every entry below was checked on
 * Qt virtual overrides (rowCount, headerData, moveRows, …): Qt calls them.
 * MockBackend's `_` driver API and diagnostic counters, used by the tests.
 * Strong references held on purpose so Qt or asyncio cannot collect the
-  object (`_menu`, `_seed_task`, `_apply_task`, `_per_script`).
+  object (`_menu`, `_seed_task`, `_apply_task`).
 * Protocol constants kept as a complete set (EWMH / ICCCM values).
 * Parameters a D-Bus signature requires and the body does not read.
 * Lazy module `__getattr__` hooks.
@@ -62,7 +62,6 @@ _.outputs_changed  # unused attribute (src/perch/backend/kwin/service.py:253)
 outputs_changed  # unused variable (src/perch/backend/kwin/service.py:67)
 _.OutputsChanged  # unused method (src/perch/backend/kwin/service.py:249)
 _.pending_replies  # unused method (src/perch/backend/kwin/service.py:171)
-_._per_script  # unused attribute (src/perch/backend/kwin/backend.py:162)
 _.poll_ceiling_returns  # unused attribute (src/perch/backend/kwin/service.py:305)
 poll_ceiling_returns  # unused variable (src/perch/backend/kwin/service.py:69)
 _.PollCommand  # unused method (src/perch/backend/kwin/service.py:269)

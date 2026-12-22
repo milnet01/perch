@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=248 -->
+<!-- ants-roadmap-id-high-water: PERC=249 -->
 
 # Perch — Roadmap
 
@@ -1345,6 +1345,19 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   **Layman:** On KDE, when a window moves and changes its title or state at the same moment, Perch can miss the second change until the window changes again.
   Kind: fix.
   Source: in-session-2026-12-22 (review of PERC-0246).
+  Lanes: backend/kwin.
+
+- ✅ [PERC-0249] **KWin: start Perch's script even when another app's script has its id.**
+  load_and_run_script ran /Scripting/Script<id> with the id loadScript
+  returned. KWin can give a new script the id of one still loaded, so the
+  other script ran and Perch gave up waiting for ScriptReady. Reproduced
+  on a virtual KWin 2026-12-23. Now Scripting.start. Reported by
+  claude-config.
+  Test: test_perch_starts_when_another_script_has_its_id, seen to fail
+  first.
+  **Layman:** On KDE, Perch could fail to connect when another app was also using a KDE script.
+  Kind: fix.
+  Source: peer report 2026-12-22 (claude-config).
   Lanes: backend/kwin.
 
 ### Promised features not yet built

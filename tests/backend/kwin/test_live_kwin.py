@@ -366,6 +366,42 @@ def test_the_script_survives_a_kwin_settings_reload() -> None:
     _in_fresh_process(_scenario_survives_reload)
 
 
+# ── Another app's script can share the new script's id (PERC-0249) ────────
+
+
+async def _scenario_starts_beside_a_shared_id(tmp_dir: str) -> None:
+    from perch.backend.kwin.scripting import (
+        KWIN_SCRIPTING_OBJ,
+        KWIN_SERVICE,
+        KWinScripting,
+    )
+
+    scripting = KWinScripting.new_proxy(KWIN_SERVICE, KWIN_SCRIPTING_OBJ)
+    path = Path(tmp_dir) / "other.js"
+    path.write_text("const other = 1;")
+    await scripting.load_script(str(path), "perch-test-first")
+    second = await scripting.load_script(str(path), "perch-test-second")
+    assert await scripting.unload_script("perch-test-first")
+    # The scenario needs KWin to hand out an id still in use.
+    assert await scripting.load_script(str(path), "perch-test-reused") == second
+    assert await scripting.unload_script("perch-test-reused")
+
+    b = _backend()
+    await b.start()
+    try:
+        assert len(await b.list_outputs()) == 1
+    finally:
+        await b.stop()
+        await scripting.unload_script("perch-test-second")
+
+
+def test_perch_starts_when_another_script_has_its_id(tmp_path: Path) -> None:
+    """KWin can give a new script the id of one still loaded. Perch ran its
+    script by that id: the other app's script ran again, Perch's never did,
+    and Perch gave up on KDE."""
+    _in_fresh_process(_scenario_starts_beside_a_shared_id, str(tmp_path))
+
+
 # ── A window placed by Perch is held there briefly (PERC-0095) ────────────
 
 _PUSH_JS = """

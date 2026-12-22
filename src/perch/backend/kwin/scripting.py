@@ -49,21 +49,8 @@ class KWinScripting(
     async def is_script_loaded(self, plugin_id: str) -> bool:  # type: ignore[empty-body]
         ...
 
-
-class KWinScript(
-    DbusInterfaceCommonAsync,
-    interface_name="org.kde.kwin.Script",
-):
-    """Per-script proxy for ``/Scripting/Script${id}``.
-
-    ``load_script`` returns the integer id that names the per-script object
-    path; the caller is expected to bind a :class:`KWinScript` proxy at
-    ``/Scripting/Script{id}`` and call ``run()`` to actually execute the
-    script's body.
-    """
-
-    @dbus_method_async(input_signature="", result_signature="", method_name="run")
-    async def run(self) -> None: ...
+    @dbus_method_async(input_signature="", result_signature="", method_name="start")
+    async def start(self) -> None: ...
 
 
 # ── Small orchestration helpers ────────────────────────────────────────────
@@ -71,23 +58,24 @@ class KWinScript(
 
 async def load_and_run_script(
     scripting: KWinScripting, main_js_path: Path, load_name: str
-) -> tuple[int, KWinScript]:
+) -> None:
     """Load the already-installed ``main_js_path`` under ``load_name`` and run it.
 
     Copying the script into place is ``install.ensure_installed``'s job.
     ``load_name`` is :data:`~perch.backend.kwin.SCRIPT_LOAD_NAME`, never the
-    package id (PERC-0097). Returns the ``(script_id, per-script proxy)``
-    tuple so the caller can later stop / unload by id.
+    package id (PERC-0097).
+
+    ``start`` runs every loaded script that has not run yet. Never run it by
+    the id ``load_script`` returns: KWin can give a new script the id of
+    another app's, and ``run`` on that id runs the other one (PERC-0249).
     """
     script_id = await scripting.load_script(str(main_js_path), load_name)
     if script_id < 0:
         raise RuntimeError(
             f"KWin refused loadScript for {load_name!r}; returned {script_id}"
         )
-    proxy = KWinScript.new_proxy(KWIN_SERVICE, f"/Scripting/Script{script_id}")
-    await proxy.run()
+    await scripting.start()
     log.info("loaded KWin script %s as id=%d", load_name, script_id)
-    return script_id, proxy
 
 
 async def unload_script_if_loaded(
@@ -119,7 +107,6 @@ async def unload_script_if_loaded(
 __all__ = [
     "KWIN_SCRIPTING_OBJ",
     "KWIN_SERVICE",
-    "KWinScript",
     "KWinScripting",
     "load_and_run_script",
     "unload_script_if_loaded",

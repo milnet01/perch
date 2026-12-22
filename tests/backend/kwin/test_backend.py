@@ -163,7 +163,7 @@ def _unready_service(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def _mock_run_script(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    m = AsyncMock(return_value=(0, MagicMock()))
+    m = AsyncMock(return_value=None)
     monkeypatch.setattr("perch.backend.kwin.backend.load_and_run_script", m)
     return m
 

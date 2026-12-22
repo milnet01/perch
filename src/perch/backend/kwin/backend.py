@@ -82,7 +82,6 @@ from .protocol import (
 from .scripting import (
     KWIN_SCRIPTING_OBJ,
     KWIN_SERVICE,
-    KWinScript,
     KWinScripting,
     load_and_run_script,
     unload_script_if_loaded,
@@ -183,9 +182,6 @@ class KWinBackend(WindowBackend):
 
         self._service: PerchKWin1 | None = None
         self._scripting: KWinScripting | None = None
-        # Never read: holds the per-script proxy for as long as the script
-        # runs, so the proxy object is not freed while KWin still runs it.
-        self._per_script: KWinScript | None = None
         self._connected: bool = False
 
         # The last snapshot seen of each open window, from events and
@@ -294,9 +290,7 @@ class KWinBackend(WindowBackend):
         if also_unload is not None:
             await unload_script_if_loaded(self._scripting, also_unload)
         main_js = self._script_installer()
-        _script_id, self._per_script = await load_and_run_script(
-            self._scripting, main_js, self._load_name
-        )
+        await load_and_run_script(self._scripting, main_js, self._load_name)
         try:
             await asyncio.wait_for(
                 self._service.script_ready.wait(), timeout=SCRIPT_READY_TIMEOUT_S
@@ -428,7 +422,6 @@ class KWinBackend(WindowBackend):
         self._emitted_outputs = None
         self._service = None
         self._scripting = None
-        self._per_script = None
         if self._release_name is not None:
             release, self._release_name = self._release_name, None
             try:

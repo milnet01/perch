@@ -83,19 +83,6 @@ class KWinScripting(  # type: ignore[misc]
     async def start(self) -> None: ...
 
 
-class KWinScript(  # type: ignore[misc]
-    DbusInterfaceCommonAsync,
-    interface_name="org.kde.kwin.Script",
-):
-    """Per-script object at ``/Scripting/Script${id}``."""
-
-    @dbus_method_async(input_signature="", result_signature="", method_name="run")
-    async def run(self) -> None: ...
-
-    @dbus_method_async(input_signature="", result_signature="", method_name="stop")
-    async def stop(self) -> None: ...
-
-
 def install_script() -> Path:
     """Copy the KPackage into ``$XDG_DATA_HOME/kwin/scripts/<plugin>/``.
 
@@ -129,9 +116,9 @@ async def load_kwin_script(main_js: Path) -> int:
     script_id = await scripting.load_script(str(main_js), PLUGIN_ID)
     if script_id < 0:
         raise RuntimeError(f"KWin refused loadScript; returned {script_id}")
-    per_script = KWinScript.new_proxy("org.kde.KWin", f"/Scripting/Script{script_id}")
-    await per_script.run()
-    log.info("loadScript returned id=%d; run() ok", script_id)
+    # Not run() on Script<id>: that id can be another app's (PERC-0249).
+    await scripting.start()
+    log.info("loadScript returned id=%d; start() ok", script_id)
     return script_id
 
 
