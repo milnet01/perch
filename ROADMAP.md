@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=240 -->
+<!-- ants-roadmap-id-high-water: PERC=245 -->
 
 # Perch — Roadmap
 
@@ -732,6 +732,9 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   (v7.1.0); globals 17.12; Flatpak pip sources tomlkit/regex. PyYAML,
   types-PyYAML, requirements-parser `<N` caps missing from
   docs/dependency-policy.md §5, whose "none behind" line is stale.
+  2026-12-22 (check-dependencies): also behind are the Flatpak wheels
+  PySide6 6.12.0 (6.12.1) and qasync 0.28.0 (0.29.1). ESLint is done
+  (PERC-0241). ruff is now at 0.17.8, globals at 17.15.1.
   **Layman:** Some development tools and the test setup are behind the newest versions, which the project's own rules forbid.
   Kind: audit-fix.
   Source: review-debt-2026-11-30.
@@ -1240,6 +1243,60 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   **Layman:** Turning your screen off and on no longer shrinks and moves your windows.
   Kind: fix.
   Source: user-report-2026-12-17.
+
+- ✅ [PERC-0241] **Clear the known vulnerabilities in the Flatpak's krb5 and the ESLint tree.**
+  krb5 1.22.2 to 1.22.5 in the Flatpak manifest (five OSV advisories,
+  CVE-2026-107364, -107708, -107778, -131917, -131918). 1.22.3 fixed its
+  own C23 strchr() build failure, so the WARN_CFLAGS workaround is gone.
+  package-lock.json: eslint 10.17.0, cross-spawn 7.1.2, minimatch
+  11.0.21, clearing Dependabot alerts 1 to 5. npm audit reports none.
+  **Layman:** The Flatpak carried an old Kerberos library with known security holes, and a developer tool had some too.
+  Kind: security.
+  Source: check-dependencies-2026-12-22.
+  Lanes: packaging, tooling.
+
+- 📋 [PERC-0242] **Show the tray icon in the AppImage.**
+  Released 2.0.2 AppImage logs "tray icon perch-tray-symbolic not found"
+  and "QSystemTrayIcon::setVisible: No Icon set". The SVGs are in the
+  image at opt/python3.12/share/icons/hicolor/symbolic/status, but
+  ui/icons.py searches only XDG_DATA_HOME, XDG_DATA_DIRS and the dev
+  checkout, and packaging/appimage/entrypoint.sh sets no XDG_DATA_DIRS.
+  Likely fix: also search sys.prefix/share. A pip install in a venv
+  should have the same fault (not tested). Prove with a build.sh check.
+  **Layman:** In the AppImage download, Perch runs but its tray icon is blank, and the tray is the main way to use it.
+  Kind: fix.
+  Source: in-session-2026-12-22 (found recording the 2.0.2 AppImage).
+  Lanes: ui, packaging.
+
+- 📋 [PERC-0243] **X11: fall back to a screen when none is marked primary.**
+  With no RandR primary set, every output has is_primary False
+  (backend/x11/outputs.py) and core/resolver.py raises "no primary
+  output is connected", so each layout entry is skipped. Seen with the
+  2.0.2 AppImage on Xvfb; the code is the same on main. Likely fix: treat
+  the first connected output as primary, as the Hyprland backend does.
+  **Layman:** On simple X11 desktops where no main screen has been chosen, layouts and rules that say "primary" do nothing.
+  Kind: fix.
+  Source: in-session-2026-12-22 (found recording 2.0.2 on Xvfb).
+  Lanes: backend, core.
+
+- ✅ [PERC-0244] **Stop the wizard test failing on a busy machine.**
+  _fallback_closer counted wall time from before main() started, so a slow
+  start made the timer overdue and the first processEvents() fired it. It
+  now counts event-loop ticks. Proven: a 2 s stall fails the old test and
+  passes the new one; a nested exec() still fails the new one.
+  **Layman:** One automatic test failed when the computer was busy, which blocked updates for no real reason.
+  Kind: test.
+  Source: in-session-2026-12-22 (pre-push gate).
+  Lanes: tests.
+
+- 📋 [PERC-0245] **Publish the RPM for Fedora 45.**
+  The OBS project home:milnet:perch builds Fedora_44 and Tumbleweed only.
+  Fedora 45 was released 2026-11-03. Add the repository, check the build,
+  then update README.md.
+  **Layman:** People on the newest Fedora cannot install Perch as a normal package yet.
+  Kind: package.
+  Source: in-session-2026-12-22 (README check).
+  Lanes: packaging.
 
 ### Promised features not yet built
 
@@ -2063,6 +2120,7 @@ the promise.
   Retitle to themes (not versions) or file shipped items by release
   (place_by_release). Same change: README.md:78 links the anchor
   #v101--get-it-downloadable; update it. Medium. From review-ledger 1-4.
+  2026-12-22: README.md no longer links #v101--get-it-downloadable.
   **Layman:** The roadmap's chapter names promise version numbers that never happened or shipped different things, which confuses anyone reading it.
   Kind: doc-fix.
   Source: review-debt-2026-11-30.
@@ -2102,7 +2160,7 @@ the promise.
   Source: review-debt-2026-11-30.
   Lanes: docs.
 
-- 📋 [PERC-0105] **README: say how to use Perch without a tray, how to stop or remove it, and what each desktop gets.**
+- ✅ [PERC-0105] **README: say how to use Perch without a tray, how to stop or remove it, and what each desktop gets.**
   README.md, from review-readme:
   - :35 tray-only; add `perch --settings` for desktops with no tray (R1.1).
   - :37 add quit, turn off start-at-login, uninstall per format, and data
@@ -2115,6 +2173,10 @@ the promise.
   - :90-94 no pointer to where rules, layouts, profiles, hotkeys are set
     (Settings panes) (R4.16).
   Medium.
+  2026-12-22: README rewritten. Also corrected: hotkeys and tray
+  snapping on X11 do nothing in 2.0.2, the AppImage needs glibc 2.34
+  (Ubuntu 22.04+, not 20.04+), and the RPM covers Fedora 44 only. When the
+  next release ships, remove the v2.0.2 warnings that it fixes.
   **Layman:** The front page does not tell people what to do if they cannot see the tray icon, how to quit or uninstall, or whether their desktop is supported before they install.
   Kind: doc-fix.
   Source: review-document-2026-11-30.
