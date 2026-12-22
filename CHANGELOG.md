@@ -30,6 +30,18 @@ Sections under each release are populated on a best-effort basis — empty secti
   Ctrl+Alt+Meta keys that desktops do not use by default. On a desktop
   where Perch cannot register hotkeys, the page says so and greys out.
 
+### Changed
+
+- **Less work while you drag windows or switch desktops on Plasma** (PERC-0230)
+  A drag no longer makes a new timer for every frame, a burst of title
+  changes sends one report, and switching desktops sends nothing.
+- **Less work on X11** (PERC-0225)
+  Moving a window costs about a quarter of the requests to the X server
+  it did, and Perch ignores property changes that do not affect it.
+- **Settings unknown to this version are kept, not treated as damage** (PERC-0151)
+  A `[general]` setting added by a newer Perch no longer makes this one
+  fall back to the backup. Releases up to 2.0.2 still do.
+
 ### Fixed
 
 - **KDE: apps are told apart by their real names** (PERC-0246)
@@ -61,7 +73,7 @@ Sections under each release are populated on a best-effort basis — empty secti
 - **GNOME: only Perch can drive the Shell extension** (PERC-0070)
   Other programs on the desktop can no longer ask it to move or close
   windows.
-- **GNOME: the tray says when the extension is missing** (PERC-0092)
+- **GNOME: the tray says when the extension is missing** (part of PERC-0092)
   Instead of "no compatible compositor", the tray and the setup wizard
   say to install Perch's GNOME Shell extension.
 - **Hyprland: Perch moves the window it means** (PERC-0045, PERC-0215, PERC-0216, PERC-0229)
@@ -89,13 +101,13 @@ Sections under each release are populated on a best-effort basis — empty secti
   It logs a warning instead of crashing at every launch.
 - **A tray action that fails is recorded in perch.log** (PERC-0222)
 - **The About box link opens safely from the AppImage** (PERC-0223)
+  It now opens the browser the same way as the other links.
 - **X11 window-manager workarounds the manual described now exist** (PERC-0228)
   Electron and Chromium apps that name themselves late are restored like
   any other app. Steam's own start-up moves are no longer remembered as
   yours. On i3, Perch leaves tiled windows to i3 and puts floating
   windows back exactly, where before they drifted up by the title bar on
   every restore.
-  It now opens the browser the same way as the other links.
 - **Rare request and file mix-ups at start and quit** (PERC-0224)
   `perch --settings` sent while Perch is starting opens the window once
   it is up. A menu click during shutdown is ignored. A second copy no
@@ -189,7 +201,7 @@ Sections under each release are populated on a best-effort basis — empty secti
   A splash screen that closed at once could still be reported as open.
   Apps that name themselves late are restored as soon as they do,
   rather than a second later.
-- **Perch refuses to start its KWin support on Plasma 5** (PERC-0051)
+- **Perch refuses to start its KWin support on Plasma 5** (part of PERC-0051)
   It needs Plasma 6, as the manual says, and now says so instead of
   failing in odd ways.
 - **A failed step in a multi-step window move is reported**
@@ -233,21 +245,6 @@ Sections under each release are populated on a best-effort basis — empty secti
   Another program on your desktop could pretend to be Perch's helper
   inside KWin, or take Perch's place after it quit and receive window
   titles. Window titles are also kept out of error messages.
-
-### Performance
-
-- **Less work while you drag windows or switch desktops on Plasma** (PERC-0230)
-  A drag no longer makes a new timer for every frame, a burst of title
-  changes sends one report, and switching desktops sends nothing.
-- **Less work on X11** (PERC-0225)
-  Moving a window costs about a quarter of the requests to the X server
-  it did, and Perch ignores property changes that do not affect it.
-
-### Changed
-
-- **Settings unknown to this version are kept, not treated as damage** (PERC-0151)
-  A `[general]` setting added by a newer Perch no longer makes this one
-  fall back to the backup. Releases up to 2.0.2 still do.
 
 ## [2.0.2] — 2026-11-21
 
