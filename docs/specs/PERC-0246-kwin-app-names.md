@@ -78,7 +78,7 @@ def rename_window(self, old: str, new: str) -> None:
 
 It moves the record, sets the record's `identity` to `new`, keeps `last_seen`, and marks the store dirty. With no record under `old`, or one already under `new`, it does nothing.
 
-`Reducer._track` calls it with `app:<old_app_id>` and `compute_identity(info)` for every main window (`is_main_window`) that has an `old_app_id`. `_track` runs before any decision, both when a window opens and in the pass over open windows at start, so the first restore after the update already finds the position.
+`Reducer._track` calls it with `app:<old_app_id>` and `compute_identity(info)` for every main window (`is_main_window`) that Perch manages (`_is_managed`) and that has an `old_app_id`. An excluded window moves nothing: it would take a position another app may still need. `_track` runs before any decision, both when a window opens and in the pass over open windows at start, so the first restore after the update already finds the position.
 
 The entry is moved, not copied: a copy left behind would bring a position back after the user chose *Forget this window*.
 
@@ -87,11 +87,11 @@ The entry is moved, not copied: a copy left behind would bring a position back a
 ## 5. Invariants
 
 - **INV-1** — On Plasma Wayland, a window that sets an app id is reported with that app id, and with its program file's name in `old_app_id`.
-  *Test:* `tests/backend/kwin/test_live_kwin.py`, `test_a_wayland_window_is_named_by_its_app_id`.
+  *Test:* `tests/backend/kwin/test_live_kwin.py`, `test_a_wayland_window_is_named_by_its_app_id`; and the scenario of INV-2, which also runs where the live test is skipped.
   *Breaks when:* the script sends `resourceName` as `app_id`, as it does today.
 
 - **INV-2** — An X11 window whose class differs from its desktop file name keeps `resourceName` as `app_id`, with an empty `old_app_id`.
-  *Test:* `tests/backend/kwin/js/harness.mjs`, scenario `an_app_is_named_by_its_app_id`, with the X11 rows of § 2.
+  *Test:* `tests/backend/kwin/js/harness.mjs`, scenario `an_app_is_named_by_its_app_id`, with every row of § 2 and an X11 window whose `resourceName` (`Navigator`), `resourceClass` (`firefox`) and `desktopFileName` (`org.mozilla.firefox`) all differ.
   *Breaks when:* the script uses `resourceClass` or `desktopFileName` for every window.
 
 - **INV-3** — A pattern whose `app_id` matches only the old name still matches the window, and one matching neither name does not.
@@ -110,21 +110,22 @@ The entry is moved, not copied: a copy left behind would bring a position back a
   *Test:* `tests/core/test_state_store.py`, `test_rename_keeps_an_existing_record`.
   *Breaks when:* `rename_window` overwrites.
 
-- **INV-7** — After *Forget this window*, opening the app again restores nothing.
+- **INV-7** — After a position was moved to the new name and then removed with *Forget this window*, opening the app again restores nothing, unless an entry has been written under the old name since.
   *Test:* `tests/core/test_reducer.py`, `test_a_forgotten_window_is_not_brought_back_by_its_old_name`.
   *Breaks when:* the old entry is copied instead of moved.
 
 ## 6. Failure modes
 
-- **Several apps shared the old name** (`app:python3.13`). The first of them to open takes the shared position, which may be another app's. That is what happens on every open today; after this it happens once, and each app then keeps its own.
-- **The app sets its app id after its window is announced.** The window carries the old name until its next property report, then the new one. The rename runs again on that report.
+- **Several apps shared the old name** (`app:python3.13`). The first of them to open takes the shared position, which may be another app's. That is what happens on every open today; after this only the first to open takes it.
+- **The app sets its app id after its window is announced.** The window carries the old name until its next property report, then the new one. The rename runs on that report. An app that does this every time is not reliably restored, because it opens under the old name.
+- **Both names have an entry**, as when two program files of one app were each remembered, or another app still uses the old name. The old entry stays until retention drops it. If the user forgets the new one, the next open under that old name moves the old one in.
 - **`resourceClass` and `desktopFileName` differ on a Wayland window.** It keeps today's name. Nothing is lost.
 - **The user goes back to Perch 2.0.2.** The file still loads. An app that was renamed starts there without a remembered position.
 - **A rule written for a shared program name** (`app_id = "python3*"`) still matches every app it matched before.
 
 ## 7. Tests
 
-The files and names are in § 5: INV-1 is a live test on the virtual KWin the suite already starts, INV-2 a scenario in the script harness, and INV-3, INV-4, INV-5, INV-6 and INV-7 are unit tests. `tests/backend/kwin/test_protocol.py` also checks that `decode_window_info` reads `old_app_id` and defaults it to `""`. Each is seen to fail before its part of the fix exists.
+The files and names are in § 5: INV-1 is a live test on the virtual KWin the suite already starts, INV-2 a scenario in the script harness that also covers INV-1, and INV-3, INV-4, INV-5, INV-6 and INV-7 are unit tests. `tests/core/test_reducer.py` also checks that an excluded window moves no entry. `tests/backend/kwin/test_protocol.py` also checks that `decode_window_info` reads `old_app_id` and defaults it to `""`. Each is seen to fail before its part of the fix exists.
 
 ## 8. Alternatives considered (and rejected)
 
@@ -142,7 +143,7 @@ The files and names are in § 5: INV-1 is a live test on the virtual KWin the su
 
 | Rule | What catches a breach |
 |------|----------------------|
-| INV-1 | `tests/backend/kwin/test_live_kwin.py`, `test_a_wayland_window_is_named_by_its_app_id` |
+| INV-1 | `tests/backend/kwin/test_live_kwin.py`, `test_a_wayland_window_is_named_by_its_app_id`; `tests/backend/kwin/test_script_logic.py`, scenario `an_app_is_named_by_its_app_id` |
 | INV-2 | `tests/backend/kwin/test_script_logic.py`, scenario `an_app_is_named_by_its_app_id` |
 | INV-3 | `tests/core/test_matching.py`, `test_the_old_app_id_still_matches` |
 | INV-4 | `tests/core/test_matching.py`, `test_an_empty_old_app_id_matches_nothing` |
@@ -155,6 +156,7 @@ The files and names are in § 5: INV-1 is a live test on the virtual KWin the su
 - `docs/02-state-format.md` § Match patterns and § Identity keying: the old name, and when an entry is renamed.
 - `docs/03-backend-interface.md`: the `old_app_id` field.
 - `docs/05-backend-kwin.md` § Identity sourcing, the `WindowAdded` payload fields and the XWayland edge case, which says `resourceName` is often empty there; § 2 measured it filled.
+- `docs/testing/kwin-checklist.md` § XWayland caveat sweep, which expects `app_id` to be often empty.
 - `CHANGELOG.md` and `ROADMAP.md`, through their stores.
 
 ## 12. Cold-eyes loop log
