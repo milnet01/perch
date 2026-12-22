@@ -32,6 +32,7 @@ _SCENARIOS = [
     "a_window_with_a_fixed_height_is_not_resizable",
     "a_placement_keeps_to_the_size_limits",
     "a_placement_sees_past_kwins_own_minimum",
+    "an_app_is_named_by_its_app_id",
 ]
 
 

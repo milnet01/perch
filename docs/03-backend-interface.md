@@ -66,6 +66,7 @@ class WindowInfo:
     parent:      WindowId | None = None    # transient-for relationship
     role:        str = ""                  # X11 WM_WINDOW_ROLE; "" on Wayland
     resizable:   bool = True               # False when its width or height is fixed
+    old_app_id:  str = ""                  # KWin only: the app_id Perch 2.0.2 and older gave it, if different
 
 
 @dataclass(frozen=True, slots=True)

@@ -244,6 +244,7 @@ _CLIENT = """
 import sys, time
 from PySide6.QtWidgets import QApplication, QWidget
 app = QApplication(sys.argv)
+app.setDesktopFileName("org.example.PerchProbe")
 w = QWidget()
 w.setWindowTitle("perch-live-probe")
 w.resize(320, 240)
@@ -291,6 +292,34 @@ async def _scenario_moved_window() -> None:
         client.kill()
         client.wait()
         await b.stop()
+
+
+async def _scenario_named_by_app_id() -> None:
+    b = _backend()
+    opened: list[WindowInfo] = []
+    b.window_opened.connect(
+        lambda info: opened.append(info) if info.title == "perch-live-probe" else None
+    )
+    await b.start()
+    client = _open_probe_client()
+    try:
+
+        async def is_open() -> bool:
+            return bool(opened)
+
+        await _until(is_open, "the KWin script to report the probe window", 10.0)
+        assert opened[0].app_id == "org.example.PerchProbe"
+        # The program file KWin names is the interpreter behind the venv link.
+        assert opened[0].old_app_id.startswith("python")
+    finally:
+        client.kill()
+        client.wait()
+        await b.stop()
+
+
+def test_a_wayland_window_is_named_by_its_app_id() -> None:
+    """PERC-0246: every Python app was one app, named after the interpreter."""
+    _in_fresh_process(_scenario_named_by_app_id)
 
 
 def test_a_moved_window_reports_its_new_geometry() -> None:

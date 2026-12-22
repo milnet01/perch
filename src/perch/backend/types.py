@@ -58,6 +58,8 @@ class WindowInfo:
     role: str = ""
     # False when the width or height is fixed: a password prompt, a mini player.
     resizable: bool = True
+    # KWin only: the app_id Perch 2.0.2 and older gave this window, when it differs.
+    old_app_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

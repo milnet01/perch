@@ -166,6 +166,7 @@ def decode_window_info(payload: dict[str, Any]) -> WindowInfo:
         role=str(payload.get("role", "")),
         parent=str(payload.get("parent") or "") or None,
         resizable=payload.get("resizable") is not False,
+        old_app_id=str(payload.get("old_app_id", "")),
     )
 
 

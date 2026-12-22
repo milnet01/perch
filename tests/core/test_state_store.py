@@ -133,6 +133,36 @@ def test_record_window_marks_dirty(state_path: Path) -> None:
     assert store.state.windows["app:firefox"].geometry == Geometry(0, 0, 800, 600)
 
 
+def test_rename_moves_the_record(state_path: Path) -> None:
+    """PERC-0246: same position and date, under the new name only."""
+    store = StateStore(state_path)
+    store.record_window("app:konsole", Geometry(1, 2, 300, 400), "DP-1", 0)
+    old = store.get_last_seen("app:konsole")
+    assert old is not None
+    seen = old.last_seen
+    store._dirty = False
+
+    store.rename_window("app:konsole", "app:org.kde.konsole")
+
+    assert list(store.state.windows) == ["app:org.kde.konsole"]
+    new = store.state.windows["app:org.kde.konsole"]
+    assert new.identity == "app:org.kde.konsole"
+    assert (new.geometry, new.last_seen) == (Geometry(1, 2, 300, 400), seen)
+    assert store.is_dirty()
+
+
+def test_rename_keeps_an_existing_record(state_path: Path) -> None:
+    store = StateStore(state_path)
+    store.record_window("app:old", Geometry(1, 1, 100, 100), "DP-1", 0)
+    store.record_window("app:new", Geometry(2, 2, 200, 200), "DP-1", 0)
+
+    store.rename_window("app:old", "app:new")
+
+    assert store.state.windows["app:new"].geometry == Geometry(2, 2, 200, 200)
+    assert store.state.windows["app:old"].geometry == Geometry(1, 1, 100, 100)
+
+
+
 async def test_forget_window_removes_and_marks_dirty(
     state_path: Path,
 ) -> None:

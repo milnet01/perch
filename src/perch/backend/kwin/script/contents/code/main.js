@@ -123,11 +123,24 @@ function hasFixedSide(w) {
         (min.width >= max.width || min.height >= max.height);
 }
 
+// The app's own id. For a native Wayland window KWin puts it in both
+// resourceClass and desktopFileName, and names resourceName after the program
+// file, which every Python app shares. KWin has no "is Wayland" property, so
+// an X11 window whose two names agree gets that name too.
+function appName(w) {
+    const cls = w.resourceClass || "";
+    return cls && cls === w.desktopFileName ? cls : (w.resourceName || "");
+}
+
 function describeWindow(w) {
-    var g = w.frameGeometry;
+    const g = w.frameGeometry;
+    const app = appName(w);
+    const programName = w.resourceName || "";
     return {
         id: winId(w),
-        app_id: w.resourceName || "",
+        app_id: app,
+        // What Perch 2.0.2 and older sent as app_id, when it differs.
+        old_app_id: programName === app ? "" : programName,
         wm_class: w.resourceClass || "",
         title: w.caption || "",
         pid: (typeof w.pid === "number") ? w.pid : 0,

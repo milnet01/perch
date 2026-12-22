@@ -268,10 +268,12 @@ class Reducer:
         )
 
     def _track(self, info: WindowInfo, *, notify: bool = True) -> bool:
-        """Cache ``info``. Return whether anything the tray shows changed,
-        and with ``notify`` tell it so."""
+        """Cache ``info``, and move its saved position off an old app name.
+        Return whether anything the tray shows changed, and with ``notify``
+        tell it so."""
         old = self._windows.get(info.id)
         self._windows[info.id] = info
+        self._adopt_old_record(info)
         changed = old is None or (old.app_id, old.wm_class, old.title, old.type) != (
             info.app_id,
             info.wm_class,
@@ -281,6 +283,17 @@ class Reducer:
         if changed and notify:
             self._windows_changed()
         return changed
+
+    def _adopt_old_record(self, info: WindowInfo) -> None:
+        """Move a position saved under the app's old name to its new one.
+
+        Not for a dialog or an excluded window: another app may share the old
+        name and still need the record (docs/02 §Identity keying).
+        """
+        if info.old_app_id and is_main_window(info) and self._is_managed(info):
+            self.state_store.rename_window(
+                f"app:{info.old_app_id}", compute_identity(info)
+            )
 
     def _windows_changed(self) -> None:
         if self.on_windows_changed is not None:

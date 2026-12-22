@@ -1,7 +1,7 @@
 <!-- ants-spec-format: 1 -->
 # PERC-0246 — Name a KDE app by its app id
 
-**Status:** spec draft (2026-12-22).
+**Status:** implemented (2026-12-22).
 **Kind:** fix.
 **Source:** ROADMAP PERC-0246 (report from the album-builder session, 2026-12-22).
 **Layman:** On KDE, Perch tells apps apart by their real name instead of their program file, and your saved positions, rules, layouts and exclusions keep working.

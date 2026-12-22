@@ -135,9 +135,7 @@ def match_window(pattern: MatchPattern, window: WindowInfo) -> bool:
     if pattern.catch_all:
         return True
 
-    if pattern.app_id is not None and not fnmatchcase(
-        window.app_id, pattern.app_id
-    ):
+    if pattern.app_id is not None and not _app_id_matches(pattern.app_id, window):
         return False
     if pattern.wm_class is not None and not fnmatchcase(
         window.wm_class, pattern.wm_class
@@ -151,6 +149,14 @@ def match_window(pattern: MatchPattern, window: WindowInfo) -> bool:
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
+def _app_id_matches(glob: str, window: WindowInfo) -> bool:
+    """True if ``glob`` matches the window's app id, or its old one: a rule
+    written before Perch learned the new name must keep working."""
+    return fnmatchcase(window.app_id, glob) or (
+        bool(window.old_app_id) and fnmatchcase(window.old_app_id, glob)
+    )
+
+
 def compile_title(raw: str) -> regex.Pattern[str]:
     """Compile a title pattern into the object :func:`match_window` searches.
 

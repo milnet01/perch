@@ -176,7 +176,7 @@ Used by `exclusions`, `rules`, and `layouts.*.windows`. Fields:
 
 | Field | Matches against | Wildcard |
 |---|---|---|
-| `app_id` | Wayland `app_id`, or X11 `WM_CLASS` instance | glob |
+| `app_id` | Wayland `app_id`, or X11 `WM_CLASS` instance. On KDE, also the name Perch 2.0.2 and older used, so rules written then still match | glob |
 | `wm_class` | X11 `WM_CLASS` class (fallback for cross-compat) | glob |
 | `title` | Window title | regex (anchored with `^`/`$` if the user wants) |
 | `pid` | Process id (rarely used; for one-shot targeting) | exact |
@@ -227,6 +227,7 @@ identity = "app:<app_id>" [ "::title:<title_regex>" ] [ "::rolespecific:<X>" ]
 ```
 
 - The *first* segment is always `app:<app_id>` (falling back to `app:<wm_class>` on X11 when `app_id` is not known).
+- On KDE, Perch 2.0.2 and older used the program file's name (`app:konsole`, not `app:org.kde.konsole`). When a main window that Perch manages reports such an old name, its entry is moved to the new key, unless the new key already has one.
 - Extra segments are added when the user (or a rule) pins on title / role / pid.
 - A window reporting neither `app_id` nor `wm_class` has no identity. Perch still places it, and the dialog's window list shows `app:unknown`, but no `windows` entry is written under that key — every such window shares it, so each would overwrite the last.
 

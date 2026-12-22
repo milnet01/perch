@@ -112,6 +112,13 @@ def test_decode_window_info_builds_expected_shape() -> None:
     assert info.role == "browser"
 
 
+def test_decode_window_info_reads_the_old_app_id() -> None:
+    """PERC-0246: a payload without the field gives the empty default."""
+    named = decode_window_info({"id": "x", "app_id": "a", "old_app_id": "python3.12"})
+    assert named.old_app_id == "python3.12"
+    assert decode_window_info({"id": "x", "app_id": "a"}).old_app_id == ""
+
+
 def test_decode_window_info_recovers_from_unknown_type_or_state() -> None:
     payload = {
         "id": "x",

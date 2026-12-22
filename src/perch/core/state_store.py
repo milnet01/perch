@@ -326,6 +326,20 @@ class StateStore:
         )
         self._dirty = True
 
+    def rename_window(self, old: str, new: str) -> None:
+        """Move the record under ``old`` to ``new``, unless ``new`` has one.
+
+        Moved, not copied: a copy would bring the position back after the
+        user forgot the window.
+        """
+        windows = self.state.windows
+        if old not in windows or new in windows:
+            return
+        record = windows.pop(old)
+        record.identity = new
+        windows[new] = record
+        self.mark_dirty()
+
     def forget_window(self, identity: str) -> None:
         if identity in self.state.windows:
             del self.state.windows[identity]

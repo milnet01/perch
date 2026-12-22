@@ -107,7 +107,7 @@ Every method on `io.github.milnet01.Perch.KWin1` has signature `s` (one JSON-enc
 
 | KWin signal (Plasma 6) | Perch D-Bus method (`s` payload) | Payload fields |
 |---|---|---|
-| `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role` |
+| `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, old_app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role` |
 | `workspace.windowRemoved(window)` | `WindowRemoved` | `id` |
 | `window.frameGeometryChanged(old)` | `WindowGeometryChanged` (debounced) | same as `WindowAdded` (full snapshot) |
 | `window.captionChanged()` (and other property signals) | `WindowPropertiesChanged` (debounced) | same as `WindowAdded` |
@@ -316,7 +316,8 @@ Capabilities(
 
 | Field | KWin source (via script, Plasma 6 API) |
 |---|---|
-| `app_id` | `window.resourceName` (Wayland) — same field name for X11 `WM_CLASS.instance` under KWin |
+| `app_id` | `window.resourceClass` when it equals `window.desktopFileName`, else `window.resourceName`. A native Wayland window has its app id in both; its `resourceName` is the program file's name, which every Python app shares. An X11 window's `resourceName` is its `WM_CLASS` instance |
+| `old_app_id` | `window.resourceName` when it differs from `app_id`: what Perch 2.0.2 and older sent as `app_id`. Rules and saved positions made under it keep working ([02 §Identity keying](02-state-format.md#identity-keying)) |
 | `wm_class` | `window.resourceClass` |
 | `title` | `window.caption` |
 | `pid` | `window.pid` |
@@ -336,7 +337,7 @@ If/when Plasma 5 support is added (post-v1), it ships as a *second* bundled scri
 ## Edge cases
 
 - **Window with no `app_id`** (some Java / Electron apps early in startup): the script withholds `WindowAdded`, checking every `WM_CLASS_POLL_MS`, and sends it as soon as `app_id` is non-empty; after `WM_CLASS_RETRY_MS` it sends `app_id=""` and the core uses title-based identity.
-- **XWayland clients** are reported by KWin alongside native Wayland windows. They have `resourceClass` set and often empty `resourceName`; the core handles identity uniformly.
+- **XWayland clients** are reported by KWin alongside native Wayland windows. They have both `resourceName` and `resourceClass` set (measured 2026-12-22 on a virtual KWin).
 - **Per-output scaling**: KWin reports logical coordinates; Perch stores them as-is.
 - **Decorations**: the script's `frameGeometry` values include server-side decorations. Numbers are directly comparable to what the X11 backend produces *after* `_NET_FRAME_EXTENTS` subtraction — documented so cross-session-type continuity works.
 - **API break on 6.x.y minor releases**: KWin scripting has no formal stability promise. Each point release should be smoke-tested. See [11-roadmap.md](11-roadmap.md) risks list.

@@ -221,6 +221,74 @@ async def test_restore_last_seen(tmp_path: Path) -> None:
     ]
 
 
+async def _open(backend: MockBackend, reducer: Reducer, window: WindowInfo) -> None:
+    backend._spawn_window(window)
+    await reducer.handle_window_opened(window)
+
+
+@pytest.mark.parametrize("open_at_start", [False, True])
+async def test_a_position_saved_under_the_old_name_is_restored(
+    tmp_path: Path, open_at_start: bool
+) -> None:
+    """PERC-0246: Perch 2.0.2 saved KDE apps under their program file's name."""
+    backend, reducer, store = await _make({}, tmp_path)
+    store.record_window("app:konsole", Geometry(500, 300, 1200, 800), "DP-1", 2)
+    window = replace(_window(app_id="org.kde.konsole"), old_app_id="konsole")
+    if open_at_start:
+        backend._spawn_window(window)
+        await reducer.start()
+    else:
+        await reducer.start()
+        await _open(backend, reducer, window)
+
+    geom_calls = [
+        args for name, args in backend.commands.entries if name == "set_geometry"
+    ]
+    assert geom_calls == [("w1", Geometry(500, 300, 1200, 800), "DP-1", 2)]
+    assert store.get_last_seen("app:konsole") is None
+
+
+async def test_a_forgotten_window_is_not_brought_back_by_its_old_name(
+    tmp_path: Path,
+) -> None:
+    backend, reducer, store = await _make({}, tmp_path)
+    store.record_window("app:konsole", Geometry(500, 300, 1200, 800), "DP-1", 2)
+    await reducer.start()
+    window = replace(_window(app_id="org.kde.konsole"), old_app_id="konsole")
+    await _open(backend, reducer, window)
+    assert store.get_last_seen("app:org.kde.konsole") is not None
+
+    store.forget_window("app:org.kde.konsole")
+    reducer.handle_window_closed("w1")
+    backend.commands.entries.clear()
+    await _open(backend, reducer, replace(window, id="w2"))
+
+    assert backend.commands.names() == []
+
+
+@pytest.mark.parametrize(
+    ("config", "change"),
+    [
+        ({"exclusions": {"patterns": [{"app_id": "org.example.*"}]}}, {}),
+        ({}, {"resizable": False}),
+    ],
+    ids=["excluded", "not a main window"],
+)
+async def test_an_unremembered_window_takes_no_position(
+    tmp_path: Path, config: dict[str, Any], change: dict[str, Any]
+) -> None:
+    """The shared old name may be another app's position (PERC-0246)."""
+    backend, reducer, store = await _make(config, tmp_path)
+    store.record_window("app:python3.12", Geometry(1, 2, 300, 400), "DP-1", 0)
+    await reducer.start()
+    window = replace(
+        _window(app_id="org.example.Probe"), old_app_id="python3.12", **change
+    )
+    await _open(backend, reducer, window)
+
+    assert list(store.state.windows) == ["app:python3.12"]
+
+
 async def test_restore_suppressed_when_restore_on_open_false(
     tmp_path: Path,
 ) -> None:

@@ -136,6 +136,28 @@ const scenarios = {
         assert(sent.length === 1, "not reported within 400 ms: " + sent.length);
         assert(JSON.parse(sent[0].args[0]).app_id === "late", "wrong app id");
     },
+    // PERC-0246: the first four rows were measured on a virtual KWin; in the
+    // fifth, an X11 window, all three names differ.
+    an_app_is_named_by_its_app_id() {
+        const names = (resourceName, resourceClass, desktopFileName) => {
+            const k = boot(); k.resolveOwner();
+            k.workspace.windowAdded.emit(
+                makeWindow("w1", { resourceName, resourceClass, desktopFileName }));
+            const sent = JSON.parse(added(k, "w1")[0].args[0]);
+            return sent.app_id + "|" + sent.old_app_id;
+        };
+        const cases = [
+            ["python3.12", "org.example.Probe", "org.example.Probe", "org.example.Probe|python3.12"],
+            ["python3.12", "python3", "python3", "python3|python3.12"],
+            ["p-x11-id", "p-x11-id", "org.example.Probe", "p-x11-id|"],
+            ["p-x11-noid", "p-x11-noid", "python3", "p-x11-noid|"],
+            ["Navigator", "firefox", "org.mozilla.firefox", "Navigator|"],
+        ];
+        for (const [name, cls, desktop, want] of cases) {
+            const got = names(name, cls, desktop);
+            assert(got === want, "wanted " + want + ", got " + got);
+        }
+    },
     // PERC-0193: no per-window event goes out before WindowAdded.
     no_geometry_before_window_added() {
         const k = boot(); k.resolveOwner();

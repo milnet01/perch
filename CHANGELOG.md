@@ -32,6 +32,13 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Fixed
 
+- **KDE: apps are told apart by their real names** (PERC-0246)
+  Perch named an app after its program file, so apps written in Python
+  shared one remembered position, and an app was forgotten when its file
+  was renamed. It now uses the app's own name. Your rules, layouts and
+  exclusions still match the old names, and a remembered position moves
+  to the new name the first time Perch sees the app. If several apps
+  shared one position, the first one opened takes it.
 - **Small fixed-height windows are no longer stretched** (PERC-0247)
   A window whose width or height cannot change, such as a mini player,
   no longer takes or replaces its app's remembered size. On KDE, Perch

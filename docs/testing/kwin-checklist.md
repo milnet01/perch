@@ -83,8 +83,7 @@ The window must END at the remembered spot every time.
 If a user is running an XWayland client under Plasma Wayland:
 
 - [ ] XWayland windows appear in Perch's window list with
-      `wm_class` set and `app_id` often empty — core falls back to
-      `wm_class` for identity.
+      both `app_id` and `wm_class` set.
 - [ ] XWayland window `type` reports correctly (dialog, utility, etc.)
       via KWin's already-translated `windowType`.
 - [ ] Coordinates are in logical pixels (KWin does the XWayland ↔

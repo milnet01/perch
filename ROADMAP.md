@@ -1300,7 +1300,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: in-session-2026-12-22 (README check).
   Lanes: packaging.
 
-- 📋 [PERC-0246] **KWin: name an app by its app id, not its program file.**
+- ✅ [PERC-0246] **KWin: name an app by its app id, not its program file.**
   main.js sends resourceName as app_id. For a native Wayland window KWin
   fills that with the executable file name (WaylandWindow::updateResourceName)
   and puts the xdg app_id in resourceClass (XdgToplevelWindow::
@@ -1310,6 +1310,9 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   written against the old name (konsole becomes org.kde.konsole). Settle the
   carry-over first: old names must keep matching and old entries must be
   found. Correct docs/05-backend-kwin.md Identity sourcing in the same change.
+  Fixed: docs/specs/PERC-0246-kwin-app-names.md. The KWin script sends
+  the app id, WindowInfo.old_app_id carries the old name for matching,
+  and StateStore.rename_window moves the saved position.
   **Layman:** On KDE, Perch mixes up different apps written in Python, and forgets where an app belongs when its program file is renamed.
   Kind: fix.
   Source: peer report 2026-12-22 (album-builder session).

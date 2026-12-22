@@ -19,6 +19,7 @@ def _w(
     title: str = "Mozilla Firefox",
     pid: int = 1000,
     type_: WindowType = WindowType.NORMAL,
+    old_app_id: str = "",
 ) -> WindowInfo:
     return WindowInfo(
         id="w",
@@ -31,6 +32,7 @@ def _w(
         geometry=Geometry(0, 0, 800, 600),
         monitor="DP-1",
         desktop=0,
+        old_app_id=old_app_id,
     )
 
 
@@ -110,6 +112,20 @@ def test_parse_non_bool_catch_all_rejected() -> None:
 def test_catch_all_matches_everything() -> None:
     p = parse_match({"catch_all": True}, "x")
     assert match_window(p, _w(app_id="anything"))
+
+
+def test_the_old_app_id_still_matches() -> None:
+    """PERC-0246: a rule written for the name Perch used to give an app."""
+    window = _w(app_id="org.kde.konsole", old_app_id="konsole")
+    assert match_window(parse_match({"app_id": "konsole"}, "x"), window)
+    assert match_window(parse_match({"app_id": "org.kde.*"}, "x"), window)
+    assert not match_window(parse_match({"app_id": "kate"}, "x"), window)
+
+
+def test_an_empty_old_app_id_matches_nothing() -> None:
+    from perch.core.matching import MatchPattern
+
+    assert not match_window(MatchPattern(app_id=""), _w(app_id="firefox"))
 
 
 def test_empty_pattern_matches_nothing_meaningfully() -> None:
