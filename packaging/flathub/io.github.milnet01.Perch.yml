@@ -156,5 +156,5 @@ modules:
     sources:
       - type: git
         url: https://github.com/milnet01/perch.git
-        tag: v2.0.2
+        tag: v2.1.0
         commit: 53535b26b792de9bd77beef47805378d989684ad

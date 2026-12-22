@@ -91,15 +91,35 @@
   <screenshots>
     <screenshot type="default">
       <caption>The tray menu showing active profile and snap presets</caption>
-      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.0.2/docs/screenshots/tray-menu.png</image>
+      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.1.0/docs/screenshots/tray-menu.png</image>
     </screenshot>
     <screenshot>
       <caption>The rules editor matching windows by class and title</caption>
-      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.0.2/docs/screenshots/rules-editor.png</image>
+      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.1.0/docs/screenshots/rules-editor.png</image>
     </screenshot>
   </screenshots>
 
   <releases>
+    <release version="2.1.0" date="2026-12-23" type="stable">
+      <url type="details">https://github.com/milnet01/perch/blob/v2.1.0/CHANGELOG.md#210--2026-12-23</url>
+      <description>
+        <p>Hotkeys work, and your windows stay where you put them.</p>
+        <ul>
+          <li>Snap hotkeys now work on KDE and X11 desktops. The Hotkeys page lists the built-in snaps, and "Load suggested bindings" fills empty rows with a suggested set of keys.</li>
+          <li>Turning your screen off no longer moves your windows.</li>
+          <li>Save your window arrangement as a layout from the tray menu. <em>Revert layout</em> puts the windows a chosen layout moved back where they were.</li>
+          <li>On KDE, apps are now told apart by their real names, so apps written in Python no longer share one remembered position. Your rules, layouts and exclusions still match the old names.</li>
+          <li>On KDE, Perch now starts correctly beside other apps that use KDE scripts.</li>
+          <li>Small fixed-height windows, such as mini players, are no longer stretched, and no longer replace their app's remembered size.</li>
+          <li>The AppImage now shows its tray icon.</li>
+          <li>The tray shows the layout you chose and whether Perch is paused. Choosing a layout now moves only the windows it lists.</li>
+          <li>Settings no longer saves a config that Perch would refuse to load, and backups of your config and remembered positions are better protected from damage and accidental overwriting.</li>
+          <li>On X11, classic apps such as xterm are now remembered, window changes are no longer missed, and tray snap presets work.</li>
+          <li>Fixes for Sway, Hyprland and GNOME, including Sway floating windows, Hyprland moving the intended window, and Perch connecting to its GNOME Shell extension.</li>
+          <li>Security: the Flatpak's Kerberos library is updated, Perch and its KWin helper now accept only each other, and only Perch can drive the GNOME Shell extension.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.0.2" date="2026-11-21" type="stable">
       <url type="details">https://github.com/milnet01/perch/blob/v2.0.2/CHANGELOG.md#202--2026-11-21</url>
       <description>

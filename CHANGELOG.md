@@ -8,6 +8,10 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-23
+
+**Theme:** Hotkeys work, and your windows stay where you put them.
+
 ### Added
 
 - **Save your window arrangement as a layout from the tray** (PERC-0109)
@@ -51,6 +55,9 @@ Sections under each release are populated on a best-effort basis — empty secti
   exclusions still match the old names, and a remembered position moves
   to the new name the first time Perch sees the app. If several apps
   shared one position, the first one opened takes it.
+- **KDE: Perch starts beside other apps that use KDE scripts** (PERC-0249)
+  KDE could give Perch's helper the same number as another app's. The
+  other helper then ran instead, and Perch could not connect.
 - **Small fixed-height windows are no longer stretched** (PERC-0247)
   A window whose width or height cannot change, such as a mini player,
   no longer takes or replaces its app's remembered size. On KDE, Perch
@@ -1011,6 +1018,6 @@ First stable release. Perch is a persistent, compositor-aware window geometry ma
 
 ### Security
 
-[Unreleased]: https://github.com/milnet01/perch/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/milnet01/perch/compare/v2.1.0...HEAD
 [1.1.0]: https://github.com/milnet01/perch/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/milnet01/perch/releases/tag/v1.0.0
