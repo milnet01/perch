@@ -7,7 +7,7 @@
 # Strategy
 #   1. Build the perch wheel.
 #   2. python-appimage assembles an AppDir around a portable manylinux_2_28
-#      interpreter (glibc 2.28 floor → runs on Ubuntu 20.04+, Debian 10+,
+#      interpreter (PySide6 needs glibc 2.34 → runs on Ubuntu 22.04+, Debian 12+,
 #      Fedora, openSUSE, ...) with perch + its deps pip-installed in.
 #   3. harvest-libs.sh (in an AlmaLinux 8 container) bundles the system libs the
 #      Qt xcb plugin needs but that python-appimage leaves out — sourced from
@@ -30,7 +30,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 PYVER="${PYTHON_VERSION:-3.12}"
-MANYLINUX_TAG="manylinux_2_28_x86_64"      # glibc 2.28 floor; bump in lockstep with docs/10-packaging.md
+MANYLINUX_TAG="manylinux_2_28_x86_64"      # interpreter baseline; bump in lockstep with docs/10-packaging.md
 CONTAINER="${CONTAINER:-$(command -v podman || command -v docker)}"
 [[ -n "$CONTAINER" ]] || { echo "ERROR: need podman or docker" >&2; exit 1; }
 

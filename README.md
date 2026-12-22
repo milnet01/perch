@@ -1,46 +1,68 @@
 # Perch 🪟
 
-> **Your windows, where you left them.** Perch quietly remembers where each of
-> your windows lives — which screen, which spot, what size — and puts them back
-> there every time they reopen.
+> **Your windows, where you left them.** Perch remembers where each of your
+> windows lives (which screen, which spot, what size) and puts it back there
+> when it reopens.
 
-Perch sits in your system tray and does one thing well: it stops you from
-dragging the same windows into the same places every single day. Open your
-editor and it lands on the left half of your second monitor, like it always
-does. Reconnect your laptop to your desk and everything shuffles back to where
-it belongs.
+Perch is a small, free app for people who use Linux on a desktop or laptop and
+are tired of dragging the same windows into the same places every day. It sits
+in your system tray, the row of small icons near the clock. Open your editor and
+it lands on the left half of your second monitor, like it always does.
+
+![Perch's settings window on its Layouts page, with a layout called "coding" that puts the editor on the left and the browser on the right](docs/screenshots/settings-layouts.png)
 
 **Status:** v2.0.2 · Linux · free & open source (GPL-3.0). See
 [`CHANGELOG.md`](CHANGELOG.md) for what's new.
+
+## Will it work on my desktop?
+
+| Your desktop | Does it work? |
+|---|---|
+| **KDE Plasma** (X11 or Wayland) | ✅ Yes |
+| **Other X11 desktops** (Xfce, MATE, Cinnamon, i3, …) | ✅ Yes, except "Snap focused window" in the tray menu, which does nothing in v2.0.2 |
+| GNOME on Wayland | 🚧 Not ready yet |
+| Sway and Hyprland | 🚧 Not ready yet |
+
+On the last two, Perch starts but cannot be relied on to place your windows.
+
+X11 and Wayland are the two systems Linux uses to draw windows. Your login
+screen or your desktop's "About" page usually says which one you have.
 
 ---
 
 ## Download & run
 
-Perch ships as an **AppImage** — a single file you download and run. **No
-installing, no dependencies, no Python to set up.** It works on any modern Linux
-desktop (Ubuntu 20.04+, Debian, Fedora, openSUSE, Arch, and more).
+The simplest way to get Perch is the **AppImage**: one file you download and
+run, with nothing to install. It needs a 64-bit Intel or AMD computer and a
+Linux system from about 2022 or later, such as Ubuntu 22.04 or Debian 12.
 
 1. Download `Perch-2.0.2-x86_64.AppImage` from the
    [**Releases page**](https://github.com/milnet01/perch/releases/latest).
-2. Make it runnable (once):
+2. Allow it to run. Either right-click the file, open **Properties** and allow
+   it to run as a program, or use a terminal:
    ```bash
    chmod +x Perch-2.0.2-x86_64.AppImage
    ```
-3. Run it:
+3. Double-click it, or run it from the terminal:
    ```bash
    ./Perch-2.0.2-x86_64.AppImage
    ```
 
-Perch appears in your system tray. Right-click the tray icon for everything —
-snap presets, layouts, and settings. To start it automatically at login, use
-the **General → Start at login** toggle in its settings.
+Right-click the tray icon for the menu. To start Perch when you log in, choose
+**Configure Perch…** and tick **Start Perch at login** on the General page.
 
-### openSUSE and Fedora: install the RPM
+**Can't see the icon?** In v2.0.2 the AppImage's tray icon can be blank, and
+some desktops hide tray icons. Open the settings window directly instead:
 
-Prefer a normal package that updates along with the rest of your system?
-Perch has a build repository, covering **openSUSE Tumbleweed** and **Fedora**
-from the same recipe in this repo.
+```bash
+./Perch-2.0.2-x86_64.AppImage --settings
+```
+
+With the packages below, the command is `perch --settings`.
+
+### openSUSE and Fedora: install the package
+
+This version updates along with the rest of your system.
 
 **openSUSE Tumbleweed**
 
@@ -50,73 +72,73 @@ sudo zypper refresh
 sudo zypper install perch
 ```
 
-**Fedora**
+**Fedora 44** (there is no Fedora 45 package yet)
 
 ```bash
 sudo dnf config-manager addrepo --from-repofile=https://download.opensuse.org/repositories/home:/milnet:/perch/Fedora_44/home:milnet:perch.repo
 sudo dnf install perch
 ```
 
-Your package manager will ask you to trust the repository's signing key the
-first time — that's expected. Afterwards Perch updates with everything else.
+The first time, your system asks you to trust the key that signs the packages.
+That is expected.
 
 ### Flatpak
 
-Perch is also a Flatpak, as a file on the
-[**Releases page**](https://github.com/milnet01/perch/releases/latest). It is
-not on Flathub. Download `io.github.milnet01.Perch.flatpak`, then:
+Perch is not on Flathub. Download `io.github.milnet01.Perch.flatpak` from the
+[**Releases page**](https://github.com/milnet01/perch/releases/latest), then:
 
 ```bash
 flatpak install --user io.github.milnet01.Perch.flatpak
 flatpak run io.github.milnet01.Perch
 ```
 
-Flatpak fetches the runtime Perch needs the first time. A Flatpak installed
-from a file does not update itself: install the next release's file over it.
+A Flatpak installed from a file does not update itself. To update, install the
+next release's file over it.
 
-> **Coming soon:** a one-command install via the AUR —
-> see the [roadmap](ROADMAP.md#v101--get-it-downloadable).
+A package for Arch Linux (AUR) is planned.
 
 ---
 
 ## What it does
 
-- **Remembers everything** about each window — position, size, which monitor,
-  which virtual desktop — and restores it when the window reopens.
-- **Snap presets** from the tray: centre, left/right half, the four quarters,
-  and "maximise on this screen".
-- **Named layouts** — flip your whole screen between "coding", "media", and
-  "writing" arrangements in one click.
-- **Rules** — *"always open Firefox on monitor 2, maximised"* and it just
-  happens.
-- **Docked vs. laptop profiles** — different window positions for when your
-  laptop is at your desk versus on its own.
-- **Global hotkeys** for snap presets.
-- **An exclusions list** so splash screens and little dialogs are left alone.
-- **Export / import** your setup so it survives a reinstall or moves to a new
-  machine.
+Most of this is set up in the settings window, on the page named in brackets.
 
-## Will it work on my desktop?
+- **Remembers every window**: position, size, monitor and virtual desktop. It
+  restores them when the window reopens. (Windows)
+- **Snaps a window into place**: left or right half, a quarter, centred, or
+  filling the screen. (tray menu, or Windows)
+- **Named layouts**: arrange several windows at once, such as "coding" or
+  "writing", with one click in the tray menu. (Layouts)
+- **Rules**: *"always open Firefox on monitor 2, maximised"*. (Rules)
+- **Profiles**: different window positions for your desk and for your laptop on
+  its own. (Profiles)
+- **Exclusions**: apps and small windows Perch should leave alone. (Exclusions)
+- **Pause**: Perch moves nothing on its own until you switch it back on. (tray
+  menu)
+- **Export and import**: keep your set-up through a reinstall, or move it to
+  another computer. (Import / Export)
 
-Perch supports the mainstream Linux display servers through a plug-in design.
+**Not working yet:** the Hotkeys page saves keyboard shortcuts for snapping, but
+in v2.0.2 they do nothing. The fix is due in the next release.
 
-| Your desktop | Support |
-|---|---|
-| **KDE Plasma** (X11 or Wayland) | ✅ full |
-| **Any X11 desktop** (Xfce, MATE, Cinnamon, i3, …) | ✅ full |
-| GNOME (Wayland) | 🚧 stub — help wanted |
-| Sway / wlroots | 🚧 stub — help wanted |
-| Hyprland | 🚧 stub — help wanted |
+## Stopping or removing Perch
 
-The "stub" backends have the wiring in place but need a contributor to finish
-them — adding one means implementing a single interface
-([`docs/03-backend-interface.md`](docs/03-backend-interface.md)), no changes to
-Perch's core.
+- **Stop it:** right-click the tray icon and choose **Quit Perch**.
+- **Stop it starting at login:** untick **Start Perch at login** in the settings.
+  Do this before you remove Perch.
+- **Remove it:** delete the AppImage file, or run the line for your package:
+  ```bash
+  sudo zypper remove perch                            # openSUSE
+  sudo dnf remove perch                               # Fedora
+  flatpak uninstall --user io.github.milnet01.Perch   # Flatpak
+  ```
+- **Your settings** stay in `~/.config/perch/`, and the remembered positions in
+  `~/.local/state/perch/`. The Flatpak keeps both inside
+  `~/.var/app/io.github.milnet01.Perch/`. Delete them to start afresh.
 
 ## Windows?
 
-Not yet — Perch is Linux-only today. A Windows edition (same idea, native
-Win32 backend, fully self-contained installer) is on the
+Perch is for Linux only today. A Windows edition is on the
 [roadmap](ROADMAP.md#windows-edition--separate-track).
 
 ---
@@ -136,11 +158,14 @@ perch --version
 - **Full dev setup, tests, and the pre-push check:**
   [`docs/contributing-dev-setup.md`](docs/contributing-dev-setup.md).
 - **Build the AppImage yourself:** [`packaging/appimage/`](packaging/appimage/README.md).
-- **Design docs (how it all works):** [`docs/`](docs/).
+- **Design docs:** start with [`docs/00-overview.md`](docs/00-overview.md).
+- **Support for another desktop:** each one is a "backend", a module behind a
+  single interface ([`docs/03-backend-interface.md`](docs/03-backend-interface.md)).
+  GNOME, Sway and Hyprland have unfinished ones, and help is welcome.
 
-Contributions welcome — please read [`CONTRIBUTING.md`](CONTRIBUTING.md) first.
-Perch is **docs-first**: any behaviour change updates the relevant `docs/` file
-in the same change.
+Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. Perch is
+**docs-first**: any behaviour change updates the relevant `docs/` file in the
+same change.
 
 ## License
 

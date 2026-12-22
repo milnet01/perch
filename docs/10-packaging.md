@@ -75,9 +75,9 @@ runs on a bare desktop with nothing pre-installed. Recipe and full rationale:
 
 1. `pip wheel` builds the `perch` wheel.
 2. [`python-appimage`](https://github.com/niess/python-appimage) assembles an
-   AppDir around a **manylinux_2_28** interpreter — glibc **2.28** floor, so the
-   AppImage runs on Ubuntu 20.04+, Debian 10+, Fedora, openSUSE, Arch — and
-   pip-installs perch + its deps into it.
+   AppDir around a **manylinux_2_28** interpreter and pip-installs perch + its
+   deps into it. The AppImage runs on Ubuntu 22.04+, Debian 12+, Fedora,
+   openSUSE and Arch (see *glibc floor* below).
 3. `harvest-libs.sh` runs in an **AlmaLinux 8** container (matching that glibc
    2.28 baseline) and bundles the libraries `python-appimage` leaves out but the
    GUI dlopens at runtime: `libxcb-cursor`, the `xcb-util` family,
@@ -92,11 +92,12 @@ stack (`libGL`/`libdrm`/`libgbm` — driver-specific), and the X core libs
 (`libX11`, `libxcb.so.1`) that every X server already ships. Bundling those
 would break hardware acceleration or clash with the live X server.
 
-**glibc floor.** `manylinux_2_28` (glibc 2.28) is the bundled-interpreter
-baseline and the AppImage's effective floor. It is pinned in
-`packaging/appimage/build.sh` (`MANYLINUX_TAG`); moving it is a portability
-decision — bump it here and in that script in lockstep, and re-run the
-bare-container check below.
+**glibc floor.** The AppImage needs glibc **2.34**, because the bundled PySide6
+wheel's Qt does (`objdump -T` on `libQt6Core.so.6` in the 2.0.2 AppImage,
+2026-12-22). The interpreter's own baseline is lower: `manylinux_2_28`, pinned
+in `packaging/appimage/build.sh` (`MANYLINUX_TAG`). Moving either is a
+portability decision: update this section and that script together, and re-run
+the bare-container check below.
 
 **Verification.** `build.sh`'s last step extracts the AppImage on a **bare
 `ubuntu:22.04` container** (none of the Qt/xcb libraries installed) and resolves

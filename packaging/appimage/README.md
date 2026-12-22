@@ -15,7 +15,7 @@ chmod +x Perch-2.0.2-x86_64.AppImage
 ./Perch-2.0.2-x86_64.AppImage
 ```
 
-Runs on any glibc ≥ 2.28 desktop (Ubuntu 20.04+, Debian 10+, Fedora, openSUSE,
+Runs on any glibc ≥ 2.34 desktop (Ubuntu 22.04+, Debian 12+, Fedora, openSUSE,
 Arch, …) with an X11 session or a compositor that offers Xwayland.
 
 ## How it works
@@ -25,9 +25,9 @@ Perch is a Python + Qt (PySide6) app, so the AppImage is built in four stages
 
 1. **Wheel** — `pip wheel` builds the `perch` wheel.
 2. **AppDir** — [`python-appimage`](https://github.com/niess/python-appimage)
-   assembles an AppDir around a portable **manylinux_2_28** interpreter (glibc
-   2.28 floor) and pip-installs perch + its deps (PySide6, qasync, sdbus,
-   python-xlib, tomlkit, regex) into it.
+   assembles an AppDir around a portable **manylinux_2_28** interpreter and
+   pip-installs perch + its deps (PySide6, qasync, sdbus, python-xlib, tomlkit,
+   regex) into it. PySide6's Qt needs glibc 2.34, which sets the floor above.
 3. **Harvest** — `harvest-libs.sh` runs in an **AlmaLinux 8** container and
    bundles the system libraries the Qt `xcb` platform plugin and the glib/dbus
    stack need but that `python-appimage` leaves out (`libxcb-cursor`,
