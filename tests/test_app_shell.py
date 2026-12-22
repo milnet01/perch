@@ -320,22 +320,29 @@ async def test_a_failed_backend_no_longer_drives_the_tray(
 
 @contextlib.contextmanager
 def _fallback_closer(after_ms: int) -> Iterator[list[bool]]:
-    """Reject any open dialog after ``after_ms``, so a red run fails instead
-    of hanging. The list it yields records whether it had to.
+    """Reject any open dialog after ``after_ms`` of Qt event loop, so a red
+    run fails instead of hanging. The list it yields records whether it had to.
 
-    A Qt timer, so it fires only inside a nested Qt loop (``exec()``): the
-    tests run on a plain asyncio loop, which never runs Qt timers.
+    A Qt timer, so it runs only inside a nested Qt loop (``exec()``): the
+    tests run on a plain asyncio loop, which never runs Qt timers. It counts
+    ticks, not time since the start: on a busy machine startup alone can
+    outlast ``after_ms``, and one ``processEvents()`` would then fire an
+    overdue single-shot timer with no nested loop at all.
     """
     fired: list[bool] = []
+    tick_ms = 50
+    ticks = 0
 
-    def close_dialogs() -> None:
-        fired.append(True)
-        _reject_open_dialogs()
+    def tick() -> None:
+        nonlocal ticks
+        ticks += 1
+        if ticks * tick_ms >= after_ms and not fired:
+            fired.append(True)
+            _reject_open_dialogs()
 
     timer = QTimer()
-    timer.setSingleShot(True)
-    timer.timeout.connect(close_dialogs)
-    timer.start(after_ms)
+    timer.timeout.connect(tick)
+    timer.start(tick_ms)
     try:
         yield fired
     finally:
