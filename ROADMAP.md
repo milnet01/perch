@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=247 -->
+<!-- ants-roadmap-id-high-water: PERC=248 -->
 
 # Perch — Roadmap
 
@@ -1334,6 +1334,18 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Kind: fix.
   Source: peer report 2026-12-22 (album-builder session).
   Lanes: backend/kwin, backend/x11, core.
+
+- 📋 [PERC-0248] **KWin: report a title or state change that arrives with a move.**
+  main.js sends WindowGeometryChanged then WindowPropertiesChanged from
+  one payload. on_window_geometry_changed stores the whole snapshot, so
+  on_window_properties_changed finds it equal and emits nothing, and the
+  reducer keeps the old title, state and app id. Likely fix: the geometry
+  handler stores only geometry, monitor and desktop. Read in the code; not
+  yet reproduced.
+  **Layman:** On KDE, when a window moves and changes its title or state at the same moment, Perch can miss the second change until the window changes again.
+  Kind: fix.
+  Source: in-session-2026-12-22 (review of PERC-0246).
+  Lanes: backend/kwin.
 
 ### Promised features not yet built
 
