@@ -210,6 +210,10 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Security
 
+- **The Flatpak's Kerberos library is updated** (PERC-0241)
+  It moves from 1.22.2 to 1.22.5, which fixes known security holes.
+  Perch does not use Kerberos itself; Qt needs the library to load.
+
 - **Perch and its KWin helper accept only each other** (PERC-0186)
   Another program on your desktop could pretend to be Perch's helper
   inside KWin, or take Perch's place after it quit and receive window
