@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=245 -->
+<!-- ants-roadmap-id-high-water: PERC=247 -->
 
 # Perch — Roadmap
 
@@ -1297,6 +1297,34 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Kind: package.
   Source: in-session-2026-12-22 (README check).
   Lanes: packaging.
+
+- 📋 [PERC-0246] **KWin: name an app by its app id, not its program file.**
+  main.js sends resourceName as app_id. For a native Wayland window KWin
+  fills that with the executable file name (WaylandWindow::updateResourceName)
+  and puts the xdg app_id in resourceClass (XdgToplevelWindow::
+  handleAppIdChanged). So every python3.13 app shares app:python3.13, and
+  finbreak-1.0.1 and finbreak-1.0.4 are two apps in a real state.json.
+  Changing it renames saved keys, and breaks rules, layouts and exclusions
+  written against the old name (konsole becomes org.kde.konsole). Settle the
+  carry-over first: old names must keep matching and old entries must be
+  found. Correct docs/05-backend-kwin.md Identity sourcing in the same change.
+  **Layman:** On KDE, Perch mixes up different apps written in Python, and forgets where an app belongs when its program file is renamed.
+  Kind: fix.
+  Source: peer report 2026-12-22 (album-builder session).
+  Lanes: backend/kwin, core.
+
+- 📋 [PERC-0247] **Keep a window with a fixed width or height out of its app's saved size.**
+  Album Builder mini player: height fixed at 80, width free, opened at
+  997x969. PERC-0101 skips only windows fixed in both directions: KWin
+  resizeable is true while either dimension is free, and X11 resizable is
+  the same test. KWin does not clamp a script frameGeometry write.
+  Fix: such a window neither writes nor restores the app entry, and no
+  placement (rule, layout, snap) asks for a size outside minSize/maxSize.
+  Those are client sizes: convert from frame size first.
+  **Layman:** A small window that should stay one height, such as a mini player, can be stretched to the size of a different window.
+  Kind: fix.
+  Source: peer report 2026-12-22 (album-builder session).
+  Lanes: backend/kwin, backend/x11, core.
 
 ### Promised features not yet built
 
