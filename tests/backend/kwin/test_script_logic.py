@@ -29,6 +29,9 @@ _SCENARIOS = [
     "a_drag_reuses_one_timer",
     "property_bursts_are_debounced",
     "desktop_switch_sends_no_outputs_changed",
+    "a_window_with_a_fixed_height_is_not_resizable",
+    "a_placement_keeps_to_the_size_limits",
+    "a_placement_sees_past_kwins_own_minimum",
 ]
 
 

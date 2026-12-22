@@ -41,9 +41,9 @@ def is_builtin_excluded(window: WindowInfo) -> bool:
 def is_main_window(window: WindowInfo) -> bool:
     """True if ``window`` is an ordinary top-level window, not a dialog.
 
-    A window the user cannot resize is not one: an app's fixed-size password
-    prompt would take the main window's record, fail to grow to it, and save
-    its own size over it.
+    A window with a fixed width or height is not one: an app's password
+    prompt or mini player would take the main window's record, fail to grow
+    to it, and save its own size over it.
 
     Last-seen geometry is keyed by application, so only this kind may write
     or receive it: a dialog given the main window's geometry, or the reverse,

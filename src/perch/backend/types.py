@@ -56,7 +56,7 @@ class WindowInfo:
     desktop: DesktopIndex
     parent: WindowId | None = None
     role: str = ""
-    # False when the user cannot resize the window: a fixed-size prompt.
+    # False when the width or height is fixed: a password prompt, a mini player.
     resizable: bool = True
 
 

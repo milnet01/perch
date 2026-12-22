@@ -1315,7 +1315,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: peer report 2026-12-22 (album-builder session).
   Lanes: backend/kwin, core.
 
-- 📋 [PERC-0247] **Keep a window with a fixed width or height out of its app's saved size.**
+- ✅ [PERC-0247] **Keep a window with a fixed width or height out of its app's saved size.**
   Album Builder mini player: height fixed at 80, width free, opened at
   997x969. PERC-0101 skips only windows fixed in both directions: KWin
   resizeable is true while either dimension is free, and X11 resizable is
@@ -1323,6 +1323,10 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Fix: such a window neither writes nor restores the app entry, and no
   placement (rule, layout, snap) asks for a size outside minSize/maxSize.
   Those are client sizes: convert from frame size first.
+  Fixed: one fixed side is enough to count as not resizable (KWin and
+  X11), and the KWin script keeps every placement within
+  minSize/maxSize. KWin reports 150 for a smaller Wayland minimum, so a
+  fixed side keeps its current size.
   **Layman:** A small window that should stay one height, such as a mini player, can be stretched to the size of a different window.
   Kind: fix.
   Source: peer report 2026-12-22 (album-builder session).

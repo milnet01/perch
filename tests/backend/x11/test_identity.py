@@ -299,11 +299,13 @@ def _hints(flags: int, min_wh: tuple[int, int], max_wh: tuple[int, int]) -> Any:
         (None, True),
         (_hints(Xutil.PMinSize | Xutil.PMaxSize, (380, 260), (380, 260)), False),
         (_hints(Xutil.PMinSize | Xutil.PMaxSize, (380, 260), (900, 700)), True),
+        (_hints(Xutil.PMinSize | Xutil.PMaxSize, (200, 80), (9999, 80)), False),
+        (_hints(Xutil.PMinSize | Xutil.PMaxSize, (200, 80), (200, 9999)), False),
         (_hints(Xutil.PMinSize, (380, 260), (380, 260)), True),
     ],
 )
 def test_resizable_reads_wm_normal_hints(hints: Any, expected: bool) -> None:
-    """A minimum size equal to the maximum is a fixed-size window (PERC-0101)."""
+    """A side whose minimum equals its maximum is fixed (PERC-0101, PERC-0247)."""
     win = _FakeWindow(normal_hints=hints)
     got = read_window_info(_FakeDisplay(), _atoms(_FakeAtoms()), win, _OUTPUTS)
     assert got is not None

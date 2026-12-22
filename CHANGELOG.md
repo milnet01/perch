@@ -32,6 +32,10 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ### Fixed
 
+- **Small fixed-height windows are no longer stretched** (PERC-0247)
+  A window whose width or height cannot change, such as a mini player,
+  no longer takes or replaces its app's remembered size. On KDE, Perch
+  also keeps every window it places within that window's own size limits.
 - **The AppImage shows its tray icon** (PERC-0242)
   Perch started, but its tray icon was blank, because it did not look
   where the AppImage keeps its pictures. The same was true of a pip

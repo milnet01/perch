@@ -115,6 +115,14 @@ function windowStateString(w) {
     return "normal";
 }
 
+// Is the width or the height fixed? KWin calls a window resizeable while
+// either side is free, so it says yes to a player of one fixed height.
+function hasFixedSide(w) {
+    const min = w.minSize, max = w.maxSize;
+    return !!min && !!max &&
+        (min.width >= max.width || min.height >= max.height);
+}
+
 function describeWindow(w) {
     var g = w.frameGeometry;
     return {
@@ -136,9 +144,9 @@ function describeWindow(w) {
         role: w.windowRole || "",
         // A dialog's owner; "" for a top-level window.
         parent: (w.transient && w.transientFor) ? winId(w.transientFor) : "",
-        // false for a fixed-size window such as a password prompt. KWin's
+        // false when a side is fixed: a password prompt, a mini player. KWin's
         // property is spelled `resizeable`; `w.resizable` is undefined.
-        resizable: w.resizeable !== false
+        resizable: w.resizeable !== false && !hasFixedSide(w)
     };
 }
 
@@ -308,6 +316,35 @@ function runOne(op) {
     }
 }
 
+// The least KWin reports as a decorated Wayland window's minimum, even when
+// the window's own is smaller. It raises a smaller maximum to match.
+const KWIN_MIN_SIDE = 150;
+
+// `wanted` and `current` are frame sizes; `min` and `max` are client sizes, so
+// `extra` adds the decorations.
+function limitSide(wanted, current, min, max, extra) {
+    // A fixed side keeps the size it has: a player 80 high reports 150.
+    if (min >= max) return current;
+    const low = min === KWIN_MIN_SIDE ? 0 : min + extra;
+    return Math.min(Math.max(wanted, low), max + extra);
+}
+
+// KWin does not hold a script's frameGeometry to the window's own limits, so
+// do it here.
+function withinSizeLimits(w, rect) {
+    const min = w.minSize, max = w.maxSize;
+    if (!min || !max) return rect;
+    const frame = w.frameGeometry, client = w.clientGeometry || frame;
+    return {
+        x: rect.x,
+        y: rect.y,
+        width: limitSide(rect.width, frame.width, min.width, max.width,
+            Math.max(0, frame.width - client.width)),
+        height: limitSide(rect.height, frame.height, min.height, max.height,
+            Math.max(0, frame.height - client.height)),
+    };
+}
+
 function doSetFrameGeometry(op) {
     const w = findWindow(op.id);
     if (!w) return { ok: false, error: "unknown_window", id: op.id };
@@ -328,12 +365,12 @@ function doSetFrameGeometry(op) {
     // "Qt is not defined" and the whole command is rejected. Assigning
     // a plain object with ``x/y/width/height`` works on Plasma 6 —
     // KWin converts it to a ``QRect`` via the QML-property coercion.
-    const rect = {
+    const rect = withinSizeLimits(w, {
         x: op.x | 0,
         y: op.y | 0,
         width: op.w | 0,
         height: op.h | 0,
-    };
+    });
     w.frameGeometry = rect;
     holdGeometry(w, rect);
     return { ok: true };

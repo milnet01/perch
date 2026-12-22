@@ -205,6 +205,61 @@ const scenarios = {
         assert(k.to("WindowPropertiesChanged").length === 1,
             "sent " + k.to("WindowPropertiesChanged").length);
     },
+    // PERC-0247: one fixed side is enough to make a window not resizable.
+    a_window_with_a_fixed_height_is_not_resizable() {
+        const size = (width, height) => ({ width, height });
+        const reported = (extra) => {
+            const k = boot(); k.resolveOwner();
+            k.workspace.windowAdded.emit(makeWindow("w1", { resizeable: true, ...extra }));
+            return JSON.parse(added(k, "w1")[0].args[0]).resizable;
+        };
+        assert(reported({ minSize: size(200, 80), maxSize: size(9999, 80) }) === false, "fixed height");
+        assert(reported({ minSize: size(200, 80), maxSize: size(200, 9999) }) === false, "fixed width");
+        assert(reported({ minSize: size(200, 80), maxSize: size(9999, 9999) }) === true, "both free");
+        assert(reported({}) === true, "no limits known");
+    },
+    // PERC-0247: a placement stays inside the window's limits, decorations
+    // added, and the hold that follows aims at the same size.
+    a_placement_keeps_to_the_size_limits() {
+        const w = makeWindow("w1", {
+            minSize: { width: 200, height: 80 }, maxSize: { width: 600, height: 80 },
+            frameGeometry: { x: 0, y: 0, width: 304, height: 110 },
+            clientGeometry: { x: 2, y: 28, width: 300, height: 80 },
+        });
+        const k = boot({ windows: [w] }); k.resolveOwner();
+        const place = (op) => {
+            k.polls()[k.polls().length - 1].cb(JSON.stringify(
+                { seq: 1, batch: [{ op: "setFrameGeometry", id: "w1", ...op }] }));
+            return w.frameGeometry;
+        };
+        const big = place({ x: 5, y: 6, w: 997, h: 969 });
+        assert(big.x === 5 && big.y === 6 && big.width === 604 && big.height === 110,
+            JSON.stringify(big));
+        // Pushed away once: the hold puts back the limited size.
+        w.clientGeometry = { x: 2, y: 28, width: 600, height: 80 };
+        w.frameGeometry = { x: 0, y: 0, width: 604, height: 110 };
+        w.frameGeometryChanged.emit(); k.advance(1);
+        assert(w.frameGeometry.x === 5 && w.frameGeometry.width === 604,
+            "held " + JSON.stringify(w.frameGeometry));
+    },
+    // PERC-0247: sizes measured on a virtual KWin, which reports 150 for any
+    // smaller limit of a decorated Wayland window.
+    a_placement_sees_past_kwins_own_minimum() {
+        const free = 2147483647;
+        const place = (maxHeight, h) => {
+            const w = makeWindow("w1", {
+                minSize: { width: 150, height: 150 }, maxSize: { width: free, height: maxHeight },
+                frameGeometry: { x: 0, y: 0, width: 300, height: 108 },
+                clientGeometry: { x: 0, y: 28, width: 300, height: 80 },
+            });
+            const k = boot({ windows: [w] }); k.resolveOwner();
+            k.polls()[k.polls().length - 1].cb(JSON.stringify(
+                { seq: 1, batch: [{ op: "setFrameGeometry", id: "w1", x: 0, y: 0, w: 400, h }] }));
+            return w.frameGeometry.height;
+        };
+        assert(place(150, 969) === 108, "a fixed height was stretched to " + place(150, 969));
+        assert(place(free, 100) === 100, "a small window was grown to " + place(free, 100));
+    },
     // PERC-0230: switching desktops changes no output.
     desktop_switch_sends_no_outputs_changed() {
         const k = boot(); k.resolveOwner();

@@ -119,6 +119,8 @@ Every method on `io.github.milnet01.Perch.KWin1` has signature `s` (one JSON-enc
 
 There is no pre-paint placement: `can_preplace_windows = False`. KWin has no `workspace.windowAboutToBeAdded` signal, so a window's first frame appears where KWin put it. The script reports `windowAdded`; for a remembered window the reducer answers `RestoreLastSeen`, and Perch sends `setDesktop` + `setFrameGeometry` as one batch. That lands a few milliseconds after `windowAdded`, so a brief jump is possible.
 
+**Size limits.** KWin does not hold a script's `frameGeometry` to the window's own limits, so `withinSizeLimits` does. A fixed side keeps its current size. A free side stays between `minSize` and `maxSize`; those are client sizes, so the decorations are added. KWin reports 150 as the minimum of a decorated Wayland window whose own is smaller (measured 2026-12-22 on a virtual KWin), so a minimum of exactly 150 is ignored.
+
 **The hold.** On Plasma Wayland, KWin sometimes moves a window placed this early straight back to its own spot, about a millisecond after accepting the move (PERC-0095). `doSetFrameGeometry` therefore holds the target for `HOLD_MS`. If the window leaves the target while the user is not dragging or resizing it, and it has not gone maximised, fullscreen or minimised (an app restoring its own state), the script puts it back on the next tick, at most `HOLD_MAX_REAPPLY` times. A later `setFrameGeometry`, `setMaximizeMode`, `setFullScreen`, `setMinimized` or `closeWindow` for the same window, or the window closing, ends the hold, so it never fights Perch's own commands. A move after the hold ends is left alone. The virtual KWin used by the live tests does not push windows back by itself; `test_a_placed_window_pushed_straight_back_is_put_back` does the pushing with a second script. `test_a_placed_window_may_maximise_itself` covers the maximised case, but it also passes without that check, because the virtual KWin keeps a maximised window maximised when its position is set.
 
 ## The Python side (`KWinBackend`)
@@ -320,7 +322,7 @@ Capabilities(
 | `pid` | `window.pid` |
 | `type` | `window.windowType` → mapped to `WindowType`; any `window.popupWindow` (a tray or applet menu) and the dropdown, popup, combo-box and applet-popup types map to `MENU` |
 | `parent` | `window.transientFor` when `window.transient` — the owner of a dialog; absent for a top-level window |
-| `resizable` | `window.resizeable` — false for a fixed-size window |
+| `resizable` | `window.resizeable`, `minSize` and `maxSize` — false when the width or the height is fixed. `resizeable` alone stays true while either side is free |
 | `state` | Composed from `window.fullScreen`, `window.minimized`, `window.maximizeMode` |
 
 Plasma 6 scripting renamed `client*` properties and signals to `window*` across the API; use the new names. Any KWin documentation that still says `client.caption` is stale.

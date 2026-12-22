@@ -262,7 +262,7 @@ def _read_transient_for(window: Window) -> int | None:
 
 
 def _read_resizable(window: Window) -> bool:
-    """False when WM_NORMAL_HINTS fixes the size (minimum equals maximum)."""
+    """False when WM_NORMAL_HINTS fixes the width or the height."""
     try:
         hints = window.get_wm_normal_hints()
     except (*_DEAD, AttributeError):
@@ -273,7 +273,7 @@ def _read_resizable(window: Window) -> bool:
     if hints.flags & both != both:
         return True
     return not (
-        hints.min_width == hints.max_width and hints.min_height == hints.max_height
+        hints.min_width == hints.max_width or hints.min_height == hints.max_height
     )
 
 
