@@ -587,15 +587,12 @@ async def test_a_flush_after_falling_back_keeps_the_good_backup(
 
 # ── PERC-0134: forgetting old windows schedules a write ────────────────────
 async def test_eviction_at_load_schedules_a_write(state_path: Path) -> None:
-    import asyncio
-
     now = datetime.now(UTC)
     _write_windows(state_path, {"app:old": (now - timedelta(days=91)).isoformat()})
     store = StateStore(state_path, debounce_seconds=0.0)
     store.load(now=now)
-    for _ in range(50):
-        await asyncio.sleep(0.01)
-        if not store.is_dirty():
-            break
+    # Wait for the write itself: is_dirty() clears before the write lands.
+    assert store._flush_task is not None
+    await store._flush_task
 
     assert json.loads(state_path.read_text())["windows"] == {}
