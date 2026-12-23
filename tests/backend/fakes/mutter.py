@@ -18,8 +18,12 @@ from pathlib import Path
 
 import pytest
 
-from perch.backend.mutter import OBJECT_PATH, SERVICE_NAME
+from perch.backend.mutter import OBJECT_PATH, PROTOCOL_VERSION, SERVICE_NAME
 from perch.backend.mutter import backend as mutter_backend
+from perch.backend.mutter.service import PerchMutterEvents1
+
+#: The unique bus name the fake extension runs on.
+OWNER = ":1.7"
 
 _OK = json.dumps({"ok": True})
 
@@ -35,6 +39,8 @@ WINDOW = {
     "x": 100, "y": 80, "w": 1200, "h": 800,
     "monitor": "DELL U2720Q",
     "desktop": 0,
+    "parent": None,
+    "resizable": True,
 }
 
 #: One monitor, as ``_describeMonitor`` reports it.
@@ -63,7 +69,13 @@ class FakeMutterProxy:
         return cls()
 
     async def ping(self) -> str:
-        return "1.0.0"
+        return PROTOCOL_VERSION
+
+    async def subscribe(self) -> str:
+        return _OK
+
+    async def active_window(self) -> str:
+        return json.dumps(WINDOW)
 
     async def list_windows(self) -> str:
         return json.dumps([WINDOW])
@@ -114,8 +126,13 @@ async def serve(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> AsyncIterator
     async def _claim(_name: str) -> Callable[[], Awaitable[None]]:
         return _release
 
+    async def _owner(_name: str) -> str:
+        return OWNER
+
     monkeypatch.setattr(sdbus, "sd_bus_open_user", lambda: object())
     monkeypatch.setattr(sdbus, "set_default_bus", lambda _bus: None)
     monkeypatch.setattr(mutter_backend, "_claim_name", _claim)
     monkeypatch.setattr(mutter_backend, "_MutterProxy", FakeMutterProxy)
+    monkeypatch.setattr(mutter_backend, "_name_owner", _owner)
+    monkeypatch.setattr(PerchMutterEvents1, "export", lambda _self: None)
     yield

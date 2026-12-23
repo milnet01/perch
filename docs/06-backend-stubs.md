@@ -5,7 +5,7 @@ These three backends ship as **stubs** in v1. "Stub" means:
 - The Python class exists and implements `WindowBackend`.
 - `start()` works and declares honest capabilities.
 - A minimum of events and commands work well enough to list windows and read/write geometry manually from the config dialog.
-- Pre-placement before first paint is **unsupported** on all three. Restore on open runs only where the backend reports new windows: on Hyprland, not on GNOME or Sway.
+- Pre-placement before first paint is **unsupported** on all three. Restore on open runs only where the backend reports new windows: on Hyprland and GNOME, not on Sway.
 - Each stub has a `STATUS.md` next to it describing what works and what doesn't, which `pytest -m <backend>` tests pass, and the known blockers.
 
 This doc defines the **contract the stubs must meet** so upstream contributors know what they're signing up for. It does not reimplement [03-backend-interface.md](03-backend-interface.md); it extends it with per-compositor constraints.
@@ -56,8 +56,8 @@ Capabilities(
     can_set_desktop       = True,
     can_set_state         = True,
     can_enumerate_windows = True,
-    can_observe_geometry  = False,      # extension emits no window events yet
-    can_observe_outputs   = False,      # MonitorManager signals not wired yet
+    can_observe_geometry  = True,       # the extension calls Perch, see Events
+    can_observe_outputs   = True,
     can_register_hotkeys  = False,      # the keybinding gschema is not shipped
     can_preplace_windows  = False,      # see below
     notes = "GNOME ≥ 48 via bundled Shell extension. "
@@ -73,6 +73,18 @@ Capabilities(
 - **Callers.** Perch owns `io.github.milnet01.Perch` on the session bus while it runs. The extension watches that name and answers every method except `ping` only to its owner; any other caller gets `org.freedesktop.DBus.Error.AccessDenied`.
 - **Errors.** A request naming a workspace or monitor that does not exist fails before anything moves. If the extension goes away while Perch runs (disabled, or GNOME Shell restarted), the backend reports itself disconnected.
 - **Versions.** The extension branches on `Config.PACKAGE_VERSION` where GNOME 49 changed the API (maximise calls, the monitor manager); it is tested on GNOME 51.
+
+### Events
+
+The extension reports changes by calling methods on Perch, on the connection that owns `io.github.milnet01.Perch`: object `/MutterEvents`, interface `io.github.milnet01.Perch.MutterEvents1` (`src/perch/backend/mutter/service.py`). They are calls, not signals, because a signal would show window titles to every program on the session bus. Perch drops a call from any connection but the owner of `io.github.milnet01.Perch.Mutter`.
+
+- **Subscribing.** Nothing is tracked until Perch calls `subscribe`. Tracking ends when Perch's name leaves the bus.
+- **Opening.** A window is announced once it has a size and a `wm_class`; at `window-created` it has neither. One that still has no `wm_class` a second after it got a size is announced without.
+- **Changes** are sent once the window has been quiet for 50 ms. Removing or reordering workspaces counts as a change to every window, because GNOME renumbers their workspaces without telling them.
+- **Closing** is sent on `unmanaging`, and nothing follows it.
+- **Monitors.** `OutputsChanged` makes Perch read the monitors again and emit the differences. A window event naming a new monitor waits for that.
+- **`resizable`** is False when the width or height is fixed. GNOME 48 and 49 do not expose the size limits, so there a window with one fixed side counts as resizable.
+- **A workspace that is gone.** GNOME removes empty workspaces by default. A placement on one past the end then goes to the last workspace; with a fixed number of workspaces it fails with `unknown_desktop`.
 
 ### `move_resize_frame` caveats
 

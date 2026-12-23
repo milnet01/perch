@@ -49,6 +49,17 @@ async def claim_session_name(service_name: str) -> ReleaseName:
     return release
 
 
+async def name_owner(name: str) -> str | None:
+    """The unique bus name owning ``name``, or ``None`` when nobody does."""
+    from sdbus.dbus_exceptions import DbusNameHasNoOwnerError
+    from sdbus_async.dbus_daemon import FreedesktopDbus
+
+    try:
+        return await FreedesktopDbus().get_name_owner(name)
+    except DbusNameHasNoOwnerError:
+        return None
+
+
 def current_sender() -> str | None:
     """The unique bus name of the caller, or ``None`` outside a dispatch."""
     try:

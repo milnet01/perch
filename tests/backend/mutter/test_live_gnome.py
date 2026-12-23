@@ -9,20 +9,98 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import sys
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from perch.backend import BackendDisconnected, BackendError, UnknownWindow
 from perch.backend.mutter import MutterBackend
 from perch.backend.types import Geometry, WindowInfo, WindowState
+from perch.config.schema import validate
+from perch.core.reducer import Reducer
+from perch.core.state_store import StateStore
 
 from .. import live_wayland
 
 pytestmark = pytest.mark.gnome
 
 APP_ID = "org.freedesktop.weston.wayland-terminal"
+
+#: As the backend reports it; the client below spells it with capitals.
+PROBE_ID = "org.example.perchprobe"
+
+#: A Qt window whose kind the first argument names; unlike the terminal it
+#: takes any size it is given.
+_PROBE = """
+import sys
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
+kind = sys.argv[1]
+app = QApplication([])
+app.setDesktopFileName("org.example.PerchProbe")
+main = QWidget()
+main.setWindowTitle("perch-secret-title")
+main.resize(400, 300)
+if kind == "fixed-width":
+    main.setFixedWidth(400)
+if kind == "fullscreen":
+    main.showFullScreen()
+else:
+    main.show()
+if kind == "dialog":
+    dialog = QDialog(main)
+    dialog.setWindowTitle("perch-dialog")
+    dialog.resize(200, 150)
+    dialog.show()
+app.exec()
+"""
+
+
+def _probe(session: live_wayland.Session, kind: str = "plain") -> subprocess.Popen[bytes]:
+    session.env["QT_QPA_PLATFORM"] = "wayland"
+    return session.spawn(sys.executable, "-c", _PROBE, kind)
+
+
+class _Events:
+    """Every window and output signal of a backend, in order."""
+
+    def __init__(self, backend: MutterBackend) -> None:
+        self.log: list[tuple[str, str]] = []
+        self.opened: list[WindowInfo] = []
+        self.geometry: dict[str, tuple[Geometry, str, int]] = {}
+        backend.window_opened.connect(self._on_opened)
+        backend.window_closed.connect(lambda wid: self.log.append(("closed", wid)))
+        backend.window_changed.connect(lambda info: self.log.append(("changed", info.id)))
+        backend.geometry_changed.connect(self._on_geometry)
+        backend.output_added.connect(lambda o: self.log.append(("output_added", o.name)))
+        backend.output_removed.connect(lambda n: self.log.append(("output_removed", n)))
+
+    def _on_opened(self, info: WindowInfo) -> None:
+        self.log.append(("opened", info.id))
+        self.opened.append(info)
+
+    def _on_geometry(self, wid: str, geometry: Geometry, monitor: str, desktop: int) -> None:
+        self.log.append(("geometry", wid))
+        self.geometry[wid] = (geometry, monitor, desktop)
+
+    def of(self, wid: str) -> list[str]:
+        return [what for what, who in self.log if who == wid]
+
+
+def _is_at(events: _Events, wid: str, geometry: Geometry) -> bool:
+    return events.geometry[wid][0] == geometry
+
+
+async def _wait(check: Callable[[], object], what: str, timeout: float = 10.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not check():
+        if loop.time() > deadline:
+            raise TimeoutError(f"timed out waiting for {what}")
+        await asyncio.sleep(0.02)
 
 
 @pytest.fixture(autouse=True)
@@ -139,6 +217,7 @@ def test_bad_requests_answer_errors_not_ok(gnome: live_wayland.Session) -> None:
         try:
             gnome.spawn("weston-terminal")
             info = await _window(b)
+            gnome.run("gsettings", "set", "org.gnome.mutter", "dynamic-workspaces", "false")
             with pytest.raises(BackendError, match="workspace"):
                 await b.set_geometry(info.id, Geometry(0, 0, 400, 300), desktop=40)
             b._outputs["Ghost-1"] = (await b.list_outputs())[0]  # past Python's own check
@@ -191,6 +270,341 @@ def test_losing_the_extension_disconnects_the_backend(gnome: live_wayland.Sessio
             with pytest.raises(BackendDisconnected):
                 await b.list_windows()
             assert len(reasons) == 1
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+# ── Window and monitor events (PERC-0092) ──────────────────────────────────
+
+
+def test_only_perch_gets_window_data(gnome: live_wayland.Session, tmp_path: Path) -> None:
+    """INV-1: no stranger may subscribe or ask for the active window, and
+    none hears a window open."""
+
+    async def run() -> None:
+        heard = tmp_path / "heard.txt"
+        with heard.open("wb") as out:
+            monitor = subprocess.Popen(
+                ["gdbus", "monitor", "--session", "--dest", "io.github.milnet01.Perch.Mutter"],
+                env=gnome.env, stdout=out,
+            )
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            for method in ("subscribe", "active_window"):
+                stranger = _gdbus(gnome, method)
+                assert stranger.returncode != 0 and "AccessDenied" in stranger.stderr
+            await _wait(lambda: "is owned by" in heard.read_text(), "the listener")
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            assert events.opened[0].title == "perch-secret-title"
+            await asyncio.sleep(0.5)
+            assert "MutterEvents1" not in heard.read_text()
+            assert "perch-secret-title" not in heard.read_text()
+        finally:
+            monitor.terminate()
+            monitor.wait()
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_strangers_event_is_ignored(gnome: live_wayland.Session) -> None:
+    """INV-2."""
+    fake = {
+        "id": "666", "app_id": "evil", "wm_class": "evil", "title": "", "pid": None,
+        "type": "normal", "state": "normal", "x": 0, "y": 0, "w": 10, "h": 10,
+        "monitor": "Meta-0", "desktop": 0, "parent": None, "resizable": True,
+    }
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            # In a thread: Perch has to answer the call while it waits.
+            await asyncio.to_thread(
+                gnome.run,
+                "gdbus", "call", "--session", "--dest", "io.github.milnet01.Perch",
+                "--object-path", "/MutterEvents",
+                "--method", "io.github.milnet01.Perch.MutterEvents1.WindowAdded",
+                json.dumps(fake),
+            )
+            await asyncio.sleep(0.2)
+            assert events.log == []
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("workspace", [0, 1])
+def test_an_opened_window_is_announced_once(
+    gnome: live_wayland.Session, workspace: int
+) -> None:
+    """INV-3, on the current workspace and on another one."""
+
+    async def run() -> None:
+        if workspace:
+            gnome.shell_js(
+                "global.display.connect('window-created',"
+                " (_d, w) => w.change_workspace_by_index(1, true));"
+            )
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            await asyncio.sleep(1.5)  # past every timer in the extension
+            info = events.opened[0]
+            assert [i.id for i in events.opened] == [info.id]
+            assert events.of(info.id)[:2] == ["opened", "geometry"]
+            assert info.app_id == PROBE_ID
+            assert info.geometry.w > 0 and info.geometry.h > 0
+            assert (await b.get_window(info.id)).desktop == workspace
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def _noting(sent: list[str], name: str, call: Callable[[Any], None]) -> Callable[[Any], None]:
+    def noted(payload: Any) -> None:
+        sent.append(name)
+        call(payload)
+
+    return noted
+
+
+def test_nothing_follows_a_close(
+    gnome: live_wayland.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """INV-4: a window closed with a change still waiting to be sent."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            wid = events.opened[0].id
+            await asyncio.sleep(0.5)
+            # What the extension sends, before Perch drops late reports itself.
+            sent: list[str] = []
+            for name in ("on_window_changed", "on_window_removed"):
+                monkeypatch.setattr(b, name, _noting(sent, name, getattr(b, name)))
+            # Killed in the same breath as the move, so its report is pending.
+            gnome.shell_js(
+                "const w = global.display.list_all_windows()[0];"
+                "w.move_frame(true, 300, 200); w.kill();"
+            )
+            await _wait(lambda: "closed" in events.of(wid), "the close")
+            await asyncio.sleep(0.5)
+            assert sent[-1] == "on_window_removed"
+            assert events.of(wid)[-1] == "closed"
+            assert events.of(wid).count("closed") == 1
+            assert wid not in {w.id for w in await b.list_windows()}
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_reopened_window_goes_back(gnome: live_wayland.Session, tmp_path: Path) -> None:
+    """INV-5."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        reducer = Reducer(b, validate({"schema_version": 1}), StateStore(tmp_path / "state.json"))
+        reducer.bind_signals()
+        await reducer.start()
+        try:
+            client = _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            await asyncio.sleep(0.5)
+            wid = events.opened[0].id
+            # Resized, then only moved, inside the Shell as the user's mouse does.
+            for moved in (Geometry(600, 400, 500, 420), Geometry(700, 450, 500, 420)):
+                gnome.shell_js(
+                    "global.display.list_all_windows()[0]"
+                    f".move_resize_frame(true, {moved.x}, {moved.y}, {moved.w}, {moved.h});"
+                )
+                await _wait(partial(_is_at, events, wid, moved), "the move")
+            client.kill()
+            await _wait(lambda: "closed" in events.of(wid), "the close")
+            _probe(gnome)
+            await _wait(lambda: len(events.opened) == 2, "the window to open again")
+            assert events.opened[1].geometry != moved
+            again = events.opened[1].id
+            await _wait(lambda: events.geometry[again][0] == moved, "the window to go back")
+        finally:
+            await reducer.stop()
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_workspace_that_is_gone_means_the_last_one(gnome: live_wayland.Session) -> None:
+    """INV-10."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            wid = events.opened[0].id
+            last = await b.desktop_count() - 1
+            assert last > 0
+            target = Geometry(300, 200, 500, 400)
+            await b.set_geometry(wid, target, desktop=40)
+            await _wait(
+                lambda: events.geometry[wid] == (target, "Meta-0", last), "the placement"
+            )
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_removed_workspace_renumbers_its_windows(gnome: live_wayland.Session) -> None:
+    """GNOME sends no workspace-changed when an earlier workspace goes."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            gnome.run("gsettings", "set", "org.gnome.mutter", "dynamic-workspaces", "false")
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            wid = events.opened[0].id
+            await b.set_geometry(wid, Geometry(300, 200, 500, 400), desktop=2)
+            await _wait(lambda: events.geometry[wid][2] == 2, "the window to change workspace")
+            await asyncio.sleep(1.0)  # the resize's own report is still on its way
+            gnome.shell_js(
+                "const m = global.workspace_manager;"
+                "m.remove_workspace(m.get_workspace_by_index(1), global.get_current_time());"
+            )
+            # Soon: something else reports the window a second or so later.
+            await _wait(lambda: events.geometry[wid][2] == 1, "the new number", timeout=0.5)
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_monitor_plugged_in_takes_its_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """INV-11."""
+
+    async def run(session: live_wayland.Session) -> None:
+        one = ["gdctl", "set", "--logical-monitor", "--primary", "--monitor", "Meta-0"]
+        two = [*one, "--logical-monitor", "--monitor", "Meta-1", "--right-of", "Meta-0"]
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        rule = {
+            "name": "probe on the second monitor",
+            "match": {"app_id": PROBE_ID},
+            "apply": {
+                "geometry": {"x": 100, "y": 120, "w": 500, "h": 400, "monitor": "Meta-1"}
+            },
+        }
+        reducer = Reducer(
+            b, validate({"schema_version": 1, "rules": [rule]}), StateStore(tmp_path / "s.json")
+        )
+        reducer.bind_signals()
+        await reducer.start()
+        try:
+            assert {o.name for o in await b.list_outputs()} == {"Meta-0", "Meta-1"}
+            session.run(*one)
+            await _wait(lambda: ("output_removed", "Meta-1") in events.log, "the unplug")
+            _probe(session)
+            await _wait(lambda: events.opened, "the window to open")
+            wid = events.opened[0].id
+            await asyncio.sleep(0.5)
+            assert events.geometry[wid][1] == "Meta-0"
+            named: list[str] = []
+            b.output_added.connect(lambda o: named.append(f"added {o.name}"))
+            b.geometry_changed.connect(lambda _w, _g, m, _d: named.append(f"window {m}"))
+            session.run(*two)
+            await _wait(
+                lambda: events.geometry[wid][:2] == (Geometry(2020, 120, 500, 400), "Meta-1"),
+                "the window to move there",
+            )
+            assert named.index("added Meta-1") < named.index("window Meta-1")
+        finally:
+            await reducer.stop()
+            await b.stop()
+
+    with live_wayland.gnome_shell(tmp_path, extension=True, monitors=2) as session:
+        session.apply(monkeypatch)
+        asyncio.run(run(session))
+
+
+def test_a_dialog_names_its_parent_and_a_fixed_side_is_not_resizable(
+    gnome: live_wayland.Session,
+) -> None:
+    """INV-13; the size hints need GNOME 50."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            client = _probe(gnome, "dialog")
+            await _wait(lambda: len(events.opened) == 2, "the window and its dialog")
+            by_title = {i.title: i for i in events.opened}
+            main, dialog = by_title["perch-secret-title"], by_title["perch-dialog"]
+            assert main.parent is None
+            assert dialog.parent == main.id
+            assert main.resizable
+            client.kill()
+            for kind, resizable in (("fullscreen", True), ("fixed-width", False)):
+                events.opened.clear()
+                _probe(gnome, kind)
+                await _wait(lambda: events.opened, f"the {kind} window")
+                info = await b.get_window(events.opened[-1].id)
+                assert info.resizable is resizable, kind
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_the_active_window_is_the_focused_one(gnome: live_wayland.Session) -> None:
+    """The tray's Snap menu and the shortcuts act on it."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            assert await b.get_active_window() is None
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            # GNOME starts in its overview, where no window has the focus.
+            gnome.shell_js(
+                "Main.overview.hide();"
+                "global.display.list_all_windows()[0].activate(global.get_current_time());"
+            )
+            active = None
+            for _ in range(50):
+                active = await b.get_active_window()
+                if active is not None:
+                    break
+                await asyncio.sleep(0.1)
+            assert active is not None and active.id == events.opened[0].id
         finally:
             await b.stop()
 

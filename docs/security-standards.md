@@ -88,7 +88,10 @@ nothing. The KWin backend keeps window titles out of its error messages and
 log lines (`perch.logging_privacy`). The GNOME extension validates its
 arguments and answers only the current owner of `io.github.milnet01.Perch`,
 which Perch takes on start; any other caller gets `AccessDenied` (`ping`
-excepted).
+excepted). It reports windows by calling Perch's `MutterEvents1` object on that
+connection, never by a signal, which every program on the bus could read.
+`PerchMutterEvents1` accepts calls only from the current owner of
+`io.github.milnet01.Perch.Mutter`.
 
 - **X11** ([04-backend-x11.md](04-backend-x11.md)): Perch speaks EWMH to the
   running WM via `python-xlib`. X11 offers no inter-client isolation by design;

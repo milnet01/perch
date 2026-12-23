@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Callable
 from typing import Any
 
 from sdbus import DbusInterfaceCommonAsync, dbus_method_async
@@ -40,7 +41,8 @@ from perch.backend.base import (
     UnknownWindow,
     WindowBackend,
 )
-from perch.backend.session_bus import ReleaseName, claim_session_name
+from perch.backend.event_feed import EventFeed
+from perch.backend.session_bus import ReleaseName, claim_session_name, name_owner
 from perch.backend.types import (
     Capabilities,
     DesktopIndex,
@@ -52,8 +54,10 @@ from perch.backend.types import (
     WindowState,
     WindowType,
 )
+from perch.logging_privacy import summarize_keys
 
-from . import CLIENT_NAME, INTERFACE_NAME, OBJECT_PATH, SERVICE_NAME
+from . import CLIENT_NAME, INTERFACE_NAME, OBJECT_PATH, PROTOCOL_VERSION, SERVICE_NAME
+from .service import PerchMutterEvents1
 
 log = logging.getLogger("perch.backend.mutter")
 
@@ -69,19 +73,16 @@ _CAPABILITIES = Capabilities(
     can_set_desktop=True,
     can_set_state=True,
     can_enumerate_windows=True,
-    # False until the extension emits window/monitor events: nothing is
-    # observed and nothing polls, so claiming it gated restore-on-open on a
-    # stream that never arrives (PERC-0044).
-    can_observe_geometry=False,
-    can_observe_outputs=False,
+    can_observe_geometry=True,
+    can_observe_outputs=True,
     # The keybinding gschema is not shipped (STATUS.md), so the core must use
     # its fallback rather than a registration that cannot succeed.
     can_register_hotkeys=False,
     can_preplace_windows=False,
     notes=(
-        "GNOME ≥ 48 via bundled Shell extension. Does not yet observe window "
-        "or monitor changes, so windows are not restored when they open. "
-        "Pre-paint placement is not supported. The extension must be "
+        "GNOME ≥ 48 via bundled Shell extension. A window appears at its "
+        "default place, then moves: pre-paint placement is not supported. "
+        "The extension must be "
         "installed outside the Flatpak (two-step install); see STATUS.md."
     ),
 )
@@ -110,7 +111,13 @@ class MutterBackend(WindowBackend):
         self._connected: bool = False
         self._proxy: Any = None
         self._release_name: ReleaseName | None = None
+        self._service: PerchMutterEvents1 | None = None
         self._outputs: dict[OutputName, OutputInfo] = {}
+        # What was last reported, and the signals each difference makes.
+        self._feed = EventFeed(self, self.list_outputs, log)
+        # Events that arrive while the window list is being read, or None
+        # outside that: they are applied after it.
+        self._pending: list[Callable[[], None]] | None = None
 
     @classmethod
     def is_available(cls) -> bool:
@@ -132,32 +139,55 @@ class MutterBackend(WindowBackend):
                 f"(is another Perch running?): {exc}"
             ) from exc
 
-        proxy = _MutterProxy.new_proxy(SERVICE_NAME, OBJECT_PATH)
+        self._release_name = release
+        self._proxy = _MutterProxy.new_proxy(SERVICE_NAME, OBJECT_PATH)
+        self._service = PerchMutterEvents1(self)
+        self._service.export()
         try:
-            version = await proxy.ping()
+            self._service.extension_owner = await _name_owner(SERVICE_NAME)
+            await self._attach()
         except Exception as exc:
-            await _release_quietly(release)
+            await self.stop()
             raise ExtensionMissing(
                 f"Perch GNOME Shell extension is not reachable on {SERVICE_NAME}: {exc}. "
                 f"Install/enable 'perch@milnet01.github.io' — see STATUS.md."
             ) from exc
-
-        log.info("MutterBackend: reached extension, reported version=%r", version)
-        self._release_name = release
-        self._proxy = proxy
-        self._connected = True
         self.backend_connected.emit()
 
+    async def _attach(self) -> None:
+        """Connect to the extension: check it, start its events, read the
+        windows and outputs. The listed windows are remembered without a
+        signal; ``Reducer.start`` evaluates them itself."""
+        version = await self._request("ping")
+        if version != PROTOCOL_VERSION:
+            raise BackendError(f"it speaks protocol {version!r}, not {PROTOCOL_VERSION!r}")
+        self._pending = []
+        try:
+            reply = self._parse_json(await self._request("subscribe"), context="subscribe")
+            _raise_for_error(reply)
+            outputs = self._decode_outputs(await self._request("list_outputs"))
+            windows = self._decode_windows(await self._request("list_windows"))
+            self._outputs = {o.name: o for o in outputs}
+            self._feed.outputs_listed(outputs)
+            self._feed.windows_listed(windows)
+            self._connected = True
+        finally:
+            pending, self._pending = self._pending, None
+        for apply in pending:
+            apply()
+
     async def stop(self) -> None:
-        if not self._connected:
-            return
+        was_connected = self._connected
         self._connected = False
+        await self._feed.stop()
         self._proxy = None
+        self._service = None
         self._outputs.clear()
         if self._release_name is not None:
-            await _release_quietly(self._release_name)
-            self._release_name = None
-        self.backend_disconnected.emit("stopped")
+            release, self._release_name = self._release_name, None
+            await _release_quietly(release)
+        if was_connected:
+            self.backend_disconnected.emit("stopped")
 
     @property
     def capabilities(self) -> Capabilities:
@@ -177,6 +207,10 @@ class MutterBackend(WindowBackend):
         if info is None:
             raise UnknownWindow(f"no GNOME window with id {wid!r}")
         return info
+
+    async def get_active_window(self) -> WindowInfo | None:
+        parsed = self._parse_json(await self._call("active_window"), context="active_window")
+        return _decode_window(parsed)
 
     async def list_outputs(self) -> list[OutputInfo]:
         payload = await self._call("list_outputs")
@@ -249,6 +283,41 @@ class MutterBackend(WindowBackend):
     async def unregister_hotkey(self, callback_id: str) -> None:
         await self._call("unregister_hotkey", callback_id)
 
+    # ── EventSink: service → Qt signals ────────────────────────────────────
+
+    def on_window_added(self, payload: dict[str, Any]) -> None:
+        self._on_window(payload, "WindowAdded")
+
+    def on_window_changed(self, payload: dict[str, Any]) -> None:
+        self._on_window(payload, "WindowChanged")
+
+    def on_window_removed(self, wid: str) -> None:
+        self._after_listing(lambda: self._feed.window_closed(wid))
+
+    def on_outputs_changed(self) -> None:
+        self._after_listing(self._feed.outputs_changed)
+
+    def _on_window(self, payload: dict[str, Any], what: str) -> None:
+        info = _decode_window(payload)
+        if info is None:
+            log.warning("%s: malformed window (%s)", what, summarize_keys(payload))
+            return
+
+        def apply() -> None:
+            # A window announced while the list was read is in the list too.
+            if what == "WindowAdded" and info.id not in self._feed.windows:
+                self._feed.window_opened(info)
+            else:
+                self._feed.window_reported(info)
+
+        self._after_listing(apply)
+
+    def _after_listing(self, apply: Callable[[], None]) -> None:
+        if self._pending is None:
+            apply()
+        else:
+            self._pending.append(apply)
+
     # ── Decoding helpers ───────────────────────────────────────────────────
 
     def _decode_windows(self, payload: Any) -> list[WindowInfo]:
@@ -292,6 +361,9 @@ class MutterBackend(WindowBackend):
         exception inside it) is a :class:`BackendError`.
         """
         self._require_connected()
+        return await self._request(method, *args)
+
+    async def _request(self, method: str, *args: Any) -> Any:
         try:
             return await getattr(self._proxy, method)(*args)
         except _GONE as exc:
@@ -337,6 +409,12 @@ class _MutterProxy(
     @dbus_method_async(result_signature="s", method_name="ping")
     async def ping(self) -> str: ...  # type: ignore[empty-body]
 
+    @dbus_method_async(result_signature="s", method_name="subscribe")
+    async def subscribe(self) -> str: ...  # type: ignore[empty-body]
+
+    @dbus_method_async(result_signature="s", method_name="active_window")
+    async def active_window(self) -> str: ...  # type: ignore[empty-body]
+
     @dbus_method_async(result_signature="s", method_name="list_windows")
     async def list_windows(self) -> str: ...  # type: ignore[empty-body]
 
@@ -370,8 +448,10 @@ class _MutterProxy(
     async def unregister_hotkey(self, callback_id: str) -> None: ...
 
 
-#: Claims CLIENT_NAME; a seam the fake transport replaces.
+#: Seams the fake transport replaces: claiming CLIENT_NAME, and the unique
+#: bus name the extension's service runs on.
 _claim_name = claim_session_name
+_name_owner = name_owner
 
 
 async def _release_quietly(release: ReleaseName) -> None:
@@ -410,6 +490,7 @@ def _decode_window(entry: Any) -> WindowInfo | None:
     if not isinstance(pid, int) or pid <= 0:
         pid = None
     desktop = entry.get("desktop")
+    parent = entry.get("parent")
     return WindowInfo(
         id=str(entry.get("id") or ""),
         app_id=str(entry.get("app_id") or "").lower(),
@@ -422,6 +503,8 @@ def _decode_window(entry: Any) -> WindowInfo | None:
         monitor=str(entry.get("monitor") or ""),
         # A window on every workspace has none; it reads as the first.
         desktop=desktop if isinstance(desktop, int) and desktop >= 0 else 0,
+        parent=parent if isinstance(parent, str) and parent else None,
+        resizable=entry.get("resizable") is not False,
     )
 
 

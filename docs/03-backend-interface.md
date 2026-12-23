@@ -172,8 +172,7 @@ class WindowBackend(QObject):
     async def get_active_window(self) -> WindowInfo | None: ...
         # The focused window the user can place, or None (focus on the
         # desktop, a panel, or nothing). Not abstract: the default raises
-        # BackendUnsupported. KWin, X11, Sway and Hyprland report focus;
-        # Mutter does not yet.
+        # BackendUnsupported. Every shipped backend overrides it.
 
     async def list_outputs(self) -> list[OutputInfo]: ...
 

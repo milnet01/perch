@@ -11,6 +11,8 @@ Windows come from ``weston-terminal``, a plain Wayland client.
 
 from __future__ import annotations
 
+import ast
+import json
 import os
 import shutil
 import subprocess
@@ -20,8 +22,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
+
+#: Runs JavaScript inside the private GNOME Shell, for :meth:`Session.shell_js`.
+TEST_EXTENSION_UUID = "perch-test@milnet01.github.io"
+TEST_EXTENSION_SRC = Path(__file__).resolve().parent / "gnome_test_extension"
 
 EXTENSION_UUID = "perch@milnet01.github.io"
 EXTENSION_SRC = (
@@ -74,6 +81,16 @@ class Session:
         return subprocess.run(
             list(argv), env=self.env, capture_output=True, text=True, check=True, timeout=10
         ).stdout
+
+    def shell_js(self, code: str) -> Any:
+        """Run ``code`` as a function body inside GNOME Shell; its return
+        value comes back through JSON. Needs ``gnome_shell(extension=True)``."""
+        out = self.run(
+            "gdbus", "call", "--session", "--dest", "io.github.milnet01.PerchTest",
+            "--object-path", "/PerchTest",
+            "--method", "io.github.milnet01.PerchTest1.Run", code,
+        )
+        return json.loads(ast.literal_eval(out)[0])
 
     def apply(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Point this process at the session, as the backend reads it."""
@@ -140,10 +157,11 @@ def sway(tmp_path: Path) -> Iterator[Session]:
 
 
 def _install_extension(env: dict[str, str]) -> None:
-    target = Path(env["XDG_DATA_HOME"]) / "gnome-shell" / "extensions" / EXTENSION_UUID
-    shutil.copytree(EXTENSION_SRC, target)
+    extensions = Path(env["XDG_DATA_HOME"]) / "gnome-shell" / "extensions"
+    shutil.copytree(EXTENSION_SRC, extensions / EXTENSION_UUID)
+    shutil.copytree(TEST_EXTENSION_SRC, extensions / TEST_EXTENSION_UUID)
     for key, value in (
-        ("enabled-extensions", f"['{EXTENSION_UUID}']"),
+        ("enabled-extensions", f"['{EXTENSION_UUID}', '{TEST_EXTENSION_UUID}']"),
         ("disable-user-extensions", "false"),
     ):
         subprocess.run(
@@ -153,9 +171,9 @@ def _install_extension(env: dict[str, str]) -> None:
 
 
 @contextmanager
-def gnome_shell(tmp_path: Path, *, extension: bool) -> Iterator[Session]:
-    """A headless GNOME Shell with one 1920x1080 virtual monitor, on a
-    session bus of its own; with Perch's extension enabled if asked."""
+def gnome_shell(tmp_path: Path, *, extension: bool, monitors: int = 1) -> Iterator[Session]:
+    """A headless GNOME Shell with 1920x1080 virtual monitors side by side,
+    on a session bus of its own; with Perch's extension enabled if asked."""
     _require("gnome-shell", "dbus-daemon", "gsettings", "weston-terminal")
     with _base(tmp_path) as (env, _runtime):
         bus = subprocess.Popen(
@@ -176,7 +194,8 @@ def gnome_shell(tmp_path: Path, *, extension: bool) -> Iterator[Session]:
             shell = subprocess.Popen(
                 [
                     "gnome-shell", "--headless", "--wayland", "--no-x11",
-                    "--virtual-monitor", "1920x1080", "--wayland-display", "wayland-g",
+                    *["--virtual-monitor", "1920x1080"] * monitors,
+                    "--wayland-display", "wayland-g",
                 ],
                 env={**env, "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "GNOME"},
                 stdout=log.open("wb"),

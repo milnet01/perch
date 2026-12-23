@@ -119,7 +119,9 @@ These markers gate tests that spawn a **real** compositor:
   starts its compositor headless on a private runtime directory, home and
   session bus (`tests/backend/live_wayland.py`): Sway on the wlroots headless
   backend, GNOME Shell with `--headless --virtual-monitor` and Perch's
-  extension installed into the private home, and Hyprland, which has no
+  extension installed into the private home beside a test-only one
+  (`tests/backend/gnome_test_extension/`) that runs JavaScript inside the
+  Shell for a test, and Hyprland, which has no
   headless mode, nested inside a headless GNOME Shell. Each self-skips when its
   binaries are absent.
 

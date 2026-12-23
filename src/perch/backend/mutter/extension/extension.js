@@ -5,6 +5,9 @@
  *
  * Responsibilities:
  *   - Export io.github.milnet01.Perch.Mutter1 on the session bus.
+ *   - Report window and monitor changes to Perch by calling its
+ *     io.github.milnet01.Perch.MutterEvents1 object. Calls, not signals:
+ *     a signal would show window titles to every program on the bus.
  *   - Enumerate windows + outputs, translating Mutter's shape into the
  *     JSON envelope that perch.backend.mutter._decode_window / _decode_output
  *     consume.
@@ -36,6 +39,30 @@ const INTERFACE_NAME = 'io.github.milnet01.Perch.Mutter1';
 // method but ping answers only the name's current owner.
 const PERCH_NAME = 'io.github.milnet01.Perch';
 
+// Perch's object that takes this extension's events, on the connection
+// that owns PERCH_NAME (src/perch/backend/mutter/service.py).
+const EVENTS_PATH = '/MutterEvents';
+const EVENTS_INTERFACE = 'io.github.milnet01.Perch.MutterEvents1';
+
+// What ping answers. Raise it when Perch and an older extension could no
+// longer work together; metadata.json's version rises with every change.
+const PROTOCOL_VERSION = '2';
+
+// A window's changes are sent once it has been quiet this long, so a drag
+// is one report.
+const QUIET_MS = 50;
+
+// A window has no wm_class when it is created; one that still has none this
+// long after it has a size is announced without.
+const NO_CLASS_WAIT_MS = 1000;
+
+const WINDOW_CHANGE_SIGNALS = [
+    'position-changed', 'size-changed', 'workspace-changed',
+    'notify::title', 'notify::wm-class', 'notify::minimized',
+    'notify::maximized-horizontally', 'notify::maximized-vertically',
+    'notify::fullscreen',
+];
+
 // GNOME 49 removed Meta.Window.get_maximized() (is_maximized() replaces it)
 // and dropped the MaximizeFlags argument of maximize() / unmaximize().
 const SHELL_MAJOR = parseInt(Config.PACKAGE_VERSION.split('.')[0], 10);
@@ -65,6 +92,12 @@ const INTERFACE_XML = `
 <node>
   <interface name="${INTERFACE_NAME}">
     <method name="ping">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="subscribe">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="active_window">
       <arg type="s" direction="out"/>
     </method>
     <method name="list_windows">
@@ -111,6 +144,133 @@ const INTERFACE_XML = `
 </node>`;
 
 
+// Follows every window from creation to close and calls back when one is
+// ready to be placed, changes or goes.
+class WindowTracker {
+    constructor({added, changed, removed}) {
+        this._added = added;
+        this._changed = changed;
+        this._removed = removed;
+        this._records = new Map();  // Meta.Window -> record
+        this._createdId = 0;
+        this._workspaceIds = [];
+    }
+
+    // Windows that already have a size count as announced and send nothing:
+    // Perch lists them itself.
+    start() {
+        this._createdId = global.display.connect('window-created',
+            (_display, w) => this._watch(w));
+        // Both renumber workspaces, and the windows on them get no
+        // workspace-changed of their own.
+        this._workspaceIds = ['workspace-removed', 'workspaces-reordered'].map(
+            name => global.workspace_manager.connect(name, () => {
+                for (const record of this._records.values())
+                    this._scheduleChange(record);
+            }));
+        for (const w of global.display.list_all_windows()) {
+            const record = this._watch(w);
+            if (record && this._hasSize(w))
+                record.announced = true;
+        }
+    }
+
+    stop() {
+        if (this._createdId)
+            global.display.disconnect(this._createdId);
+        this._createdId = 0;
+        for (const id of this._workspaceIds)
+            global.workspace_manager.disconnect(id);
+        this._workspaceIds = [];
+        for (const record of [...this._records.values()])
+            this._drop(record);
+    }
+
+    windows() {
+        return [...this._records.values()].filter(r => r.announced).map(r => r.window);
+    }
+
+    _hasSize(w) {
+        return w.get_frame_rect().width > 0;
+    }
+
+    _watch(w) {
+        if (w.is_override_redirect() || this._records.has(w))
+            return null;
+        const record = {
+            window: w,
+            id: String(w.get_id()),
+            announced: false,
+            changeTimer: 0,
+            classTimer: 0,
+            signals: [],
+        };
+        record.signals = WINDOW_CHANGE_SIGNALS.map(
+            name => w.connect(name, () => this._onChange(record)));
+        // Not 'unmanaged': workspace-changed fires between the two, and
+        // nothing may follow the close.
+        record.signals.push(w.connect('unmanaging', () => {
+            this._drop(record);
+            if (record.announced)
+                this._removed(record.id);
+        }));
+        this._records.set(w, record);
+        return record;
+    }
+
+    _drop(record) {
+        this._records.delete(record.window);
+        for (const id of record.signals)
+            record.window.disconnect(id);
+        record.signals = [];
+        for (const timer of [record.changeTimer, record.classTimer]) {
+            if (timer)
+                GLib.source_remove(timer);
+        }
+        record.changeTimer = 0;
+        record.classTimer = 0;
+    }
+
+    _onChange(record) {
+        if (record.announced) {
+            this._scheduleChange(record);
+        } else if (this._hasSize(record.window)) {
+            if (record.window.get_wm_class()) {
+                this._announce(record);
+            } else if (!record.classTimer) {
+                record.classTimer = GLib.timeout_add(
+                    GLib.PRIORITY_DEFAULT, NO_CLASS_WAIT_MS, () => {
+                        record.classTimer = 0;
+                        this._announce(record);
+                        return GLib.SOURCE_REMOVE;
+                    });
+            }
+        }
+    }
+
+    _announce(record) {
+        if (record.classTimer) {
+            GLib.source_remove(record.classTimer);
+            record.classTimer = 0;
+        }
+        record.announced = true;
+        this._added(record.window);
+    }
+
+    _scheduleChange(record) {
+        if (!record.announced)
+            return;
+        if (record.changeTimer)
+            GLib.source_remove(record.changeTimer);
+        record.changeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, QUIET_MS, () => {
+            record.changeTimer = 0;
+            this._changed(record.window);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+}
+
+
 class PerchMutterService {
     constructor() {
         this._dbus = Gio.DBusExportedObject.wrapJSObject(INTERFACE_XML, this);
@@ -118,29 +278,81 @@ class PerchMutterService {
         this._watchId = 0;
         this._perchOwner = null;  // unique name currently owning PERCH_NAME
         this._idleIds = new Set();
+        this._tracker = null;  // set between subscribe and Perch leaving
+        this._monitorsId = 0;
+        this._workareasId = 0;
         this._hotkeys = new Map();  // callback_id -> gnome-shell action id
     }
 
     export() {
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
-        this._busId = Gio.bus_own_name(
-            Gio.BusType.SESSION,
-            BUS_NAME,
-            Gio.BusNameOwnerFlags.NONE,
-            null,
-            null,
-            () => console.warn('Perch: lost session bus name')
-        );
+        // The name is taken once Perch's owner is known: Perch calls as soon
+        // as the name appears, and must not be refused as a stranger.
         this._watchId = Gio.bus_watch_name(
             Gio.BusType.SESSION,
             PERCH_NAME,
             Gio.BusNameWatcherFlags.NONE,
-            (_conn, _name, owner) => { this._perchOwner = owner; },
-            () => { this._perchOwner = null; }
+            (_conn, _name, owner) => this._setPerchOwner(owner),
+            () => this._setPerchOwner(null)
         );
     }
 
+    _setPerchOwner(owner) {
+        if (owner !== this._perchOwner)
+            this._unsubscribe();
+        this._perchOwner = owner;
+        if (!this._busId) {
+            this._busId = Gio.bus_own_name(
+                Gio.BusType.SESSION,
+                BUS_NAME,
+                Gio.BusNameOwnerFlags.NONE,
+                null,
+                null,
+                () => console.warn('Perch: lost session bus name')
+            );
+        }
+    }
+
+    // ── Events to Perch ─────────────────────────────────────────────────
+
+    // A failed call is Perch's to notice: when it is gone, its name goes too.
+    _send(method, signature, ...args) {
+        if (this._perchOwner === null)
+            return;
+        Gio.DBus.session.call(
+            this._perchOwner, EVENTS_PATH, EVENTS_INTERFACE, method,
+            new GLib.Variant(`(${signature})`, args), null,
+            Gio.DBusCallFlags.NO_AUTO_START, -1, null, null);
+    }
+
+    _subscribe() {
+        if (this._tracker)
+            return;
+        const report = method => w =>
+            this._send(method, 's', JSON.stringify(this._describeWindow(w)));
+        this._tracker = new WindowTracker({
+            added: report('WindowAdded'),
+            changed: report('WindowChanged'),
+            removed: id => this._send('WindowRemoved', 's', id),
+        });
+        this._tracker.start();
+        this._monitorsId = Main.layoutManager.connect('monitors-changed',
+            () => this._send('OutputsChanged', ''));
+        this._workareasId = global.display.connect('workareas-changed',
+            () => this._send('OutputsChanged', ''));
+    }
+
+    _unsubscribe() {
+        if (!this._tracker)
+            return;
+        this._tracker.stop();
+        this._tracker = null;
+        Main.layoutManager.disconnect(this._monitorsId);
+        global.display.disconnect(this._workareasId);
+    }
+
     unexport() {
+        this._unsubscribe();
         for (const [callback_id] of this._hotkeys)
             this._unregisterHotkey(callback_id);
         for (const id of this._idleIds)
@@ -181,7 +393,10 @@ class PerchMutterService {
         return names;
     }
 
+    // Empty for a window on no monitor: every monitor may be off.
     _monitorName(index, connectors = this._connectors()) {
+        if (index < 0)
+            return '';
         return connectors[index] ?? `Monitor-${index}`;
     }
 
@@ -220,7 +435,25 @@ class PerchMutterService {
             x: rect.x, y: rect.y, w: rect.width, h: rect.height,
             monitor: this._monitorName(w.get_monitor(), connectors),
             desktop: w.get_workspace()?.index() ?? 0,
+            parent: this._parentId(w),
+            resizable: this._isResizable(w),
         };
+    }
+
+    _parentId(w) {
+        const parent = w.get_transient_for();
+        return parent ? String(parent.get_id()) : null;
+    }
+
+    // False when the width or the height is fixed, as on KWin. GNOME 48 and
+    // 49 have no size hints to read; there `resizeable` misses a window with
+    // one fixed side and is false for every fullscreen one.
+    _isResizable(w) {
+        if (typeof w.get_min_size !== 'function')
+            return w.resizeable || w.is_fullscreen();
+        const [hasMin, minWidth, minHeight] = w.get_min_size();
+        const [hasMax, maxWidth, maxHeight] = w.get_max_size();
+        return !(hasMin && hasMax && (minWidth >= maxWidth || minHeight >= maxHeight));
     }
 
     // Popups map as KWin's do; a type Perch has no word for is 'unknown',
@@ -303,14 +536,33 @@ class PerchMutterService {
     }
 
     pingAsync(_params, invocation) {
-        this._reply(invocation, 's', '1.0.0');
+        this._reply(invocation, 's', PROTOCOL_VERSION);
+    }
+
+    subscribeAsync(_params, invocation) {
+        this._guarded(invocation, 's', () => {
+            this._subscribe();
+            return OK();
+        });
+    }
+
+    // What the user can place: focus on the desktop, a dock or a menu
+    // answers null.
+    active_windowAsync(_params, invocation) {
+        this._guarded(invocation, 's', () => {
+            const w = global.display.focus_window;
+            if (!w || w.is_override_redirect()
+                || ['desktop', 'dock', 'menu', 'unknown'].includes(
+                    this._typeString(w.get_window_type())))
+                return 'null';
+            return JSON.stringify(this._describeWindow(w));
+        });
     }
 
     list_windowsAsync(_params, invocation) {
         this._guarded(invocation, 's', () => {
             const connectors = this._connectors();
-            return JSON.stringify(global.display.list_all_windows()
-                .filter(w => !w.is_override_redirect())
+            return JSON.stringify((this._tracker?.windows() ?? [])
                 .map(w => this._describeWindow(w, connectors)));
         });
     }
@@ -392,7 +644,12 @@ class PerchMutterService {
         // bad one fails the whole request rather than half of it.
         let ws = null;
         if (req.desktop !== null && req.desktop !== undefined) {
-            ws = global.display.get_workspace_manager().get_workspace_by_index(req.desktop);
+            const manager = global.display.get_workspace_manager();
+            ws = manager.get_workspace_by_index(req.desktop);
+            // GNOME removes empty workspaces by default, so a remembered one
+            // is often gone; the last one is where a new one would open.
+            if (!ws && Meta.prefs_get_dynamic_workspaces())
+                ws = manager.get_workspace_by_index(manager.get_n_workspaces() - 1);
             if (!ws) return ERR('unknown_desktop', `no workspace ${req.desktop}`);
         }
         let monitorIndex = -1;

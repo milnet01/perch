@@ -1,0 +1,8 @@
+{
+  "uuid": "perch-test@milnet01.github.io",
+  "name": "Perch test driver",
+  "description": "Runs JavaScript inside the private GNOME Shell Perch's live tests start. Never shipped.",
+  "shell-version": ["48", "49", "50", "51"],
+  "version": 1,
+  "session-modes": ["user", "unlock-dialog"]
+}

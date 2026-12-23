@@ -47,6 +47,14 @@ OBJECT_PATH: str = "/Mutter"
 #: D-Bus interface name.
 INTERFACE_NAME: str = "io.github.milnet01.Perch.Mutter1"
 
+#: Object path and interface on which Perch takes the extension's events.
+EVENTS_OBJECT_PATH: str = "/MutterEvents"
+EVENTS_INTERFACE_NAME: str = "io.github.milnet01.Perch.MutterEvents1"
+
+#: What the extension's ``ping`` must answer. The same value as
+#: ``PROTOCOL_VERSION`` in ``extension/extension.js``.
+PROTOCOL_VERSION: str = "2"
+
 #: Minimum GNOME version we target. Raised from 45 to 48 during Phase 2
 #: research — see ``docs/06-backend-stubs.md`` §Minimum GNOME version.
 MIN_GNOME_VERSION: tuple[int, int] = (48, 0)
@@ -54,10 +62,13 @@ MIN_GNOME_VERSION: tuple[int, int] = (48, 0)
 __all__ = [
     "BUNDLED_EXTENSION_DIR",
     "CLIENT_NAME",
+    "EVENTS_INTERFACE_NAME",
+    "EVENTS_OBJECT_PATH",
     "EXTENSION_UUID",
     "INTERFACE_NAME",
     "MIN_GNOME_VERSION",
     "OBJECT_PATH",
+    "PROTOCOL_VERSION",
     "SERVICE_NAME",
     "MutterBackend",
 ]
