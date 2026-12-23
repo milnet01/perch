@@ -78,10 +78,10 @@ sudo zypper refresh
 sudo zypper install perch
 ```
 
-**Fedora 44** (there is no Fedora 45 package yet)
+**Fedora 44 and 45** (on 44, change `Fedora_45` to `Fedora_44`)
 
 ```bash
-sudo dnf config-manager addrepo --from-repofile=https://download.opensuse.org/repositories/home:/milnet:/perch/Fedora_44/home:milnet:perch.repo
+sudo dnf config-manager addrepo --from-repofile=https://download.opensuse.org/repositories/home:/milnet:/perch/Fedora_45/home:milnet:perch.repo
 sudo dnf install perch
 ```
 
