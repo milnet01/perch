@@ -149,9 +149,9 @@ verdict() {  # verdict "<label>" -- print the summary and exit
 # ==== job: docs (ci.yml) =====================================================
 # Every relative link in the docs set resolves, and no retired or forbidden
 # string has crept outside the documents that exist to record it. Stdlib-only,
-# so it needs neither the venv nor a system package -- which is what lets
-# --docs run it on its own. The wider drift scan (does a doc still match the
-# shipped code; is a swapped library in prose history or a live claim) needs a
+# so it needs neither the venv nor a system package; of this job's checks only
+# eslint needs more (Node.js and npm). The wider drift scan (does a doc still
+# match the shipped code; is a swapped library in prose history or a live claim) needs a
 # reader and is the global debt-sweep and check-doc-facts skills' job.
 run "docs check (links + drift)" "$PYTHON" tools/docs_check.py
 # Mirrors ci.yml's docs job: every file .claude/bump.json lists carries
