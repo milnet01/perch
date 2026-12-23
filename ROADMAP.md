@@ -1401,7 +1401,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Kind: fix.
   Source: in-session-2026-12-23.
 
-- 📋 [PERC-0253] **The AppImage prints many Fontconfig warnings on a system with a newer Fontconfig.**
+- 🚫 [PERC-0253] **The AppImage prints many Fontconfig warnings on a system with a newer Fontconfig.**
   Seen 2026-12-23 with an unpacked 1.1.0 AppImage on Tumbleweed: the
   bundled EL8 libfontconfig rejects the host rules in
   /etc/fonts/conf.d (48-guessfamily.conf). Check whether the chosen font
@@ -1411,6 +1411,10 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   libfontconfig and with the host one, so this is terminal noise only.
   Leaving libfontconfig and libfreetype to the host silences it, but then
   a system without them could not start Perch.
+  Won't fix (user, 2026-12-23): the warnings are harmless and the same
+  fonts are chosen either way. Leaving Fontconfig to the host would
+  silence them, but could stop the AppImage starting on a system without
+  it.
   **Layman:** Starting the AppImage from a terminal prints font warnings. They are harmless: the same fonts are chosen.
   Kind: fix.
   Source: in-session-2026-12-23.
