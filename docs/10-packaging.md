@@ -195,13 +195,13 @@ update itself.
 
 Phase 2 research (see `11-roadmap.md` log) invalidated the original assumption that KWin could `loadScript("/app/share/perch/kwin")` directly. KWin runs on the host, the Flatpak `/app/` tree is only visible inside the sandbox, so the host path resolution fails.
 
-**Corrected strategy**: on first run, `KWinBackend` copies the bundled script from `/app/share/perch/kwin/` to the host's `~/.local/share/kwin/scripts/org.milnet01.perch/`, made writable by the `xdg-data/kwin/scripts` filesystem permission. `loadScript()` is then called with the host-side path.
+**Corrected strategy**: on first run, `KWinBackend` copies the script bundled in the `perch` Python package to the host's `~/.local/share/kwin/scripts/org.milnet01.perch/`, made writable by the `xdg-data/kwin/scripts` filesystem permission. `loadScript()` is then called with the host-side path.
 
 The destination is resolved from `$HOME`, **not** from `$XDG_DATA_HOME`: inside a Flatpak that variable points at `~/.var/app/io.github.milnet01.Perch/data`, which KWin cannot read, so honouring it would silently disable the whole backend.
 
-The copy is idempotent, checksummed against the bundled source, and re-done whenever Perch's version (or the bundled script's version) changes. This keeps the user's host state aligned with the installed Flatpak automatically.
+The copy is idempotent, checksummed against the bundled source, and re-done whenever the two differ. This keeps the user's host state aligned with the installed Flatpak automatically.
 
-Non-Flatpak installs don't need the copy — the RPM/PKGBUILD drops the script under `/usr/share/perch/kwin/` and `KWinBackend` symlinks or passes that path directly.
+Every other install makes the same copy, so there is one code path ([05-backend-kwin.md](05-backend-kwin.md) §Script installation strategy).
 
 ### GNOME extension: two-step install (Flatpak limitation)
 
@@ -230,67 +230,7 @@ This is documented prominently in the README and the config dialog; it is not co
 
 ## openSUSE OBS (RPM)
 
-### Spec sketch
-
-```spec
-Name:           perch
-Version:        1.0.0
-Release:        0
-Summary:        Persistent, compositor-aware window geometry manager
-License:        GPL-3.0-or-later
-URL:            https://github.com/milnet01/perch
-Source0:        https://github.com/milnet01/perch/archive/v%{version}/perch-%{version}.tar.gz
-
-BuildArch:      noarch
-BuildRequires:  python3-devel >= 3.12
-BuildRequires:  python3-hatchling
-BuildRequires:  python3-pip
-BuildRequires:  appstream-glib
-BuildRequires:  desktop-file-utils
-
-Requires:       python3 >= 3.12
-Requires:       python3-PySide6 >= 6.8
-Requires:       python3-qasync >= 0.28
-Requires:       python3-sdbus >= 0.14.2
-Requires:       python3-xlib >= 0.33
-Requires:       python3-tomlkit >= 0.13
-
-%description
-Perch sits in the system tray and remembers where each window belongs …
-
-%prep
-%autosetup
-
-%build
-# hatchling
-
-%install
-pip3 install --prefix=%{buildroot}%{_prefix} --no-deps --no-build-isolation .
-
-install -Dm644 data/io.github.milnet01.Perch.desktop    %{buildroot}%{_datadir}/applications/
-install -Dm644 data/io.github.milnet01.Perch.metainfo.xml %{buildroot}%{_metainfodir}/
-install -Dm644 data/icons/hicolor/scalable/apps/*.svg     %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
-
-install -Dm644 src/perch/backend/kwin/script/metadata.json \
-    %{buildroot}%{_datadir}/perch/kwin/metadata.json
-install -Dm644 src/perch/backend/kwin/script/contents/code/main.js \
-    %{buildroot}%{_datadir}/perch/kwin/contents/code/main.js
-
-%check
-appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/*.metainfo.xml
-desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
-
-%files
-%license LICENSE
-%doc README.md
-%{_bindir}/perch
-%{python3_sitelib}/perch/
-%{python3_sitelib}/perch-*.dist-info/
-%{_datadir}/applications/io.github.milnet01.Perch.desktop
-%{_metainfodir}/io.github.milnet01.Perch.metainfo.xml
-%{_datadir}/icons/hicolor/scalable/apps/io.github.milnet01.Perch.svg
-%{_datadir}/perch/
-```
+The spec is [`packaging/rpm/perch.spec`](../packaging/rpm/perch.spec), and is the only copy.
 
 ### OBS setup
 
@@ -299,7 +239,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
   `KDE:Extra` if accepted.
 - Users install from
   <https://software.opensuse.org/download.html?project=home%3Amilnet%3Aperch&package=perch>,
-  which the README links.
+  or add the repository as the README shows.
 - Multi-distro targets: Tumbleweed (primary), Leap 16 (if PySide6 is available), and Fedora — all built by OBS from the one spec.
 - `packaging/submit/obs.sh` uploads the release tarball; there is no OBS source service (see packaging/rpm/README.md for why).
 
@@ -316,39 +256,7 @@ Two packages:
 - `perch` (stable, from latest tagged release tarball).
 - `perch-git` (from `HEAD` of `main`).
 
-### PKGBUILD outline
-
-```bash
-# Maintainer: milnet01 <…>
-pkgname=perch
-pkgver=1.0.0
-pkgrel=1
-pkgdesc="Persistent, compositor-aware window geometry manager"
-arch=('any')
-url="https://github.com/milnet01/perch"
-license=('GPL-3.0-or-later')
-depends=('python>=3.12' 'pyside6>=6.8' 'python-qasync>=0.28' 'python-sdbus>=0.14.2' 'python-xlib>=0.33' 'python-tomlkit>=0.13')
-makedepends=('python-build' 'python-installer' 'python-hatchling')
-source=("$pkgname-$pkgver.tar.gz::https://github.com/milnet01/perch/archive/v$pkgver.tar.gz")
-sha256sums=('…')   # the tag's tarball, re-pinned after tagging
-
-build() {
-  cd "$pkgname-$pkgver"
-  python -m build --wheel --no-isolation
-}
-
-package() {
-  cd "$pkgname-$pkgver"
-  python -m installer --destdir="$pkgdir" dist/*.whl
-  install -Dm644 data/io.github.milnet01.Perch.desktop    "$pkgdir/usr/share/applications/io.github.milnet01.Perch.desktop"
-  install -Dm644 data/io.github.milnet01.Perch.metainfo.xml "$pkgdir/usr/share/metainfo/io.github.milnet01.Perch.metainfo.xml"
-  install -Dm644 data/icons/hicolor/scalable/apps/io.github.milnet01.Perch.svg \
-                 "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.milnet01.Perch.svg"
-  install -Dm644 src/perch/backend/kwin/script/metadata.json "$pkgdir/usr/share/perch/kwin/metadata.json"
-  install -Dm644 src/perch/backend/kwin/script/contents/code/main.js "$pkgdir/usr/share/perch/kwin/contents/code/main.js"
-  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-}
-```
+The recipes are [`packaging/aur/PKGBUILD`](../packaging/aur/PKGBUILD) and [`packaging/aur/perch-git/PKGBUILD`](../packaging/aur/perch-git/PKGBUILD).
 
 Community co-maintainers are welcome — the AUR entry documents that we accept co-maintainer requests via issue.
 
@@ -366,7 +274,7 @@ Every channel installs the same shared-data files:
 2. `/usr/share/metainfo/io.github.milnet01.Perch.metainfo.xml`
 3. `/usr/share/icons/hicolor/scalable/apps/io.github.milnet01.Perch.svg`
 4. `/usr/share/icons/hicolor/symbolic/status/perch-tray*-symbolic.svg` (the tray icons)
-5. `/usr/share/perch/kwin/...` (the KWin script, staged here; copied to the user's `kwin/scripts/` directory at runtime by the KWin backend on both Flatpak and non-Flatpak installs for uniformity)
+5. `/usr/share/perch/kwin/...` (a copy of the KWin script; Perch does not read it, but installs the one in its Python package)
 
 `data/` in the repo is the canonical source of the first four.
 
@@ -409,16 +317,7 @@ Notes confirmed in Phase 2.5 research:
 - System deps (`libxkbcommon-x11-0`, `libxcb-*`, `libegl1`, `x11-utils`) are installed via `apt` at the start of the workflow — PySide6's wheels expect these at runtime.
 - **KWin integration tests are nightly, not per-PR** — see [05-backend-kwin.md](05-backend-kwin.md).
 
-Lint / type / test pins (from the Phase 2.5 "ruff + mypy + pytest" research):
-
-```
-ruff>=0.15,<0.16     # pre-1.0; pin minor because style-guide rules change between minors
-mypy>=1.20,<2
-pytest>=8.4,<10
-pytest-qt>=4.5,<5
-pytest-asyncio>=1.3,<2
-pytest-xvfb>=3
-```
+The lint, type and test tool versions are in `pyproject.toml`'s `dev` extra; [dependency-policy.md](dependency-policy.md) gives the reason for each cap.
 
 ## Autostart
 
@@ -492,7 +391,7 @@ The `cut-release` skill drives the full sequence; see CLAUDE.md for skill wiring
 
 ## Signed binaries / reproducible builds
 
-- Source tarballs from GitHub are SHA256-summed; the sums are included in the release notes.
+- `SHA256SUMS.txt`, attached to each GitHub release, covers the AppImage. The Flatpak file and the source tarball have no published sum.
 - No GPG signing of tarballs in v1 (GitHub release signatures are the tamper-evident story).
 - The Flatpak file is unsigned, like the AppImage; OBS signs its RPMs with the openSUSE build keys.
 - Reproducible builds are not a v1 target but the Python-only + static-data shape makes them attainable. Tracked in the roadmap.

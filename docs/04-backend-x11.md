@@ -164,11 +164,11 @@ Capabilities(
 | `pid` | `_NET_WM_PID`, else `None`. |
 | `type` | `_NET_WM_WINDOW_TYPE` → map to `WindowType`. Absent (xterm, xclock and many classic apps): dialog when `WM_TRANSIENT_FOR` is set, otherwise normal (EWMH §5.6). |
 | `state` | `_NET_WM_STATE` flags → pick one per priority: fullscreen > maximised > minimised > normal. |
-
-Setting `MINIMIZED` sends the ICCCM `WM_CHANGE_STATE` message. Coming back out needs `_NET_ACTIVE_WINDOW` (wm-spec §5.7), because clearing `_NET_WM_STATE` bits does nothing to a window the WM has unmapped. `set_state(NORMAL)` therefore checks `_NET_WM_STATE_HIDDEN` directly (the single `state` above ranks maximised first, so a maximised window that is also minimised reads as maximised) and sends the activation only when it really is iconified — activating also raises and focuses, and doing that unconditionally would make applying a layout shuffle the focus across every window it touches.
 | `role` | `WM_WINDOW_ROLE`. |
 | `parent` | `WM_TRANSIENT_FOR`. |
 | `resizable` | `WM_NORMAL_HINTS`: false when the minimum width equals the maximum width, or the minimum height the maximum height. |
+
+Setting `MINIMIZED` sends the ICCCM `WM_CHANGE_STATE` message. Coming back out needs `_NET_ACTIVE_WINDOW` (wm-spec §5.7), because clearing `_NET_WM_STATE` bits does nothing to a window the WM has unmapped. `set_state(NORMAL)` therefore checks `_NET_WM_STATE_HIDDEN` directly (the single `state` above ranks maximised first, so a maximised window that is also minimised reads as maximised) and sends the activation only when it really is iconified — activating also raises and focuses, and doing that unconditionally would make applying a layout shuffle the focus across every window it touches.
 
 ## Focus
 

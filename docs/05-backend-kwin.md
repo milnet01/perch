@@ -125,7 +125,7 @@ Every method on `io.github.milnet01.Perch.KWin1` has signature `s` (one JSON-enc
 
 | KWin signal (Plasma 6) | Perch D-Bus method (`s` payload) | Payload fields |
 |---|---|---|
-| `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, old_app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role` |
+| `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, old_app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role, parent, resizable` |
 | `workspace.windowRemoved(window)` | `WindowRemoved` | `id` |
 | `window.frameGeometryChanged(old)` | `WindowGeometryChanged` (debounced) | same as `WindowAdded` (full snapshot) |
 | `window.captionChanged()` (and other property signals, `desktopsChanged` included) | `WindowPropertiesChanged` (debounced) | same as `WindowAdded` |
@@ -196,9 +196,8 @@ Only the *source* differs:
 
 - **Packaged install (RPM/AUR)**: source tree is shipped as package
   data under the installed `perch` Python package. The backend reads it
-  via :data:`perch.backend.kwin.BUNDLED_SCRIPT_DIR`. No additional
-  system-wide `/usr/share/perch/kwin/` path is created — the package
-  directory is the source of truth.
+  via :data:`perch.backend.kwin.BUNDLED_SCRIPT_DIR`. The packages also
+  install a copy under `/usr/share/perch/kwin/`, which Perch does not read.
 - **Flatpak** (see [10-packaging.md](10-packaging.md)): source is the
   Flatpak-private package directory (same
   `BUNDLED_SCRIPT_DIR` read from inside the sandbox). The Flatpak

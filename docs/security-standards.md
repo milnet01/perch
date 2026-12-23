@@ -136,9 +136,8 @@ behalf.
   version can therefore differ. The container supplies only system libraries.
 - **The Flatpak's sources are pinned** by sha256 or commit, and its build has no
   network ([10-packaging.md](10-packaging.md) §Flatpak).
-- **SHA256SUMS on releases.** Source tarballs from GitHub are SHA256-summed and
-  the sums are published in the release notes — verify a download against them
-  before running it ([10-packaging.md](10-packaging.md) §Signed binaries /
+- **`SHA256SUMS.txt` on releases** covers the AppImage; check a download against
+  it before running it ([10-packaging.md](10-packaging.md) §Signed binaries /
   reproducible builds).
 - **No GPG signing in v1 (honest gap).** Tarballs are *not* GPG-signed; GitHub's
   release infrastructure is the current tamper-evidence story. Fully

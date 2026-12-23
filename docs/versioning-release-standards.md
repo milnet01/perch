@@ -79,7 +79,7 @@ This is the authoritative release sequence; the `cut-release` skill drives it en
 
 ## Integrity
 
-Release artefacts are SHA256-summed — the AppImage's `SHA256SUMS.txt` is attached to the release; source-tarball sums go in the release notes. No GPG signing in v1; GitHub's release signatures are the tamper-evident story ([10-packaging.md](10-packaging.md) §Signed binaries).
+The AppImage's `SHA256SUMS.txt` is attached to the release; no other file has a published sum. No GPG signing in v1; GitHub's release signatures are the tamper-evident story ([10-packaging.md](10-packaging.md) §Signed binaries).
 
 ## See also
 
