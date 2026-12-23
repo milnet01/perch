@@ -11,8 +11,8 @@ packages to install. Everything the GUI needs is bundled inside.
 ## What the user gets
 
 ```bash
-chmod +x Perch-2.1.0-x86_64.AppImage
-./Perch-2.1.0-x86_64.AppImage
+chmod +x Perch-2.2.0-x86_64.AppImage
+./Perch-2.2.0-x86_64.AppImage
 ```
 
 Runs on any glibc ≥ 2.34 desktop (Ubuntu 22.04+, Debian 12+, Fedora, openSUSE,

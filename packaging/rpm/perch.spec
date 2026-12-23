@@ -31,7 +31,7 @@
 %define _metainfodir %{_datadir}/metainfo
 
 Name:           perch
-Version:        2.1.0
+Version:        2.2.0
 Release:        0
 Summary:        Persistent, compositor-aware window geometry manager
 License:        GPL-3.0-or-later

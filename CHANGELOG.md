@@ -8,6 +8,10 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-23
+
+**Theme:** Perch starts on more systems, and remembers which desktop a window is on.
+
 ### Added
 
 - **Settings warns when a monitor you chose is not connected** (PERC-0239)
@@ -1054,7 +1058,8 @@ First stable release. Perch is a persistent, compositor-aware window geometry ma
 
 - **Orphan `PollCommand` awaiter after `unloadScript`** (surfaced by the M2.5 cycle probe before M5 ever has to debug it). When the KWin JS script is unloaded, any in-flight `PollCommand` coroutine on the Python side is still `await`ing the asyncio command queue; the next queued command would be consumed by the orphan and its reply routed to a KWin callback ID that no longer exists, so the new script instance never saw the command. Fixed in `experiments/kwin_ipc_spike/host.py` via `invalidate_polls()` — atomically swaps in a fresh `asyncio.Event`, signals the old one, so all orphan awaiters return `{"nop": true, "reason": "invalidated"}` and the queue is free for the new instance. `docs/05-backend-kwin.md` §Poll invalidation records the pattern so the real `KWinBackend` in M5 inherits the fix.
 
-[Unreleased]: https://github.com/milnet01/perch/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/milnet01/perch/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/milnet01/perch/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/milnet01/perch/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/milnet01/perch/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/milnet01/perch/compare/v2.0.0...v2.0.1

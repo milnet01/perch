@@ -91,15 +91,32 @@
   <screenshots>
     <screenshot type="default">
       <caption>The tray menu showing active profile and snap presets</caption>
-      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.1.0/docs/screenshots/tray-menu.png</image>
+      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.2.0/docs/screenshots/tray-menu.png</image>
     </screenshot>
     <screenshot>
       <caption>The rules editor matching windows by class and title</caption>
-      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.1.0/docs/screenshots/rules-editor.png</image>
+      <image type="source">https://raw.githubusercontent.com/milnet01/perch/v2.2.0/docs/screenshots/rules-editor.png</image>
     </screenshot>
   </screenshots>
 
   <releases>
+    <release version="2.2.0" date="2026-12-23" type="stable">
+      <url type="details">https://github.com/milnet01/perch/blob/v2.2.0/CHANGELOG.md#220--2026-12-23</url>
+      <description>
+        <p>Perch starts on more systems, and remembers which desktop a window is on.</p>
+        <ul>
+          <li>Settings now shows a yellow warning sign beside the name of a chosen monitor that is not connected, in rules, layouts and profiles. The setting is kept.</li>
+          <li>The Windows page lists snap positions by their full names, so the same quarter positions no longer appear twice.</li>
+          <li>Fedora 45 packages are available: the openSUSE build service now builds Perch for Fedora 45 as well as Fedora 44 and openSUSE Tumbleweed.</li>
+          <li>The AppImage and Flatpak carry newer libraries. The AppImage bundles Python 3.15, and the Flatpak bundles Qt for Python 6.12.1.</li>
+          <li>On KDE, moving a window to another virtual desktop is now remembered. Before, Perch did not save the move unless the window also changed size or place.</li>
+          <li>Rules for the "primary" monitor now work when the desktop names none. On Sway, and on X11 desktops with no primary monitor set, Perch picks one instead of ignoring the rule.</li>
+          <li>The AppImage now starts on systems without the Brotli library. Two library files were missing from it.</li>
+          <li>The AppImage no longer prints a warning at every start. A request to stop now also goes to Perch itself, not only to the launcher.</li>
+          <li>Security: the AppImage build now checks the start-up code it downloads. It uses one fixed version and stops if the file does not match its known fingerprint.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.1.0" date="2026-12-23" type="stable">
       <url type="details">https://github.com/milnet01/perch/blob/v2.1.0/CHANGELOG.md#210--2026-12-23</url>
       <description>

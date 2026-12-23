@@ -11,7 +11,7 @@ it lands on the left half of your second monitor, like it always does.
 
 ![Perch's settings window on its Layouts page, with a layout called "coding" that puts the editor on the left and the browser on the right](docs/screenshots/settings-layouts.png)
 
-**Status:** v2.1.0 · Linux · free & open source (GPL-3.0). See
+**Status:** v2.2.0 · Linux · free & open source (GPL-3.0). See
 [`CHANGELOG.md`](CHANGELOG.md) for what's new.
 
 ## Will it work on my desktop?
@@ -36,16 +36,16 @@ The simplest way to get Perch is the **AppImage**: one file you download and
 run, with nothing to install. It needs a 64-bit Intel or AMD computer and a
 Linux system from about 2022 or later, such as Ubuntu 22.04 or Debian 12.
 
-1. Download `Perch-2.1.0-x86_64.AppImage` from the
+1. Download `Perch-2.2.0-x86_64.AppImage` from the
    [**Releases page**](https://github.com/milnet01/perch/releases/latest).
 2. Allow it to run. Either right-click the file, open **Properties** and allow
    it to run as a program, or use a terminal:
    ```bash
-   chmod +x Perch-2.1.0-x86_64.AppImage
+   chmod +x Perch-2.2.0-x86_64.AppImage
    ```
 3. Double-click it, or run it from the terminal:
    ```bash
-   ./Perch-2.1.0-x86_64.AppImage
+   ./Perch-2.2.0-x86_64.AppImage
    ```
 
 **It says "Cannot mount AppImage"?** Your system lacks FUSE, which an AppImage
@@ -59,7 +59,7 @@ Right-click the tray icon for the menu. To start Perch when you log in, choose
 directly instead:
 
 ```bash
-./Perch-2.1.0-x86_64.AppImage --settings
+./Perch-2.2.0-x86_64.AppImage --settings
 ```
 
 With the packages below, the command is `perch --settings`.
