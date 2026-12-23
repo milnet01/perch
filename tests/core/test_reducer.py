@@ -1649,17 +1649,23 @@ async def test_stop_settles_the_pending_state_write(tmp_path: Path) -> None:
 
 # ── PERC-0134: the active profile and layout are saved promptly ────────────
 async def test_set_config_saves_a_dropped_layout_promptly(tmp_path: Path) -> None:
-    import asyncio
     import json
+
+    # Wait for the writes themselves: a fixed sleep fails on a slow disk.
+    async def _saved() -> None:
+        while store._flush_task is not None:
+            await store._flush_task
 
     _, reducer, store = await _make(_TWO_CODE_WINDOWS_LAYOUT, tmp_path)
     store.debounce_seconds = 0.0
     await reducer.start()
     await reducer.activate_layout("coding")
-    await asyncio.sleep(0.05)
+    await _saved()
+    assert json.loads((tmp_path / "state.json").read_text())["active_layout"] == "coding"
 
     reducer.set_config(validate({}))
-    await asyncio.sleep(0.05)
+    assert store._flush_task is not None
+    await _saved()
 
     assert json.loads((tmp_path / "state.json").read_text())["active_layout"] is None
 
