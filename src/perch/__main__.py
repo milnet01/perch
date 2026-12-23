@@ -132,6 +132,8 @@ def cli(argv: list[str] | None = None) -> int:
     # instantiated (the factory asserts on it). Holding the reference keeps
     # the C++ object alive for the duration of the run.
     app = QApplication.instance() or QApplication(sys.argv)
+    # The installed .desktop file: how a desktop finds Perch's name and icon.
+    QApplication.setDesktopFileName("io.github.milnet01.Perch")
     # Before the "already running" dialog, so it is translated too.
     install_translators(app)
 

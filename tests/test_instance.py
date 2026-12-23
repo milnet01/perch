@@ -207,3 +207,25 @@ def test_a_second_copy_does_not_roll_over_the_running_copys_log(
     assert entry.cli([]) == 1
     assert not log_file.with_name(log_file.name + ".1").exists()
     assert log_file.stat().st_size == LOG_MAX_BYTES
+
+
+def test_the_desktop_can_tell_whose_windows_these_are(
+    qapp: object, monkeypatch: pytest.MonkeyPatch, xdg_env: Path
+) -> None:
+    """Without a desktop file name GNOME matched Perch's windows to no app
+    and showed a generic icon (PERC-0255)."""
+    from PySide6.QtGui import QGuiApplication
+
+    from perch import __main__ as entry
+    from perch.autostart import AUTOSTART_BASENAME
+
+    del qapp, xdg_env
+    before = QGuiApplication.desktopFileName()
+    monkeypatch.setattr(instance, "acquire_instance_lock", lambda: None)
+    monkeypatch.setattr(instance, "request_settings", lambda: True)
+    QGuiApplication.setDesktopFileName("")
+    try:
+        assert entry.cli([]) == 0
+        assert f"{QGuiApplication.desktopFileName()}.desktop" == AUTOSTART_BASENAME
+    finally:
+        QGuiApplication.setDesktopFileName(before)

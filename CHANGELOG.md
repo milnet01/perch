@@ -32,6 +32,9 @@ Sections under each release are populated on a best-effort basis — empty secti
   When the desktop refused to move a window, Perch could skip every
   window after it, or stop while starting.
 
+- **Perch's windows show Perch's icon** (PERC-0255)
+  GNOME showed a generic one.
+
 - **"Start at login" works from the Flatpak's settings** (PERC-0255)
   Changing it in Settings did nothing, and neither did the setup wizard on
   the first start. Both now reach the desktop.
