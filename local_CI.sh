@@ -177,7 +177,7 @@ $DOCS_ONLY && verdict "docs"
 # versions out of ci.yml so adding one to the matrix cannot leave this script
 # testing the old set.
 mapfile -t MATRIX < <(
-  sed -n '/python-version:/p' .github/workflows/ci.yml |
+  sed -n '/python-version: \[/p' .github/workflows/ci.yml |
     grep -o '[0-9]\+\.[0-9]\+' | sort -u -V
 )
 if ((${#MATRIX[@]} == 0)); then
@@ -213,19 +213,29 @@ matrix_bin() {  # matrix_bin <version> — print its venv's bin dir, building it
 export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 
 need uv "curl -LsSf https://astral.sh/uv/install.sh | sh"
+
+# ==== job: lint (ci.yml) =====================================================
+# Once, not per interpreter: ruff and mypy target 3.12 whatever runs them.
+if BIN=$(matrix_bin 3.14); then
+  run "ruff"                  env PATH="$BIN:$PATH" ruff check .
+  run "mypy"                  env PATH="$BIN:$PATH" mypy
+  run "intent-dispatch audit" "$BIN/python" tools/intent_dispatch_audit.py
+  # The hard rule above says this script and ci.yml must never drift. This is
+  # what enforces it: until it existed, a check added to ci.yml alone still let
+  # this script print "safe to push".
+  run "CI/local lockstep"     "$BIN/python" tools/ci_lockstep_check.py
+else
+  printf '%s\n\n' "${RED}   LINT: could not build .venvs/py3.14, which the lint checks run in${RESET}"
+  FAILED+=("lint:venv")
+fi
+
+# ==== job: test, once per interpreter ========================================
 for ver in "${MATRIX[@]}"; do
   if ! BIN=$(matrix_bin "$ver"); then
     printf '%s\n\n' "${RED}   MATRIX ${ver}: could not build .venvs/py${ver} — CI tests this version and this run did not${RESET}"
     FAILED+=("matrix:${ver}")
     continue
   fi
-  run "ruff ($ver)"                 env PATH="$BIN:$PATH" ruff check .
-  run "mypy ($ver)"                 env PATH="$BIN:$PATH" mypy
-  run "intent-dispatch audit ($ver)" "$BIN/python" tools/intent_dispatch_audit.py
-  # The hard rule above says this script and ci.yml must never drift. This is
-  # what enforces it: until it existed, a check added to ci.yml alone still let
-  # this script print "safe to push".
-  run "CI/local lockstep ($ver)"    "$BIN/python" tools/ci_lockstep_check.py
   # The `x11` / `kwin` markers gate LIVE integration tests that spawn a real
   # Xvfb+openbox / kwin_wayland session. CI installs neither compositor, so
   # those tests skip there — but this dev box has openbox installed, so they

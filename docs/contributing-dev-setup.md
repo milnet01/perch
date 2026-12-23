@@ -4,7 +4,7 @@ How to get a working Perch dev environment and run the checks CI runs.
 
 ## Requirements
 
-- **Python `>=3.12`** (see [`docs/01-architecture.md`](01-architecture.md) §Dependencies). 3.12, 3.13, and 3.14 are all supported; CI runs the full matrix.
+- **Python `>=3.12`** (see [`docs/01-architecture.md`](01-architecture.md) §Dependencies). Every version from there to the latest stable is supported; CI's matrix lists them.
 - A Linux session. Perch is Linux-only by design.
 - `git`, a POSIX shell.
 - System packages for a Qt runtime.
@@ -75,7 +75,8 @@ green run deletes its own. `./local_CI.sh -v` streams every check's output. It m
 
 **The test job runs once per interpreter in `ci.yml`'s matrix**, as CI does —
 the versions are read out of `ci.yml`, so adding one there cannot leave the
-gate testing the old set. Each gets a `uv`-managed environment under
+gate testing the old set. The lint job (ruff, mypy, the audits) runs once: its
+answer does not depend on the interpreter. Each gets a `uv`-managed environment under
 `.venvs/py<version>` (gitignored, built on first use, and holding the same
 `-e ".[dev]"` install CI performs), so the first run after a matrix change
 takes a few minutes to populate and later ones do not. That install always

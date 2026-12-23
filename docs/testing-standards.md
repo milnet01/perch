@@ -143,9 +143,9 @@ ceremony only for mechanical one-liners where reproduction is pure overhead.
 
 ## The matrix and the push gate
 
-CI (`.github/workflows/ci.yml`) runs the test job across **Python 3.12 / 3.13 /
-3.14**; `requires-python` floors at 3.12. `local_CI.sh` runs the test job once
-per interpreter in that matrix, reading the versions out of `ci.yml` and
+CI (`.github/workflows/ci.yml`) runs the test job once per interpreter in its
+matrix, and the lint job (ruff, mypy, the audits) once; `requires-python` floors
+at 3.12. `local_CI.sh` does the same, reading the versions out of `ci.yml` and
 building a `uv`-managed environment per version under `.venvs/`, so a
 version-specific failure cannot slip a green local run. **Hard rule: get
 `safe to push` from `./local_CI.sh` before every push** (see [../CLAUDE.md](../CLAUDE.md)

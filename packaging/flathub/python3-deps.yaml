@@ -10,8 +10,8 @@ modules:
         --prefix=${FLATPAK_DEST} "qasync>=0.28,<1" --no-build-isolation
     sources:
       - type: file
-        url: https://files.pythonhosted.org/packages/e5/84/0ce4cd946f6e958428c87d5accac35df70f81607e45ba4919947d0762d63/qasync-0.28.0-py3-none-any.whl
-        sha256: 21faba8d047c717008378f5ac29ea58c32a8128528629e4afd57c59b768dba0f
+        url: https://files.pythonhosted.org/packages/f2/b7/79a35eea08e5d2a8e7c2938b02bd883b5d85c26cbd1b376d45a8c051e4a7/qasync-0.29.1-py3-none-any.whl
+        sha256: 8818aa6a79897bad3ec3f841cbd144f633648464ae965809f33b1841362d5cfc
   - name: python3-sdbus
     buildsystem: simple
     build-commands:
@@ -43,8 +43,8 @@ modules:
     sources:
       - &id001
         type: file
-        url: https://files.pythonhosted.org/packages/da/46/7d84138a60a8bd796825b2d38ebe92d0d16501ca57d501b7c5d677401bbc/tomlkit-0.15.2-py3-none-any.whl
-        sha256: 05562412163a3037b94497385fb7f9204c637bc605af7a48199e41cf2272f437
+        url: https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl
+        sha256: a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1
   - name: python3-regex
     buildsystem: simple
     build-commands:
@@ -52,8 +52,8 @@ modules:
         --prefix=${FLATPAK_DEST} "regex>=2020.11.13" --no-build-isolation
     sources:
       - type: file
-        url: https://files.pythonhosted.org/packages/a9/4d/041d9458a645fee4fce4d642a89d27271a3cfcd91095104f6dde44da70bf/regex-2026.9.29-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
-        sha256: 2f7f7aa47b229f2b39a2ae2596d2ad5625d77b5eb9856fac2dab3eb506cdd0a0
+        url: https://files.pythonhosted.org/packages/8f/e6/b0bfeca72f72033cba5b6a9801bdbe0909187314807ce25cd70e3ed10ed4/regex-2026.12.19-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+        sha256: a7a0ece8d79beeadf571e1e00c8582517a0c2f32dc54af62d07376c440976945
         only-arches:
           - x86_64
   - name: python3-hatchling

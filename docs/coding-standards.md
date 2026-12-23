@@ -8,8 +8,8 @@ wins and this doc is the bug.
 
 ## Language version
 
-- **Floor is Python 3.12** (`requires-python = ">=3.12"`). CI runs the full
-  3.12 / 3.13 / 3.14 matrix. No `>=3.11` strays.
+- **Floor is Python 3.12** (`requires-python = ">=3.12"`). CI runs the
+  tests on every version from the floor to the latest stable. No `>=3.11` strays.
 - Write **current idioms**, not the ones that still compile: `match`/`case`
   over `isinstance` ladders, `X | Y` unions and `X | None` over
   `Optional`/`Union`, builtin generics (`list[int]`, `dict[str, T]`) over the

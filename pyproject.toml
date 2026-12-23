@@ -21,6 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Desktop Environment :: Window Managers",
 ]
 # Version bounds from the Phase 2 + Phase 2.5 research logs (see docs/11-roadmap.md).
@@ -37,7 +38,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "ruff>=0.16,<0.17",
+    "ruff>=0.17,<0.18",
     "mypy>=1.20,<3",
     "pytest>=8.4,<10",
     "pytest-qt>=4.5,<5",
