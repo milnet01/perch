@@ -67,7 +67,7 @@ The extension keeps one record per window that is not override-redirect.
 - **Remove** on `unmanaging`, which drops the record and its timers. *Probed:* `workspace-changed` fires between `unmanaging` and `unmanaged`. A window never announced sends no `WindowRemoved`.
 - **On `subscribe`**, windows that already have a size are recorded as announced and send nothing. `list_windows` returns announced windows only.
 
-The window JSON gains `parent` (the `get_transient_for()` id, or null) and `resizable` (the `resizeable` property). *Probed:* it is false for a fixed-size window and stays true for a maximised one, where `allows_resize()` does not.
+The window JSON gains `parent` (the `get_transient_for()` id, or null) and `resizable`, false when the width or the height is fixed, as on KWin. A side is fixed when `get_min_size()` and `get_max_size()` both return true and the minimum is not below the maximum. *Probed:* this holds while maximised and in fullscreen. GNOME 48 and 49 lack those two calls; there `resizable` is the `resizeable` property, or true in fullscreen, so a window with one fixed side counts as resizable. *Probed:* `resizeable` stays true with one fixed side and turns false for every fullscreen window.
 
 `OutputsChanged` is sent on `Main.layoutManager`'s `monitors-changed` and on `global.display`'s `workareas-changed`.
 
@@ -105,7 +105,7 @@ New file `src/perch/backend/mutter/install.py`:
 class ExtensionStatus(Enum):
     READY = auto()              # enabled; loading or loaded
     NOT_INSTALLED = auto()
-    DISABLED = auto()           # GNOME knows it, the user has it off
+    DISABLED = auto()           # GNOME knows it, the user has it off; EXTENSIONS_OFF comes first
     NEEDS_LOGIN = auto()        # files present but unknown to GNOME, or another protocol is running
     EXTENSIONS_OFF = auto()     # UserExtensionsEnabled is false
     UNSUPPORTED_GNOME = auto()  # GNOME reports it out of date
@@ -124,7 +124,7 @@ The status comes from `org.gnome.Shell.Extensions` on the session bus (`GetExten
 - **Order at start:** when the chosen backend is `MutterBackend`, `main()` in `src/perch/app.py` calls `prepare_extension()` before `_run_startup_dialogs`. The wizard and the dialog use the status it returns.
 - **Next start:** with the marker present and the status `DISABLED`, call `EnableExtension` and delete the marker. *Probed:* the extension then loads without another login. With the status `READY`, only delete the marker.
 - **`DISABLED` with no marker** is the user's own choice: Perch offers "Turn on" and does nothing by itself.
-- **Update:** if the installed `metadata.json` `version` is below the bundled one, the files are replaced at start, and an extension that still speaks this protocol stays `READY`. This change raises the bundled `version` to 2; every later change to the extension's files raises it again. If the running extension answers another protocol, the status is `NEEDS_LOGIN`.
+- **Update:** if the installed `metadata.json` `version` is below the bundled one, the files are replaced at start, and an extension that still speaks this protocol stays `READY`. This change raises the bundled `version` to 2; every later change to the extension's files raises it again. If the running extension answers another protocol, the status is `NEEDS_LOGIN`. `UNSUPPORTED_GNOME` and `FAILED` become `NEEDS_LOGIN` while the `version` GNOME reports is below the one in the folder: GNOME keeps the old metadata until the next login (*probed*).
 
 The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status and one button: Install for `NOT_INSTALLED`, Turn on for `DISABLED`, OK for the rest. Perch never sets `UserExtensionsEnabled`, which would switch on every extension the user has. It opens from the wizard's compositor row, from a tray entry shown while `awaiting_extension`, and once per launch from `_run_startup_dialogs` when the wizard is not shown, since without a tray host there is no menu. The wizard and the startup dialog close before `start()` runs, so Turn on there works at once. By the time the tray entry shows, `_start_backend` has replaced the backend with `MockBackend`, so after Turn on from the tray the dialog asks the user to quit Perch and start it again.
 
@@ -185,7 +185,7 @@ The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status
   *Test:* `tests/backend/mutter/test_mutter_backend.py`, with the name appearing late.
   *Breaks when:* `start()` pings once and gives up.
 
-- **INV-13** — A dialog reports its parent, and a fixed-size window reports `resizable` False.
+- **INV-13** — A dialog reports its parent. A window with a fixed width or height reports `resizable` False (GNOME 50 and later), and a freely sized one True, in fullscreen too.
   *Test:* `tests/backend/mutter/test_live_gnome.py`.
   *Breaks when:* the fields are missing and `_decode_window` uses the defaults, so the core treats a dialog as a main window.
 
@@ -197,7 +197,7 @@ The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status
 
 - **The extension never loads:** `start()` raises `ExtensionMissing` with the status; Perch runs without window management and the tray shows its awaiting-extension state.
 - **GNOME is newer than `metadata.json` lists:** `UNSUPPORTED_GNOME`; the dialog says this Perch does not support that GNOME yet.
-- **`org.gnome.Shell.Extensions` does not answer:** the status comes from the folder alone, `NOT_INSTALLED` or `NEEDS_LOGIN`.
+- **`org.gnome.Shell.Extensions` does not answer:** the status is `READY` if `ping` answers this protocol; otherwise it comes from the folder, `NOT_INSTALLED` or `NEEDS_LOGIN`.
 - **The folder cannot be written:** the dialog shows the error and the folder; no marker is written.
 - **An event call to Perch fails:** the extension ignores it. When Perch's name leaves the bus it stops tracking and ungrabs every key.
 - **A malformed event:** dropped and logged without its content (`perch.logging_privacy`).
