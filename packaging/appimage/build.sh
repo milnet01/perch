@@ -22,7 +22,7 @@
 # just works — this is the intended CI build (see .github/workflows/).
 #
 # Env knobs:
-#   PYTHON_VERSION   interpreter minor to bundle (default 3.12)
+#   PYTHON_VERSION   interpreter minor to bundle (default 3.15)
 #   CONTAINER        container engine (default: podman, else docker)
 #   PERCH_APPIMAGE_RUNTIME  local AppImage runtime stub to use instead of
 #                           fetching; used as given, with no hash check
@@ -30,7 +30,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-PYVER="${PYTHON_VERSION:-3.12}"
+PYVER="${PYTHON_VERSION:-3.15}"
 MANYLINUX_TAG="manylinux_2_28_x86_64"      # interpreter baseline; bump in lockstep with docs/10-packaging.md
 CONTAINER="${CONTAINER:-$(command -v podman || command -v docker)}"
 [[ -n "$CONTAINER" ]] || { echo "ERROR: need podman or docker" >&2; exit 1; }
