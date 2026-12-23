@@ -80,7 +80,7 @@ The window JSON gains `parent` (the `get_transient_for()` id, or null) and `resi
 
 ### 4.4 Connecting, losing and regaining the extension
 
-`_attach()` runs at start and whenever `io.github.milnet01.Perch.Mutter` gains an owner: `ping`, `subscribe`, `list_outputs`, `list_windows`, then bind the wanted hotkeys.
+`_attach()` runs in `start()`, and after a successful `start()` whenever `io.github.milnet01.Perch.Mutter` gains an owner: `ping`, `subscribe`, `list_outputs`, `list_windows`, then bind the wanted hotkeys.
 
 - **At start** the listed windows are remembered without a signal; `Reducer.start` evaluates them itself. If the name has no owner but the extension is installed and enabled, `start()` waits up to 15 s for it.
 - **On regaining** it, the lists are compared with what was known: a new id is opened, a missing id is closed, a difference is a change. Window ids survive a lock (*probed*). An unchanged window emits nothing.
@@ -112,19 +112,21 @@ class ExtensionStatus(Enum):
     FAILED = auto()             # GNOME reports an error loading it
 
 async def extension_status() -> ExtensionStatus: ...
+async def prepare_extension() -> ExtensionStatus: ...  # "Next start" and "Update" below
 def install_extension() -> None: ...            # copies the files
 async def enable_extension() -> bool: ...
 ```
 
-The status comes from `org.gnome.Shell.Extensions` on the session bus (`GetExtensionInfo`, `UserExtensionsEnabled`) and from the folder. `ExtensionMissing` gains a `status` attribute.
+The status comes from `org.gnome.Shell.Extensions` on the session bus (`GetExtensionInfo`, `UserExtensionsEnabled`) and from the folder. The folder counts as installed only when it holds `metadata.json`: the Flatpak permission below creates it empty (*probed*). `ExtensionMissing` gains a `status` attribute.
 
 - **Folder:** `<host data home>/gnome-shell/extensions/perch@milnet01.github.io/`, resolved as `_host_data_home` in `src/perch/backend/kwin/install.py` does. Files are written in place, `metadata.json` last, because in the Flatpak the folder is a mount and cannot be renamed. A symlink there is refused.
 - **Install, on a click:** copy the files and write the marker `gnome-extension-pending` in Perch's state folder. GNOME finds new files only at login (*probed*: `EnableExtension` answers false until then), so the dialog asks the user to log out and in.
+- **Order at start:** when the chosen backend is `MutterBackend`, `main()` in `src/perch/app.py` calls `prepare_extension()` before `_run_startup_dialogs`. The wizard and the dialog use the status it returns.
 - **Next start:** with the marker present and the status `DISABLED`, call `EnableExtension` and delete the marker. *Probed:* the extension then loads without another login.
 - **`DISABLED` with no marker** is the user's own choice: Perch offers "Turn on" and does nothing by itself.
 - **Update:** if the installed `metadata.json` `version` is below the bundled one, the files are replaced at start. If the running extension answers another protocol, the status is `NEEDS_LOGIN`.
 
-The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status and an Install, Turn on or OK button. It opens from the wizard's compositor row, from a tray entry shown while `awaiting_extension`, and once per launch from `_run_startup_dialogs` when the wizard is not shown, since without a tray host there is no menu.
+The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status and an Install, Turn on or OK button. It opens from the wizard's compositor row, from a tray entry shown while `awaiting_extension`, and once per launch from `_run_startup_dialogs` when the wizard is not shown, since without a tray host there is no menu. The wizard and the startup dialog close before `start()` runs, so Turn on there works at once. By the time the tray entry shows, `_start_backend` has replaced the backend with `MockBackend`, so after Turn on from the tray the dialog asks the user to quit Perch and start it again.
 
 `packaging/flathub/io.github.milnet01.Perch.yml` gains:
 
@@ -163,9 +165,9 @@ The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status
   *Test:* `tests/backend/mutter/test_live_gnome.py` with `Meta+Left` and `Meta+Ctrl+Alt+Left`.
   *Breaks when:* a 0 from `grab_accelerator` is taken as success.
 
-- **INV-8** — Perch neither installs nor enables the extension without a click on its dialog, and never enables one the user switched off.
-  *Test:* `tests/backend/mutter/test_extension_install.py`: start with each status and no marker; no file is written and `EnableExtension` is not called.
-  *Breaks when:* `start()` enables on `DISABLED` without checking the marker.
+- **INV-8** — Perch neither installs nor enables the extension without a click on its dialog, and never enables one the user switched off. Updating an installed copy (§4.7) is not installing.
+  *Test:* `tests/backend/mutter/test_extension_install.py`: `prepare_extension()` with each status, no marker and no older copy; no file is written and `EnableExtension` is not called.
+  *Breaks when:* `prepare_extension()` enables on `DISABLED` without checking the marker.
 
 - **INV-9** — Installing writes only inside the extension's own folder and Perch's state folder, and refuses a symlink.
   *Test:* `tests/backend/mutter/test_extension_install.py`.
@@ -242,7 +244,7 @@ Each new test is seen to fail against the code without its change.
 
 ## 11. Cross-doc impact
 
-`docs/06-backend-stubs.md` §Mutter, `src/perch/backend/mutter/STATUS.md`, `docs/08-ui.md` (wizard row, tray entry, dialog), `docs/10-packaging.md` (Flatpak permissions), `docs/security-standards.md` (the second bus object, the extension folder, shortcuts on GNOME), `docs/testing-standards.md`, `README.md` and `CLAUDE.md` backend tables, `CHANGELOG.md`, and the store listing in `packaging/kde-store/LISTING.md`.
+`docs/06-backend-stubs.md` §Mutter, `docs/03-backend-interface.md` (which backends report focus), `src/perch/backend/mutter/STATUS.md`, `docs/08-ui.md` (wizard row, tray entry, dialog), `docs/10-packaging.md` (Flatpak permissions), `docs/security-standards.md` (the second bus object, the extension folder, shortcuts on GNOME), `docs/testing-standards.md`, `README.md` and `CLAUDE.md` backend tables, `CHANGELOG.md`, and the store listing in `packaging/kde-store/LISTING.md`.
 
 ## 12. Cold-eyes loop log
 
