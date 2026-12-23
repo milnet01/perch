@@ -88,9 +88,13 @@ runs on a bare desktop with nothing pre-installed. Recipe and full rationale:
 4. `appimagetool` packs the AppDir behind the AppImage runtime.
 
 **What is deliberately *not* bundled** (host-provided): glibc, the GL/DRM driver
-stack (`libGL`/`libdrm`/`libgbm` — driver-specific), and the X core libs
-(`libX11`, `libxcb.so.1`) that every X server already ships. Bundling those
-would break hardware acceleration or clash with the live X server.
+stack (the Mesa or NVIDIA driver libraries, `libdrm`, `libgbm`), and the X core
+libs (`libX11`, `libxcb.so.1`) that every X server already ships. Bundling those
+would break hardware acceleration or clash with the live X server. The bundled
+`libGL.so.1`, `libEGL.so.1` and `libGLX.so.0` are glvnd's dispatchers, not a
+driver: they pass each call to the host's driver. Qt Gui links `libGL` and
+`libEGL` directly, so without them Perch could not start on a system lacking
+either.
 
 **glibc floor.** The AppImage needs glibc **2.34**, because the bundled PySide6
 wheel's Qt does (`objdump -T` on `libQt6Core.so.6` in the 2.0.2 AppImage,

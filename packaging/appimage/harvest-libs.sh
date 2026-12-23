@@ -46,8 +46,11 @@ SP="$PYDIR/lib/$PYVER/site-packages"
 export LD_LIBRARY_PATH="$SP/PySide6/Qt/lib:$SP/PySide6:$SP/shiboken6:$PYDIR/lib:$APPDIR/usr/lib"
 
 # Host-provided sonames — glibc core, the GL/DRM driver stack, and the X core
-# libs every X server already ships. These must NOT be bundled (bundling libGL
-# or libX11 breaks hardware accel / conflicts with the live X server).
+# libs every X server already ships. These must NOT be bundled (bundling a
+# driver or libX11 breaks hardware accel / conflicts with the live X server).
+# glvnd's libGL, libEGL and libGLX are deliberately absent from this list: they
+# only dispatch to the host's driver, and Qt Gui cannot load without the first
+# two.
 EXCLUDE=$(cat <<'EOF'
 ld-linux-x86-64.so.2 libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1
 libutil.so.1 libnsl.so.1 libresolv.so.2
