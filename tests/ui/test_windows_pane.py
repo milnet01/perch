@@ -255,7 +255,7 @@ def test_save_button_records_last_seen_and_dirties_page(
     backend._spawn_window(_window("1", "firefox", "t"))
     assert page.view is not None
     page.view.selectRow(0)
-    page._on_save_clicked()
+    page.save_button.click()
 
     # Held until Apply/OK (PERC-0119), but shown at once.
     assert store.get_last_seen("app:firefox") is None
@@ -274,7 +274,7 @@ def test_forget_button_drops_last_seen(
     backend._spawn_window(_window("1", "firefox", "t"))
     assert page.view is not None
     page.view.selectRow(0)
-    page._on_forget_clicked()
+    page.forget_button.click()
 
     # Held until Apply/OK (PERC-0119), but shown at once.
     assert store.get_last_seen("app:firefox") is not None
@@ -298,17 +298,25 @@ def test_forget_button_disabled_when_no_last_seen(
 
 
 def test_commit_schedules_state_flush(
-    qtbot: QtBot, backend: MockBackend, store: StateStore
+    qtbot: QtBot,
+    backend: MockBackend,
+    store: StateStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     page = WindowsPage(backend=backend, state_store=store)
     qtbot.addWidget(page)
     backend._spawn_window(_window("1", "firefox", "t"))
     assert page.view is not None
     page.view.selectRow(0)
-    page._on_save_clicked()
+    page.save_button.click()
+    # record_window() sets the dirty flag by itself but schedules no write,
+    # so the flag cannot show that commit() asked for one.
+    scheduled: list[bool] = []
+    monkeypatch.setattr(store, "mark_dirty", lambda: scheduled.append(True))
 
     assert page.is_dirty() is True
     page.commit()
+    assert scheduled == [True]
     # commit() only performs the write; the page stays dirty until
     # mark_committed(), which ConfigDialog calls once the save has actually
     # landed on disk. A page that went clean inside commit() reported nothing
@@ -316,9 +324,6 @@ def test_commit_schedules_state_flush(
     assert page.is_dirty() is True
     page.mark_committed()
     assert page.is_dirty() is False
-    # mark_dirty was called; the store is flagged dirty until the
-    # debounced flush or explicit flush lands.
-    assert store.is_dirty() is True
 
 
 def test_apply_preset_keeps_its_task_and_moves_the_window(
@@ -336,8 +341,9 @@ def test_apply_preset_keeps_its_task_and_moves_the_window(
     page.preset_combo.setCurrentIndex(page.preset_combo.findData("maximize"))
 
     async def run() -> None:
-        page._on_apply_preset()
-        page._on_apply_preset()
+        assert page.apply_preset_button is not None
+        page.apply_preset_button.click()
+        page.apply_preset_button.click()
         # A second click must not drop the first task (PERC-0125).
         tasks = set(page._apply_tasks)
         assert len(tasks) == 2
@@ -392,7 +398,7 @@ def test_cancel_drops_a_held_save_as_last_seen(
     backend._spawn_window(_window("1", "firefox", "t"))
     assert page.view is not None
     page.view.selectRow(0)
-    page._on_save_clicked()
+    page.save_button.click()
     dialog.reject()
     assert store.get_last_seen("app:firefox") is None
     assert store.is_dirty() is False
@@ -409,7 +415,7 @@ def test_ok_with_only_windows_changes_leaves_config_toml_alone(
     backend._spawn_window(_window("1", "firefox", "t"))
     assert page.view is not None
     page.view.selectRow(0)
-    page._on_save_clicked()
+    page.save_button.click()
     with qtbot.waitSignal(dialog.saved, timeout=1000):
         dialog._on_ok()
     assert saves == []
