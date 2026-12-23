@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=254 -->
+<!-- ants-roadmap-id-high-water: PERC=255 -->
 
 # Perch — Roadmap
 
@@ -4873,7 +4873,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: fix.
   Source: user-request-2026-10-02 (Perch dead on the user's login).
 
-- 🚧 [PERC-0092] **Make Perch fully work on GNOME Wayland.**
+- ✅ [PERC-0092] **Make Perch fully work on GNOME Wayland.**
   The user's priority (2026-10-02): next after the Flatpak runtime fix,
   because Perch is for all Linux users. Today GNOME Wayland is a stub
   (README: stub, help wanted): the Mutter backend sees no window or output
@@ -4900,6 +4900,10 @@ Goal: fewer first-run support tickets; the config is safe.
   Design written 2026-12-23: docs/specs/PERC-0092-gnome-wayland.md
   (events, hotkeys, monitor changes, install on a click). Reviewed twice
   independently; accepted by the user 2026-12-23.
+  Built in acb6d8d, 23f74dd, eedd27d and 45defc8: window and monitor
+  events, reconnect after a screen lock, shortcuts, install on a click and
+  the Flatpak permissions. 24 live tests pass on a headless GNOME 51.
+  Not yet run on a real GNOME login.
   **Layman:** Perch should work for GNOME users as well as it does for KDE users.
   Kind: feature.
   Source: user-decision-2026-10-02.
@@ -5080,6 +5084,17 @@ Goal: fewer first-run support tickets; the config is safe.
   **Layman:** An app's small password or login window no longer makes its main window open tiny.
   Kind: fix.
   Source: user-report-2026-11-21.
+
+- 📋 [PERC-0255] **Try Perch by hand on a real GNOME login, from the Flatpak.**
+  The live tests use a headless GNOME 51 and an unpackaged Perch. By hand:
+  install from the Flatpak with the Install button, log out and in, open
+  and reopen a window, press a snap shortcut, lock and unlock. Check too
+  that the sandbox lets Perch reach io.github.milnet01.Perch.Mutter; that
+  is expected from Flatpak's rule for names under the app id, not tested.
+  **Layman:** Perch works on a test copy of GNOME; someone should still try it on a real one.
+  Kind: test.
+  Source: build-PERC-0092-2026-12-23.
+  Priority: 2.
 
 ## Smarts
 
