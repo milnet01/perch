@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from Xlib import XK
 from Xlib import X as _X
 
 from perch.backend.x11.hotkeys import (
@@ -124,16 +125,21 @@ def test_normalise_preserves_real_modifiers_when_no_lock_bits_set() -> None:
 
 
 class _StubDisplay:
+    """A keyboard with ``keycodes`` (keysym name → keycode) and a modifier
+    ``mapping`` (index → keycodes). A keysym it lacks has keycode 0, as in X."""
+
     def __init__(
         self,
-        numlock_keycode: int,
+        keycodes: dict[str, int],
         mapping: dict[int, list[int]],
     ) -> None:
-        self._numlock_keycode = numlock_keycode
+        self._keycodes = {
+            XK.string_to_keysym(name): code for name, code in keycodes.items()
+        }
         self._mapping = mapping
 
-    def keysym_to_keycode(self, _keysym: Any) -> int:
-        return self._numlock_keycode
+    def keysym_to_keycode(self, keysym: int) -> int:
+        return self._keycodes.get(keysym, 0)
 
     def get_modifier_mapping(self) -> list[list[int]]:
         # Always return 8 sublists; missing indices default to empty.
@@ -142,24 +148,24 @@ class _StubDisplay:
 
 def test_compute_numlock_mask_finds_mod2_on_typical_layout() -> None:
     # NumLock at keycode 77 on mod2 (typical US layout).
-    d = _StubDisplay(numlock_keycode=77, mapping={4: [77]})
+    d = _StubDisplay({"Num_Lock": 77, "Scroll_Lock": 78}, {4: [77], 7: [78]})
     assert compute_numlock_mask(d) == _X.Mod2Mask
 
 
 def test_compute_numlock_mask_finds_mod3_on_mac_like_layout() -> None:
     # Some Mac layouts move NumLock to Mod3 (index 5).
-    d = _StubDisplay(numlock_keycode=77, mapping={5: [77]})
+    d = _StubDisplay({"Num_Lock": 77}, {5: [77]})
     assert compute_numlock_mask(d) == _X.Mod3Mask
 
 
 def test_compute_numlock_mask_returns_zero_when_no_numlock_bound() -> None:
-    d = _StubDisplay(numlock_keycode=0, mapping={})
+    d = _StubDisplay({"Scroll_Lock": 78}, {7: [78]})
     assert compute_numlock_mask(d) == 0
 
 
 def test_compute_numlock_mask_returns_zero_when_numlock_unbound_to_mod() -> None:
     # Numlock keysym exists but isn't bound to any Mod1-Mod5 bit.
-    d = _StubDisplay(numlock_keycode=77, mapping={})
+    d = _StubDisplay({"Num_Lock": 77}, {})
     assert compute_numlock_mask(d) == 0
 
 
@@ -274,14 +280,14 @@ def test_normalise_strips_scrolllock_bit() -> None:
 def test_compute_scrolllock_mask_finds_its_mod_bit() -> None:
     from perch.backend.x11.hotkeys import compute_scrolllock_mask
 
-    d = _StubDisplay(numlock_keycode=78, mapping={7: [78]})
+    d = _StubDisplay({"Num_Lock": 77, "Scroll_Lock": 78}, {4: [77], 7: [78]})
     assert compute_scrolllock_mask(d) == _X.Mod5Mask
 
 
 def test_compute_scrolllock_mask_returns_zero_when_unbound() -> None:
     from perch.backend.x11.hotkeys import compute_scrolllock_mask
 
-    d = _StubDisplay(numlock_keycode=0, mapping={})
+    d = _StubDisplay({"Num_Lock": 77}, {4: [77]})
     assert compute_scrolllock_mask(d) == 0
 
 
