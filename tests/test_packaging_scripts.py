@@ -1,0 +1,95 @@
+"""The packaging shell scripts, run against stub commands.
+
+Each script is copied into a scratch tree and run with fakes for the tools
+that would build, download or publish something, so nothing leaves the test.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _stub(bin_dir: Path, name: str, body: str) -> None:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    path = bin_dir / name
+    path.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _copy(tree: Path, *relative: str) -> None:
+    for rel in relative:
+        target = tree / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, target)
+
+
+def _run(
+    tree: Path, script: str, *args: str, stdin: str = "", **env: str
+) -> subprocess.CompletedProcess[str]:
+    """Run ``script`` from ``tree``, with ``tree/bin`` first on PATH."""
+    return subprocess.run(
+        ["bash", str(tree / script), *args],
+        cwd=tree,
+        env={
+            "PATH": f"{tree / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(tree),
+            "TMPDIR": str(tree),
+            **env,
+        },
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+# --- AppImage ----------------------------------------------------------------
+
+#: Stands in for python3 and for the build venv's python and pip.
+_FAKE_PYTHON = """
+case "$*" in
+  *tomllib*) echo 9.9.9 ;;
+  *"pip wheel"*) mkdir -p "${@: -1}"; touch "${@: -1}/perch-9.9.9-py3-none-any.whl" ;;
+  "-m venv "*) mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pip" ;;
+  *python_appimage\\ build*) mkdir -p Perch-x86_64 ;;
+  *ensure_appimagetool*) echo "$FAKE_APPIMAGETOOL" ;;
+esac
+"""
+
+
+def test_appimage_refuses_a_runtime_stub_with_the_wrong_hash(tmp_path: Path) -> None:
+    _copy(
+        tmp_path,
+        "packaging/appimage/build.sh",
+        "packaging/appimage/entrypoint.sh",
+        "packaging/appimage/harvest-libs.sh",
+        "packaging/appimage/perch.desktop",
+        "data/icons/hicolor/scalable/apps/io.github.milnet01.Perch.svg",
+    )
+    bin_dir = tmp_path / "bin"
+    _stub(bin_dir, "python3", _FAKE_PYTHON)
+    _stub(
+        bin_dir,
+        "podman",
+        'for a in "$@"; do\n'
+        '  [[ "$a" != *:/out:z ]] || touch "${a%:/out:z}/host-provided.txt"\n'
+        "done",
+    )
+    _stub(bin_dir, "curl", 'while [ "$1" != -o ]; do shift; done; echo tampered > "$2"')
+    _stub(bin_dir, "appimagetool", 'touch "${@: -1}"')
+
+    done = _run(
+        tmp_path,
+        "packaging/appimage/build.sh",
+        CONTAINER=str(bin_dir / "podman"),
+        FAKE_APPIMAGETOOL=str(bin_dir / "appimagetool"),
+    )
+
+    assert done.returncode != 0
+    assert "sha256" in done.stderr
+    assert not list((tmp_path / "dist").iterdir()), "packed an AppImage around an unverified stub"

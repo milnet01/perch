@@ -24,7 +24,8 @@
 # Env knobs:
 #   PYTHON_VERSION   interpreter minor to bundle (default 3.12)
 #   CONTAINER        container engine (default: podman, else docker)
-#   PERCH_APPIMAGE_RUNTIME  local AppImage runtime stub to use instead of fetching
+#   PERCH_APPIMAGE_RUNTIME  local AppImage runtime stub to use instead of
+#                           fetching; used as given, with no hash check
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -79,11 +80,20 @@ if [[ -n "${PERCH_APPIMAGE_RUNTIME:-}" ]]; then
   cp "$PERCH_APPIMAGE_RUNTIME" "$RUNTIME"
   echo "   using PERCH_APPIMAGE_RUNTIME=$PERCH_APPIMAGE_RUNTIME"
 else
+  # Pinned to a tagged release and its hash, not the moving `continuous` one:
+  # this file is the first code every user's AppImage runs. To bump it, change
+  # both; the release page lists the digest.
+  RUNTIME_TAG=20251108
+  RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
   # --retry does not bound a stalled-but-open connection, which is the
   # documented failure here; the timeouts are what make it fail over.
   curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 10 --max-time 180 \
-    https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 \
+    "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_TAG/runtime-x86_64" \
     -o "$RUNTIME"
+  echo "$RUNTIME_SHA256  $RUNTIME" | sha256sum --check --status || {
+    echo "ERROR: the downloaded AppImage runtime does not match its pinned sha256" >&2
+    exit 1
+  }
 fi
 chmod +x "$RUNTIME"
 
