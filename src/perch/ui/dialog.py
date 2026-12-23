@@ -306,14 +306,6 @@ class ConfigDialog(QDialog):
         root.addLayout(body, 1)
         root.addWidget(buttons)
 
-        # Explicit tab-order so the sidebar (section picker) always
-        # receives focus first, followed by the active page, then the
-        # OK/Apply/Cancel row. Qt auto-derives tab-order from widget
-        # construction order in most cases but the sidebar-before-stack
-        # layout is load-bearing for keyboard navigation and is worth
-        # pinning explicitly — see :file:`docs/08-ui.md` §Accessibility.
-        self.setTabOrder(self._sidebar, self._stack)
-        self.setTabOrder(self._stack, buttons)
         self._sidebar.setFocus()
 
         # OK, Cancel and the window's close button all end in done(), which

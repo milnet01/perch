@@ -11,9 +11,8 @@ says so rather than overstating it.
 ### What Perch does today (M7.a–M7.f, shipped)
 
 - **Keyboard navigation is complete for the config dialog.** The section
-  sidebar receives initial focus; an explicit `setTabOrder(sidebar → stack →
-  buttons)` chain in `dialog.py` pins Tab order sidebar → active page →
-  OK/Apply/Cancel; arrow keys move within the sidebar and list/table views.
+  sidebar receives initial focus; Tab goes sidebar → active page →
+  OK/Apply/Cancel, the order `dialog.py` creates them in; arrow keys move within the sidebar and list/table views.
 - **Delete / Backspace removes the selected row** on the Rules table and the
   Exclusions list via the `DeleteKeyTableView` / `DeleteKeyListWidget` (`pages/shared.py`)
   subclasses. A plain `QShortcut` does not work here — `QTableView.keyPressEvent`
@@ -40,7 +39,7 @@ says so rather than overstating it.
 
 - Every interactive control must be reachable and operable by keyboard alone —
   if a new control needs a non-obvious key (delete-row, record-hotkey), handle
-  it in a `keyPressEvent` override, and extend the Tab-order chain if the widget
+  it in a `keyPressEvent` override, and set its Tab order if the widget
   sits outside the sidebar → page → buttons flow.
 - Give every non-trivial view/list/table a `setAccessibleName`; add a
   `setAccessibleDescription` where the name alone is ambiguous. Wrap both in

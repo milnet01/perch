@@ -3,7 +3,7 @@
 Covers the accessibility-audit items from :file:`docs/08-ui.md`
 §Accessibility: initial focus sits on the section picker; Delete /
 Backspace on the Rules table + Exclusions list removes the selected row;
-the explicit tab chain walks sidebar → page → buttons.
+the tab chain walks sidebar → page → buttons.
 """
 
 from __future__ import annotations
