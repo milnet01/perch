@@ -121,16 +121,13 @@ def test_preset_combo_shows_translated_labels_keeps_ids(
     combo = page.preset_combo
     assert combo is not None
     ids = [combo.itemData(i) for i in range(combo.count())]
-    assert ids == list(BUILTIN_PRESETS)
-    from perch.ui.tray import BUILTIN_SNAP_MENU_ITEMS
-
-    in_menu = {preset_id for preset_id, _label in BUILTIN_SNAP_MENU_ITEMS}
-    for i in range(combo.count()):
-        text = combo.itemText(i)
-        if ids[i] in in_menu:
-            assert text.startswith(PREFIX), text
-        else:  # no label known: falls back to the raw id
-            assert text == ids[i]
+    texts = [combo.itemText(i) for i in range(combo.count())]
+    assert all(text.startswith(PREFIX) for text in texts), texts
+    assert len(set(texts)) == len(texts)
+    # Every built-in shape is offered, once: some have two names.
+    offered = [BUILTIN_PRESETS[name] for name in ids]
+    assert len(set(offered)) == len(offered)
+    assert set(offered) == set(BUILTIN_PRESETS.values())
 
 
 def test_exclusions_empty_summary_is_translated(

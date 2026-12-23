@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import (
+    QT_TRANSLATE_NOOP,
     QCoreApplication,
     QItemSelection,
     Qt,
@@ -42,6 +43,14 @@ from ..windows_model import WindowsTableModel
 from .shared import fit_columns_to_text
 
 log = logging.getLogger(__name__)
+
+# Built-in presets the tray menu does not offer. The context is the tray's,
+# so both label tables are looked up the same way.
+_MORE_PRESET_LABELS: tuple[tuple[str, str], ...] = (
+    ("center", cast(str, QT_TRANSLATE_NOOP("perch.ui.tray", "Centre (50%)"))),
+    ("top-half", cast(str, QT_TRANSLATE_NOOP("perch.ui.tray", "Top half"))),
+    ("bottom-half", cast(str, QT_TRANSLATE_NOOP("perch.ui.tray", "Bottom half"))),
+)
 
 
 class WindowsPage(QWidget):
@@ -318,10 +327,11 @@ class WindowsPage(QWidget):
         self.preset_combo.clear()
         labels = {
             preset_id: QCoreApplication.translate("perch.ui.tray", label)
-            for preset_id, label in BUILTIN_SNAP_MENU_ITEMS
+            for preset_id, label in (*BUILTIN_SNAP_MENU_ITEMS, *_MORE_PRESET_LABELS)
         }
         for name in BUILTIN_PRESETS:
-            self.preset_combo.addItem(labels.get(name, name), name)
+            if name in labels:  # the "-quarter" names repeat a labelled shape
+                self.preset_combo.addItem(labels[name], name)
         for name in self._user_snaps:
             self.preset_combo.addItem(
                 self.tr("{name} (snap)").format(name=name), name
