@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import tomlkit
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialogButtonBox
+from PySide6.QtWidgets import QDialogButtonBox, QWidget
 
 from perch.config.loader import load_or_create
 from perch.config.writer import load_document
@@ -79,38 +79,31 @@ def test_dialog_tab_chain_is_sidebar_then_stack_then_buttons(
     dialog.show()
     qtbot.waitExposed(dialog)
 
-    # After the explicit setTabOrder, ``nextInFocusChain`` from the
-    # sidebar eventually reaches the stack, and from the stack eventually
-    # reaches the button box. We walk a bounded chain and assert the
-    # ordering rather than exact hops (Qt inserts internal viewport /
-    # scrollbar children between user widgets).
-    from PySide6.QtWidgets import QWidget
-    chain: list[object] = []
-    w: QWidget = dialog._sidebar
-    for _ in range(1000):
-        nxt = w.nextInFocusChain()
-        if nxt is None:
-            break
-        w = nxt
-        chain.append(w)
-        if w is dialog._sidebar:
-            break
     buttons = dialog.findChild(QDialogButtonBox)
     assert buttons is not None
-    stack_index = next(
-        (i for i, x in enumerate(chain) if x is dialog._stack), -1
-    )
-    buttons_index = next(
-        (
-            i
-            for i, x in enumerate(chain)
-            if x is buttons or getattr(x, "parent", lambda: None)() is buttons
-        ),
-        -1,
-    )
-    assert stack_index != -1, "stack not reachable via Tab"
-    assert buttons_index != -1, "button box not reachable via Tab"
-    assert stack_index < buttons_index, "sidebar → stack → buttons expected"
+    areas: dict[str, QWidget] = {
+        "sidebar": dialog._sidebar, "stack": dialog._stack, "buttons": buttons
+    }
+
+    def focused_area() -> str:
+        focus = dialog.focusWidget()
+        assert focus is not None
+        for name, area in areas.items():
+            if focus is area or area.isAncestorOf(focus):
+                return name
+        return repr(focus)
+
+    # Press Tab until it is back at the sidebar, noting each area entered.
+    visited = [focused_area()]
+    for _ in range(200):
+        focus = dialog.focusWidget()
+        assert focus is not None
+        QTest.keyClick(focus, Qt.Key.Key_Tab)
+        if focused_area() != visited[-1]:
+            visited.append(focused_area())
+            if visited[-1] == "sidebar":
+                break
+    assert visited == ["sidebar", "stack", "buttons", "sidebar"]
 
 
 # ── Delete key on rules / exclusions ───────────────────────────────────

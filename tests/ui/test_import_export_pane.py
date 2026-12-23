@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +37,8 @@ BAD = """
 [general]
 theme = "something_unknown"
 """
+
+_INSTRUCTION = "Pick a file with Import… to see what would change."
 
 
 @pytest.fixture
@@ -72,6 +75,9 @@ def test_page_renders_initial_instruction(
     dlg, _path = dialog
     qtbot.addWidget(dlg)
     page = _page(dlg)
+    assert page.diff_label.text() == _INSTRUCTION
+    assert page.diff_view.toPlainText() == ""
+    assert page.diff_view.placeholderText()
     assert page.confirm_import_button.isEnabled() is False
     assert page.cancel_import_button.isEnabled() is False
 
@@ -158,33 +164,75 @@ def test_confirm_import_replaces_config_atomically(
     # Seed as if an import has been staged.
     page._pending_import_path = tmp_path / "new.toml"
     page._pending_import_text = REPLACEMENT
+    old_file = path.stat().st_ino
 
     page._on_confirm_import()
-    new_content = path.read_text(encoding="utf-8")
-    assert 'theme = "dark"' in new_content
+    assert path.read_text(encoding="utf-8") == REPLACEMENT
+    # Replaced by a new file, never rewritten in place: the old file is
+    # the backup, whole.
+    backup = path.with_name(path.name + ".bak")
+    assert backup.stat().st_ino == old_file
+    assert backup.read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_an_import_that_cannot_be_written_leaves_the_config_alone(
+    qtbot: QtBot,
+    tmp_path: Path,
+    dialog: tuple[ConfigDialog, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    dlg, path = dialog
+    qtbot.addWidget(dlg)
+    page = _page(dlg)
+    shown: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda _p, title, *a, **k: shown.append(title)
+    )
+
+    def disk_full(fd: int, _data: bytes) -> None:
+        os.write(fd, b"half")
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr("perch.config.writer._write_all", disk_full)
+    page._pending_import_path = tmp_path / "new.toml"
+    page._pending_import_text = REPLACEMENT
+
+    page._on_confirm_import()
+
+    assert shown == ["Import failed"]
+    assert path.read_text(encoding="utf-8") == ORIGINAL
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
 
 
 def test_cancel_import_resets_pending_state(
-    qtbot: QtBot, dialog: tuple[ConfigDialog, Path]
+    qtbot: QtBot,
+    tmp_path: Path,
+    dialog: tuple[ConfigDialog, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
     dlg, _path = dialog
     qtbot.addWidget(dlg)
     page = _page(dlg)
+    replacement = tmp_path / "new.toml"
+    replacement.write_text(REPLACEMENT, encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *a, **k: (str(replacement), "")
+    )
+    page.import_button.click()
+    assert page.cancel_import_button.isEnabled()
 
-    page._pending_import_path = Path("/tmp/x.toml")
-    page._pending_import_text = "schema_version = 1"
-    page.confirm_import_button.setEnabled(True)
-    page.cancel_import_button.setEnabled(True)
+    page.cancel_import_button.click()
 
-    page._on_cancel_import()
-    # ``_reset_pending`` nulls both pending attributes and disables the
-    # two buttons. mypy --strict + warn_unreachable trips on asserts
-    # that read those instance attributes in sequence because it can't
-    # re-widen the ``str`` it inferred from the pre-call assignment
-    # back to ``str | None`` across the method call. The button-state
-    # assertion is the load-bearing check anyway — if reset failed the
-    # button would still be enabled.
+    assert page._pending_import_path is None
+    assert page._pending_import_text is None
     assert not page.confirm_import_button.isEnabled()
+    assert not page.cancel_import_button.isEnabled()
+    assert page.diff_view.toPlainText() == ""
+    assert page.diff_label.text() == _INSTRUCTION
 
 
 def test_export_writes_current_config_file(

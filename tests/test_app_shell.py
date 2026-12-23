@@ -32,6 +32,7 @@ from perch.backend.types import (
 from perch.config import Config, load_or_create
 from perch.config.loader import ConfigError
 from perch.core.layouts import Layout
+from perch.core.profiles import Profile, compute_topology_key
 from perch.core.reducer import Reducer
 from perch.ui.intents import (
     ActivateLayout,
@@ -924,3 +925,79 @@ async def test_the_config_log_level_applies_at_startup(
 
     await _run_main(monkeypatch, controllers, drive, config=config)
     assert seen == [logging.DEBUG]
+
+
+# ── PERC-0204: features that worked but had no end-to-end test ─────────────
+
+
+async def test_a_position_survives_a_restart(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    """Move a window, quit, start again and reopen it: it goes back."""
+    del qtbot, xdg_env
+    config = _config()
+    moved = Geometry(300, 200, 900, 700)
+
+    first = MockBackend()
+    first._add_output(_desk_output())
+
+    async def move_a_window(controller: TrayController) -> None:
+        first._spawn_window(_app_window("w1", "org.example.Editor"))
+        assert await _wait_for(lambda: len(controller.state.windows) == 1)
+        first._move_window("w1", moved)
+
+    await _run_main(
+        monkeypatch, controllers, move_a_window, config=config, backend=first
+    )
+
+    controllers.clear()
+    second = MockBackend()
+    second._add_output(_desk_output())
+
+    async def reopen_it(_controller: TrayController) -> None:
+        second._spawn_window(_app_window("w2", "org.example.Editor"))
+        assert await _wait_for(lambda: "set_geometry" in second.commands.names())
+
+    await _run_main(
+        monkeypatch, controllers, reopen_it, config=config, backend=second
+    )
+    placed = [a for n, a in second.commands.entries if n == "set_geometry"]
+    assert [(p[0], p[1]) for p in placed] == [("w2", moved)]
+
+
+async def test_plugging_a_monitor_in_switches_the_profile(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    controllers: list[TrayController],
+) -> None:
+    """From the backend's own signals, through the wait for them to settle,
+    to the profile the tray shows."""
+    del qtbot, xdg_env
+    laptop = _desk_output()
+    monitor = replace(
+        laptop,
+        name="HDMI-1",
+        geometry=replace(laptop.geometry, x=laptop.geometry.w),
+        is_primary=False,
+    )
+    config = replace(
+        _config(),
+        profiles=[
+            Profile(name="Docked", topology=compute_topology_key([laptop, monitor]))
+        ],
+    )
+    backend = MockBackend()
+    backend._add_output(laptop)
+
+    async def drive(controller: TrayController) -> None:
+        assert controller.state.active_profile is None
+        backend._add_output(monitor)
+        assert await _wait_for(lambda: controller.state.active_profile == "Docked")
+        backend._remove_output("HDMI-1")
+        assert await _wait_for(lambda: controller.state.active_profile is None)
+
+    await _run_main(monkeypatch, controllers, drive, config=config, backend=backend)
