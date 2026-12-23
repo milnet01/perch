@@ -15,16 +15,18 @@ names legitimately differ.
 
 **One-shot submission:** `./packaging/submit/obs.sh`
 
-That script checks out `home:<user>/perch` (creating the package if
-absent), copies this directory's `perch.spec` and the release tarball, stages,
-and commits — OBS builds it on its nodes.
+That script checks out the subproject `home:<user>:perch` (creating its
+`perch` package if absent), copies this directory's `perch.spec` and the
+release tarball, stages, and commits — OBS builds it on its nodes.
 
 Prerequisites:
 - `osc` installed (`zypper install osc` on Tumbleweed).
 - `osc -A https://api.opensuse.org login` completed (once, writes
   `~/.config/osc/oscrc`).
+- The subproject exists. Create it once with
+  `osc -A https://api.opensuse.org meta prj home:<user>:perch -e`.
 
-**Project**: `home:<user>` on <https://build.opensuse.org>. Promote
+**Project**: `home:milnet:perch` on <https://build.opensuse.org>. Promote
 to `X11:Utilities` or `KDE:Extra` once the app has user interest.
 
 **Targets enabled**: openSUSE Tumbleweed (primary), Fedora 44 and 45; Leap 16.0 once
@@ -58,21 +60,16 @@ which service does the building.
 Tumbleweed or a Fedora container:
 
 ```bash
-# Work around the spec's Version: 0.0.0 placeholder during local builds.
-sed "s/^Version:.*/Version:        $(python3 -c 'from perch import __version__; print(__version__)')/" \
-    packaging/rpm/perch.spec > /tmp/perch.spec
-
-# Pack the working tree as if it were the tarball.
-VERSION=$(python3 -c 'from perch import __version__; print(__version__)')
-tar --transform "s|^|perch-${VERSION}/|" -czf /tmp/perch-${VERSION}.tar.gz \
-    --exclude=.git --exclude=__pycache__ .
-
-rpmbuild --define "_topdir /tmp/rpmbuild" \
-         --define "_sourcedir /tmp" \
-         -ba /tmp/perch.spec
+# Run from the repository root. Builds the last commit, not uncommitted edits.
+VERSION=$(sed -n 's/^Version: *//p' packaging/rpm/perch.spec)
+TOP="$PWD/dist/rpmbuild"
+mkdir -p "$TOP"
+git archive --prefix="perch-$VERSION/" -o "$TOP/perch-$VERSION.tar.gz" HEAD
+rpmbuild --define "_topdir $TOP" --define "_sourcedir $TOP" \
+         -ba packaging/rpm/perch.spec
 ```
 
-The build should exit 0 with an RPM landing under `/tmp/rpmbuild/RPMS/`.
+The build should exit 0 with an RPM landing under `dist/rpmbuild/RPMS/`.
 `%check` runs `appstream-util validate-relax` and `desktop-file-validate`
 inline — failures abort the build.
 
@@ -85,10 +82,3 @@ guard; CI would need to keep them in sync; users would be confused by
 which one the upstream considers authoritative. One spec with guards is
 the standard practice across projects packaged on both infrastructures
 (KDE frameworks do this, for example).
-
-## What happens at v1.0.0
-
-- `perch.spec` `Version:` is bumped by `cut-release`.
-- CHANGELOG entry for the release.
-- OBS rebuild: re-run `packaging/submit/obs.sh`.
-- `docs/10-packaging.md` moves the OBS channel row to "live".

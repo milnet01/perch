@@ -51,7 +51,7 @@ stage without pushing.
    makepkg --printsrcinfo > .SRCINFO
    ```
    `.SRCINFO` is tracked in git alongside the PKGBUILD (AUR requires it).
-   Perch v1.0.0 ships both files pre-generated so the submission
+   The repository holds both files pre-generated, so the submission
    script works on any machine without `makepkg` installed.
 3. Push to AUR via each package's git remote:
    ```bash

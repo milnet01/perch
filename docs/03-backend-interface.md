@@ -267,7 +267,7 @@ backend whose `is_available()` class-method reports `True`:
 4. **Hyprland** — `$HYPRLAND_INSTANCE_SIGNATURE` is set and `hyprctl` is on `PATH`.
 5. **X11** — `$DISPLAY` is set. This is the fallback for any X11 / XWayland session that didn't match a Wayland-native backend above.
 
-If no probe matches, `select()` raises `BackendUnavailable`. Callers handle that by surfacing a "no supported compositor detected" message to the user — no UI-only degraded mode in v1.
+If no probe matches, `select()` raises `BackendUnavailable`. The app then runs in UI-only mode: `MockBackend` takes the backend's place, no window is managed, and the tray says so ([08-ui.md](08-ui.md) §Icon states). A backend whose `start()` fails is replaced the same way.
 
 The selection can be overridden:
 

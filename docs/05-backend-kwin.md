@@ -125,7 +125,7 @@ Every method on `io.github.milnet01.Perch.KWin1` has signature `s` (one JSON-enc
 
 | KWin signal (Plasma 6) | Perch D-Bus method (`s` payload) | Payload fields |
 |---|---|---|
-| `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, old_app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role` |
+| `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, old_app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role, parent, resizable` |
 | `workspace.windowRemoved(window)` | `WindowRemoved` | `id` |
 | `window.frameGeometryChanged(old)` | `WindowGeometryChanged` (debounced) | same as `WindowAdded` (full snapshot) |
 | `window.captionChanged()` (and other property signals, `desktopsChanged` included) | `WindowPropertiesChanged` (debounced) | same as `WindowAdded` |
@@ -196,9 +196,8 @@ Only the *source* differs:
 
 - **Packaged install (RPM/AUR)**: source tree is shipped as package
   data under the installed `perch` Python package. The backend reads it
-  via :data:`perch.backend.kwin.BUNDLED_SCRIPT_DIR`. No additional
-  system-wide `/usr/share/perch/kwin/` path is created — the package
-  directory is the source of truth.
+  via :data:`perch.backend.kwin.BUNDLED_SCRIPT_DIR`. The packages also
+  install a copy under `/usr/share/perch/kwin/`, which Perch does not read.
 - **Flatpak** (see [10-packaging.md](10-packaging.md)): source is the
   Flatpak-private package directory (same
   `BUNDLED_SCRIPT_DIR` read from inside the sandbox). The Flatpak
@@ -366,7 +365,7 @@ If/when Plasma 5 support is added (post-v1), it ships as a *second* bundled scri
 - **Unit tests** against `MockBackend` (same as all backends).
 - **M2.5 spike**: [`experiments/kwin_ipc_spike/`](../experiments/kwin_ipc_spike/) — a ~30-line JS script + sdbus-python host + measurement harness that exercises the long-poll round-trip, **done 2026-04-20 on Plasma 6.6.4**. See [`SPIKE_RESULTS.md`](../experiments/kwin_ipc_spike/SPIKE_RESULTS.md) for the recorded numbers (p50 = 138 µs, p99 = 452 µs over 10 000 round-trips; reload/recovery clean after the orphan-awaiter fix). Plasma 6.2 / 6.3 / Neon-unstable runs are deferred to M5-prep.
 - **Integration test (M5)**: spin up `kwin_wayland --virtual` in CI, install the script, drive scripted window lifecycles, assert round-trip. Command: `dbus-run-session -- kwin_wayland --virtual --width 1920 --height 1080 --exit-with-session <test-runner>`. Packages: `kwin-wayland` on Fedora/openSUSE, `kwin-wayland + kwin-wayland-backend-virtual` on Debian. Ubuntu 24.04 runner's `kwin-wayland` is 1-2 minor versions behind KDE upstream; a Fedora container (`registry.fedoraproject.org/fedora:42` or `ghcr.io/kdeneon/plasma:unstable`) is more reliable for edge-version testing.
-- **CI cadence**: the headless KWin test is a **nightly job**, not a per-PR gate. Phase 2.5 finding: `kwin_wayland --virtual` in GitHub Actions is fragile (needs `libseat`/`seatd` or `--no-lockscreen`, writable `XDG_RUNTIME_DIR`, and the upstream-vs-distro version skew). Gating every PR on it would cause frequent false-red builds. PRs run the mock-backend compliance suite; the nightly job runs the real-KWin integration.
+- **Not in CI**: run the live tests by hand with `pytest -m kwin`. Phase 2.5 finding: `kwin_wayland --virtual` in GitHub Actions is fragile (needs `libseat`/`seatd` or `--no-lockscreen`, writable `XDG_RUNTIME_DIR`, and the upstream-vs-distro version skew). Gating on it would cause frequent false-red builds, so CI runs the mock-backend compliance suite.
 - **Manual test checklist** in `docs/testing/kwin-checklist.md` (created in M5).
 
 ## Out of scope

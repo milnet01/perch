@@ -109,8 +109,9 @@ jobs:
   docs:
     # Mechanical documentation checks: every relative link resolves, and no
     # retired or forbidden string has crept outside the documents that exist
-    # to record it. Stdlib-only, so there is nothing to install. This is the
-    # same script `./local_CI.sh --docs` runs for a documentation-only push.
+    # to record it. The Python checks are stdlib-only; only the eslint step
+    # installs anything. `./local_CI.sh --docs` runs these same checks for a
+    # documentation-only push.
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:

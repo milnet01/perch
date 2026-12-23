@@ -3,8 +3,8 @@
 One-shot runbooks for pushing Perch to each downstream channel. Each
 script assumes:
 
-1. The v1.0.0 tag is live on `origin` (it is — `git describe` prints
-   `v1.0.0`).
+1. The release's tag is pushed to GitHub. `obs.sh` and `aur.sh perch`
+   download its tarball.
 2. The platform-specific credential is already on this machine.
 3. The required CLI tool is installed.
 

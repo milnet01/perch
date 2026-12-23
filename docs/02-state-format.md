@@ -222,17 +222,16 @@ JSON because:
 Each entry in `windows` is keyed by a stable **identity string**. Construction rule:
 
 ```
-identity = "app:<app_id>" [ "::title:<title_regex>" ] [ "::rolespecific:<X>" ]
+identity = "app:<app_id>"
 ```
 
-- The *first* segment is always `app:<app_id>` (falling back to `app:<wm_class>` on X11 when `app_id` is not known).
+- It falls back to `app:<wm_class>` when `app_id` is not known.
 - On KDE, Perch 2.0.2 and older used the program file's name (`app:konsole`, not `app:org.kde.konsole`). When a main window that Perch manages reports such an old name, its entry is moved to the new key, unless the new key already has one.
-- Extra segments are added when the user (or a rule) pins on title / role / pid.
 - A window reporting neither `app_id` nor `wm_class` has no identity. Perch still places it, and the dialog's window list shows `app:unknown`, but no `windows` entry is written under that key — every such window shares it, so each would overwrite the last.
 
 - Only an app's **main window** writes its entry: a window of type `NORMAL` with no parent whose width and height can both change, and the app's first one still open. A dialog, popup, second window or window with a fixed width or height never writes it and is never restored from it (`docs/07-rules-engine.md` §Evaluation order, step 5), so it cannot shrink or move the main window next time.
 
-This ensures two Firefox windows with different profiles can be remembered separately if the user has asked for title-based distinction, but otherwise collapse into one remembered geometry.
+The title, role and pid are not part of the key, so two Firefox windows with different profiles share one remembered geometry.
 
 ### Retention
 
@@ -266,7 +265,7 @@ A write the disk accepts only in part raises before step 3, so a truncated file 
 
 ## Write cadence
 
-- **`config.toml`** — only written in response to an explicit user action (editing in the dialog, import, "Forget this window"). Never auto-written.
+- **`config.toml`** — only written in response to an explicit user action (saving the dialog, finishing or closing the setup wizard, an import, or the tray's "Exclude this window from Perch"), and created with defaults when missing. Never otherwise written.
 - **`state.json`** — written on a debounced schedule: no more often than every 5 s, and always on clean shutdown. A single geometry change does not trigger an immediate flush.
 
 ## Versioning and migration
