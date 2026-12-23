@@ -101,7 +101,7 @@ chmod +x "$RUNTIME"
 echo ">> [5/6] packing $OUT"
 # ensure_appimagetool() extracts appimagetool into the cache and returns its
 # AppRun; one call does both.
-AT="$($WORK/bvenv/bin/python -c 'from python_appimage.utils.deps import ensure_appimagetool; print(ensure_appimagetool())')"
+AT="$("$WORK/bvenv/bin/python" -c 'from python_appimage.utils.deps import ensure_appimagetool; print(ensure_appimagetool())')"
 env ARCH=x86_64 "$AT" --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$DIST/$OUT"
 
 # 6. verify self-containment ---------------------------------------------------

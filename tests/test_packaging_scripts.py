@@ -98,6 +98,25 @@ def test_appimage_refuses_a_runtime_stub_with_the_wrong_hash(tmp_path: Path) -> 
     assert not list((tmp_path / "dist").iterdir()), "packed an AppImage around an unverified stub"
 
 
+def test_appimage_entrypoint_becomes_the_interpreter(tmp_path: Path) -> None:
+    """A signal sent to the AppImage must reach Perch, not a parent shell."""
+    source = (ROOT / "packaging/appimage/entrypoint.sh").read_text(encoding="utf-8")
+    _stub(tmp_path / "bin", "interpreter", "echo $$")
+    script = tmp_path / "AppRun"
+    interpreter = tmp_path / "bin" / "interpreter"
+    script.write_text(
+        source.replace("{{ python-executable }}", str(interpreter)), encoding="utf-8"
+    )
+    with subprocess.Popen(
+        ["bash", str(script)],
+        env={"PATH": os.environ["PATH"], "APPDIR": str(tmp_path)},
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as launched:
+        out, _ = launched.communicate(timeout=60)
+    assert int(out) == launched.pid
+
+
 # --- Flatpak -----------------------------------------------------------------
 
 #: ``flatpak``: the ldd smoke check exits with $LDD_RC; build-bundle writes its file.
@@ -141,6 +160,27 @@ def test_flatpak_bundle_is_written_after_a_green_smoke(tmp_path: Path) -> None:
     returncode, bundle = _flatpak_build(tmp_path, ldd_rc=0)
     assert returncode == 0
     assert bundle.read_text(encoding="utf-8") == "bundle\n"
+
+
+def test_pip_generator_is_refetched_when_its_pin_moves(tmp_path: Path) -> None:
+    _copy(tmp_path, "packaging/flathub/generate-pip-sources.sh")
+    bin_dir = tmp_path / "bin"
+    _stub(bin_dir, "fake-python", "exit 0")
+    _stub(bin_dir, "flatpak", "exit 1")  # stop once the generator is in place
+    _stub(
+        bin_dir,
+        "curl",
+        'while [ "$1" != -o ]; do shift; done; echo "$3" >> "$HOME/fetched"; touch "$2"',
+    )
+    for ref in ("aaaa", "aaaa", "bbbb"):
+        _run(
+            tmp_path,
+            "packaging/flathub/generate-pip-sources.sh",
+            GEN_REF=ref,
+            PYGEN=str(bin_dir / "fake-python"),
+        )
+    fetched = (tmp_path / "fetched").read_text(encoding="utf-8").splitlines()
+    assert [url.split("/")[5] for url in fetched] == ["aaaa", "bbbb"]
 
 
 # --- AUR ---------------------------------------------------------------------

@@ -3,4 +3,4 @@
 .repo/
 .flatpak-builder/
 .local-manifest.yml
-.flatpak-pip-generator.py
+.flatpak-pip-generator*.py
