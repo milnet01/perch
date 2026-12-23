@@ -1393,9 +1393,10 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: peer report 2026-12-22 (claude-config).
   Lanes: backend/kwin.
 
-- 📋 [PERC-0252] **Refresh the monitor warning in an editor that is already open.**
+- ✅ [PERC-0252] **Refresh the monitor warning in an editor that is already open.**
   ApplyEditor.connected_outputs is read when the editor opens
   (PERC-0239). Update it when the backend reports a monitor change.
+  Shipped in 975e425 (2026-12-23).
   **Layman:** If you unplug a monitor while editing a rule, the warning sign appears only after you reopen the editor.
   Kind: fix.
   Source: in-session-2026-12-23.
@@ -1749,9 +1750,13 @@ the promise.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0254] **The live GNOME test may leave services running after it ends.**
+- 🚫 [PERC-0254] **The live GNOME test may leave services running after it ends.**
   PERC-0237 fixed this for the KWin fixture. Check the GNOME one the
   same way: list private-bus processes before and after a run.
+  Measured 2026-12-23: a full pytest -m gnome run started 188 processes
+  on its private runtime folder, and none was left when it ended. No
+  change needed. A run sometimes leaves one empty folder (pt*/doc) in
+  $XDG_RUNTIME_DIR, which goes at logout.
   **Layman:** A developer test may leave small background programs running.
   Kind: test.
   Source: in-session-2026-12-23.
@@ -2246,16 +2251,18 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: kwin, app.
 
-- 📋 [PERC-0250] **Remove the setTabOrder calls in the settings window that appear to do nothing.**
+- ✅ [PERC-0250] **Remove the setTabOrder calls in the settings window that appear to do nothing.**
   src/perch/ui/dialog.py: check with a keyboard-order test whether the
   calls change anything, then delete them and their comment.
+  Shipped in 11d3a4e (2026-12-23).
   **Layman:** Some leftover code about the Tab key order seems to have no effect.
   Kind: refactor.
   Source: in-session-2026-12-23.
 
-- 📋 [PERC-0251] **Remove two layout-editing functions nothing calls.**
+- ✅ [PERC-0251] **Remove two layout-editing functions nothing calls.**
   update_layout_entry and reorder_layout_entries in
   src/perch/config/edit.py have no caller outside tests.
+  Shipped in 137fb13 (2026-12-23).
   **Layman:** Two leftover functions are never used by the app.
   Kind: refactor.
   Source: in-session-2026-12-23.
