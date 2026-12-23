@@ -101,7 +101,8 @@ def main() -> int:
             continue
 
         # Question 2: does every line of this shape carry the same version?
-        stale = sorted({m.group(1) for m in pattern.finditer(text)} - {version})
+        found = {v for m in pattern.finditer(text) for v in m.groups()}
+        stale = sorted(found - {version})
         if stale:
             findings.append(
                 f"{path}: {', '.join(stale)} still present in a line matching "

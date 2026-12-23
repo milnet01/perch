@@ -5,9 +5,8 @@
 # so Claude sees any issues in the next tool result instead of discovering them
 # later in CI. Silent on success.
 #
-# No-op outside the project root, outside Python files, or when ruff isn't
-# installed (e.g. before M1 creates the dev venv). Without jq it cannot read
-# the payload at all, so it says so on stderr instead of going silent.
+# No-op outside the project root or outside Python files. Without jq it cannot
+# read the payload, and without ruff it cannot check; it says which on stderr.
 
 set -euo pipefail
 
@@ -26,15 +25,20 @@ file_path=$(jq -r '.tool_input.file_path // empty' 2>/dev/null || true)
 [ -f "$file_path" ] || exit 0
 [ -f pyproject.toml ] || exit 0
 
-# Only run if ruff is reachable. Before M1's dev env exists, ruff may be absent
-# from PATH — that's fine, silent no-op.
-command -v ruff >/dev/null 2>&1 || exit 0
+# The project's venv holds the pinned ruff; one on PATH is the fallback.
+ruff=.venv/bin/ruff
+if [ ! -x "$ruff" ]; then
+    if ! ruff=$(command -v ruff); then
+        echo "[python-post-edit] ruff not found; post-edit check skipped" >&2
+        exit 0
+    fi
+fi
 
 # Report-only. Don't --fix; mutating files mid-hook confuses the edit history.
 # Keep output tight: if clean, say nothing.
-if ! output=$(ruff check "$file_path" 2>&1); then
+if ! output=$("$ruff" check "$file_path" 2>&1); then
     echo "[python-post-edit] ruff flagged issues in $file_path:"
-    echo "$output" | sed 's/^/  /'
+    printf '  %s\n' "${output//$'\n'/$'\n'  }"
 fi
 
 exit 0

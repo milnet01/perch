@@ -10,13 +10,12 @@ set -euo pipefail
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 
-# Phase 0–3: no git repo yet, no src/ tree. Nothing to enforce.
+# Outside a git checkout there is nothing to compare.
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 
 # Scope: work that has not left this machine yet -- uncommitted changes plus any
-# commits ahead of the upstream. Looking at the working tree alone went silent
-# the moment the turn committed, which is the normal flow and the case that
-# matters. Untracked files stay excluded (scratch files, research output).
+# commits ahead of the upstream, so committing does not silence the reminder.
+# Untracked files stay excluded (scratch files, research output).
 diff_files=$(git diff HEAD --name-only 2>/dev/null || true)
 if git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' >/dev/null 2>&1; then
     diff_files=$(printf '%s\n%s\n' "$diff_files" \
@@ -26,7 +25,7 @@ diff_files=$(echo "$diff_files" | sed '/^$/d')
 
 [ -z "$diff_files" ] && exit 0
 
-code_changed=$(echo "$diff_files" | grep -E '^(src/perch/|perch/|data/)' || true)
+code_changed=$(echo "$diff_files" | grep -E '^(src/perch/|data/)' || true)
 docs_changed=$(echo "$diff_files" | grep -E '^docs/' || true)
 claude_changed=$(echo "$diff_files" | grep -E '^CLAUDE\.md$' || true)
 
@@ -36,7 +35,7 @@ if [ -n "$code_changed" ] && [ -z "$docs_changed" ] && [ -z "$claude_changed" ];
 [docs-drift-check] Heads up: unpushed work modifies code but not docs.
 
 Changed code paths:
-$(echo "$code_changed" | sed 's/^/  /')
+  ${code_changed//$'\n'/$'\n'  }
 
 Perch's hard rule (CLAUDE.md, CONTRIBUTING.md): docs/ must match code at
 every commit. Before finishing, confirm one of:

@@ -5,7 +5,7 @@
   "description": "Static analysis for Perch's compositor JavaScript. Dev tooling only; nothing here ships.",
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "lint": "eslint"
+    "lint": "eslint src/perch/backend/kwin/script src/perch/backend/mutter/extension"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

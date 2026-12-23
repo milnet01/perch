@@ -54,7 +54,7 @@ Compositor-specific behavior that fits `WindowBackend` goes in a backend. If it 
 
 ## Project tooling
 
-- **Hooks** (`.claude/settings.json`): `docs-drift-check.sh` (Stop) reminds when unpushed work touches `src/perch/`, `perch/` or `data/` without `docs/` or `CLAUDE.md`; it never blocks. `python-post-edit.sh` runs `ruff check` on each edited `.py` file.
+- **Hooks** (`.claude/settings.json`): `docs-drift-check.sh` (Stop) reminds when unpushed work touches `src/perch/` or `data/` without `docs/` or `CLAUDE.md`; it never blocks. `python-post-edit.sh` runs `ruff check` on each edited `.py` file.
 - **Doc drift** — the global `debt-sweep` and `check-doc-facts` skills, after non-trivial doc changes and before `cut-release`. Perch's retired library and KWin API names are the `dead_names` map in `.claude/workflow.json`.
 - **Perch drift analyser** — detectors for retired KWin API symbols, swapped libraries, `asyncio.get_event_loop()` and Python 3.11 strays; `check-code` does not cover it. Run `python3 /mnt/Games/Scripts/Linux/Vestige/tools/audit/audit.py --config audit_config.yaml` (it lives in a neighbouring project by accident). Reports go to `.audit/` (gitignored).
 - `cut-release` is wired to `.claude/bump.json`.

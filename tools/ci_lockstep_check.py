@@ -85,6 +85,12 @@ KNOWN_DEVIATIONS = """\
     implication."""
 
 RUN_LABEL = re.compile(r'\brun\s+"([^"]+)"')
+# A quoted string (kept) or a shell comment (dropped).
+SHELL_COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*')|(?<!\S)#.*""")
+
+# Actions that only set the job up. Any other `uses:` may be a check, which
+# local_CI.sh cannot be shown to run.
+SETUP_ACTIONS = {"actions/checkout", "actions/setup-python"}
 # A local label may carry the matrix interpreter it ran under: `pytest (3.14)`.
 VERSIONED = re.compile(r"^(?P<base>.+) \((?P<version>\d+\.\d+)\)$")
 
@@ -96,28 +102,44 @@ def ci_check_steps() -> tuple[dict[str, list[str]], list[str]]:
     and packaging jobs. A non-empty one is every `python-version` its job's
     matrix names, which is how many times CI really runs that check.
 
-    The second return value is every `run:` step ci.yml leaves unnamed. A step
-    with no name cannot be mapped to a local_CI.sh label, so it is reported
-    rather than dropped: dropping one lets local_CI.sh print "safe to push" for
+    The second return value is a finding for every step that cannot be mapped
+    to a local_CI.sh label: a `run:` step with no name, or a `uses:` outside
+    SETUP_ACTIONS. Dropping one would let local_CI.sh print "safe to push" for
     a check it does not run, which is the one thing this module must not allow.
     """
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     steps: dict[str, list[str]] = {}
-    unnamed: list[str] = []
+    unmappable: list[str] = []
+
+    def check_action(job_name: str, uses: str) -> None:
+        if uses.split("@")[0] not in SETUP_ACTIONS:
+            unmappable.append(
+                f"ci.yml job {job_name!r} uses the action {uses!r}, which is not a "
+                f"known setup action -- run the same check in local_CI.sh from a "
+                f"`run:` step, or add it to SETUP_ACTIONS if it checks nothing"
+            )
+
     for job_name, job in workflow["jobs"].items():
         matrix = job.get("strategy", {}).get("matrix", {})
         versions = [str(v) for v in matrix.get("python-version", [])]
+        if "uses" in job:
+            check_action(job_name, job["uses"])
         for step in job.get("steps", []):
             if "run" not in step:
-                continue  # an action (checkout, setup-python), not a check
+                check_action(job_name, step["uses"])
+                continue
             name = step.get("name")
             if not name:
                 first_line = str(step["run"]).strip().splitlines()[0]
-                unnamed.append(f"{job_name}: {first_line}")
+                unmappable.append(
+                    f"ci.yml has an unnamed `run:` step ({job_name + ': ' + first_line!r}) "
+                    f"-- give it a `name:` so it can be mapped to a local_CI.sh label; "
+                    f"unnamed, it is a CI check the local gate cannot be shown to run"
+                )
                 continue
             if name not in SETUP_STEPS:
                 steps[name] = versions
-    return steps, unnamed
+    return steps, unmappable
 
 
 #: The loop variable local_CI.sh suffixes a matrixed check with. The labels
@@ -130,9 +152,11 @@ MATRIX_PLACEHOLDER = "($ver)"
 
 
 def local_labels(versions: list[str]) -> list[str]:
-    text = GATE.read_text(encoding="utf-8")
-    # Skip the definition line itself: `run() {  # run "<label>" ...`
-    raw = [m for m in RUN_LABEL.findall(text) if m != "<label>"]
+    text = "\n".join(
+        SHELL_COMMENT.sub(lambda m: m[1] or "", line)
+        for line in GATE.read_text(encoding="utf-8").splitlines()
+    )
+    raw = RUN_LABEL.findall(text)
     labels: list[str] = []
     for label in raw:
         if label.endswith(f" {MATRIX_PLACEHOLDER}"):
@@ -144,17 +168,10 @@ def local_labels(versions: list[str]) -> list[str]:
 
 
 def main() -> int:
-    ci, unnamed = ci_check_steps()
+    ci, unmappable = ci_check_steps()
     all_versions = {v for versions in ci.values() for v in versions}
     local = local_labels(sorted(all_versions))
-    findings: list[str] = []
-
-    for step in unnamed:
-        findings.append(
-            f"ci.yml has an unnamed `run:` step ({step!r}) -- give it a `name:` "
-            f"so it can be mapped to a local_CI.sh label; unnamed, it is a CI "
-            f"check the local gate cannot be shown to run"
-        )
+    findings: list[str] = list(unmappable)
 
     for name in ci:
         if name not in EQUIVALENT:

@@ -118,6 +118,9 @@ docs update for `docs/05-backend-kwin.md` §Lifecycle.
 }
 ```
 
+The `self_rss` figures below are peak memory, not current memory, so they can
+show growth but not a fall.
+
 | Metric | Value |
 |---|---|
 | self_rss_first_mib | 25.27 |

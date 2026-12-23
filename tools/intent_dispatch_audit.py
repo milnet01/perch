@@ -31,9 +31,10 @@ Design
   statement is either:
 
     * a docstring or bare constant,
+    * ``pass``, ``break``, ``continue``, or a ``return`` that calls nothing,
     * a ``_ = quit_app``-style assignment to an underscore (these are
       "retained-for-api" markers, not real work),
-    * a ``log.*`` / ``logger.*`` / ``logging.*`` call,
+    * a ``log.*`` / ``_log.*`` / ``logger.*`` / ``logging.*`` call,
     * a simple comment-only line (``ast`` drops comments, so this
       falls out naturally).
 
@@ -41,12 +42,7 @@ Design
   ``await``, a ``_spawn(...)``, a ``close_event.set()``, etc. — is
   considered real.
 
-- **Excluded-from-trivial**: if the body is "just close_event.set()",
-  Quit() — that's legitimate. We special-case statements that mutate
-  shared state via ``.set()`` / ``.clear()`` on identifier targets
-  as non-trivial.
-
-Exit code is the number of problems found, so CI can gate on it.
+Exit code is 1 when there is any finding, else 0, so CI can gate on it.
 
 Usage
 -----
@@ -72,7 +68,7 @@ DISPATCHER_FILE = REPO_ROOT / "src" / "perch" / "app.py"
 DISPATCHER_FUNCTION = "_handle_intent"
 UNION_NAME = "Intent"
 
-LOG_CALL_TARGETS = frozenset({"log", "logger", "logging"})
+LOG_CALL_TARGETS = frozenset({"log", "_log", "logger", "logging"})
 
 
 @dataclass(frozen=True)
@@ -117,21 +113,22 @@ def _collect_union_operands(node: ast.AST | None) -> set[str]:
     return out
 
 
-def _find_dispatcher(path: Path, function_name: str) -> ast.FunctionDef:
+def _find_dispatcher(
+    path: Path, function_name: str
+) -> ast.FunctionDef | ast.AsyncFunctionDef:
     """Locate ``function_name`` in ``path`` and return its AST node."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
             and node.name == function_name
-            and isinstance(node, ast.FunctionDef)
         ):
             return node
     raise RuntimeError(f"{path}: no function named {function_name!r}")
 
 
 def _dispatched_cases(
-    func: ast.FunctionDef,
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> dict[str, ast.match_case]:
     """Return ``{variant_name: case_node}`` from the match statement."""
     out: dict[str, ast.match_case] = {}
@@ -139,30 +136,36 @@ def _dispatched_cases(
         if not isinstance(node, ast.Match):
             continue
         for case in node.cases:
-            name = _case_variant_name(case.pattern)
-            if name is not None:
+            for name in _case_variant_names(case.pattern):
                 out[name] = case
     return out
 
 
-def _case_variant_name(pattern: ast.pattern) -> str | None:
-    """Extract the class name from a ``case ClassName(...)`` pattern."""
+def _case_variant_names(pattern: ast.pattern) -> Iterator[str]:
+    """Yield the class names a case matches, through ``|`` and ``as``."""
     if isinstance(pattern, ast.MatchClass):
         cls = pattern.cls
         if isinstance(cls, ast.Name):
-            return cls.id
-        if isinstance(cls, ast.Attribute):
-            return cls.attr
-    return None
+            yield cls.id
+        elif isinstance(cls, ast.Attribute):
+            yield cls.attr
+    elif isinstance(pattern, ast.MatchOr):
+        for alternative in pattern.patterns:
+            yield from _case_variant_names(alternative)
+    elif isinstance(pattern, ast.MatchAs) and pattern.pattern is not None:
+        yield from _case_variant_names(pattern.pattern)
 
 
 def _is_trivial_statement(stmt: ast.stmt) -> bool:
     """``True`` when the statement doesn't do real work.
 
-    "Real work" = any function call, await, assignment to something
-    other than an underscore, a ``.set()`` / ``.clear()`` side effect,
-    a control-flow with a non-trivial branch, etc.
+    Compound statements are not judged here; ``_real_statements`` opens
+    them up first.
     """
+    if isinstance(stmt, ast.Pass | ast.Break | ast.Continue):
+        return True
+    if isinstance(stmt, ast.Return):
+        return not _has_effectful_call(stmt.value)
     # Docstrings / bare literal expressions.
     if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
         return True
@@ -227,7 +230,12 @@ def _real_statements(statements: list[ast.stmt]) -> Iterator[ast.stmt]:
                 continue
             yield from _real_statements(stmt.body)
             yield from _real_statements(stmt.orelse)
-        elif isinstance(stmt, ast.Try):
+        elif isinstance(stmt, ast.AsyncWith):
+            if any(_has_effectful_call(i.context_expr) for i in stmt.items):
+                yield stmt
+                continue
+            yield from _real_statements(stmt.body)
+        elif isinstance(stmt, ast.Try | ast.TryStar):
             yield from _real_statements(stmt.body)
             for handler in stmt.handlers:
                 yield from _real_statements(handler.body)
@@ -240,20 +248,20 @@ def _real_statements(statements: list[ast.stmt]) -> Iterator[ast.stmt]:
             for case in stmt.cases:
                 yield from _real_statements(case.body)
         else:
-            # ``with`` included: entering a context manager IS a side effect.
+            # ``with`` included: entering a context manager is a side effect.
             yield stmt
 
 
 def _audit_case_body(statements: list[ast.stmt]) -> str | None:
     """Return ``None`` when the body does real work, else a diagnostic.
 
-    A body is a stub when every statement -- at any nesting depth -- is a
-    docstring, a placeholder underscore assignment or a log call.
+    A body is a stub when every statement -- at any nesting depth -- is
+    trivial.
     """
     for stmt in _real_statements(statements):
         if not _is_trivial_statement(stmt):
             return None
-    return "handler body is empty or consists only of log calls"
+    return "handler body does nothing but log, pass or return"
 
 
 def run() -> int:
