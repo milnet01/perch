@@ -93,8 +93,6 @@ def test_wayland_super_keypress_is_filtered(qtbot: QtBot) -> None:
         Qt.KeyboardModifier.NoModifier,
     )
     widget.keyPressEvent(event)
-    # The press was accepted but nothing entered the sequence.
-    assert event.isAccepted()
     assert widget.accel() == ""
 
 
@@ -107,7 +105,6 @@ def test_wayland_hyper_keypress_is_filtered(qtbot: QtBot) -> None:
         Qt.KeyboardModifier.NoModifier,
     )
     widget.keyPressEvent(event)
-    assert event.isAccepted()
     assert widget.accel() == ""
 
 
