@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from perch import paths
 from perch.backend.kwin import BUNDLED_SCRIPT_VERSION, PLUGIN_ID, install
 from perch.backend.kwin.install import (
     ScriptVersionMismatch,
@@ -62,7 +63,7 @@ def test_target_dir_ignores_sandbox_xdg_data_home_under_flatpak(
     monkeypatch.setenv("HOME", str(tmp_path))
     sandbox = tmp_path / ".var" / "app" / "io.github.milnet01.Perch" / "data"
     monkeypatch.setenv("XDG_DATA_HOME", str(sandbox))
-    monkeypatch.setattr(install, "is_flatpak", lambda: True)
+    monkeypatch.setattr(paths, "is_flatpak", lambda: True)
 
     resolved = target_dir()
 
@@ -73,7 +74,7 @@ def test_target_dir_ignores_sandbox_xdg_data_home_under_flatpak(
 def test_target_dir_env_override_wins_under_flatpak(
     fake_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(install, "is_flatpak", lambda: True)
+    monkeypatch.setattr(paths, "is_flatpak", lambda: True)
     assert target_dir() == fake_target
 
 

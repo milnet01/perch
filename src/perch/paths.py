@@ -40,6 +40,20 @@ def xdg_base(env_var: str, fallback_relative: str) -> Path:
     return Path.home() / fallback_relative
 
 
+def host_data_home() -> Path:
+    """The data directory programs on the host read, which is not always ours.
+
+    Inside a Flatpak ``XDG_DATA_HOME`` is redirected to
+    ``~/.var/app/<id>/data``. KWin and GNOME Shell run on the host and
+    cannot read that. The manifest's ``--filesystem=xdg-data/…:create``
+    lines mount the *host* directories at their real paths, so resolve from
+    ``$HOME`` and ignore the redirect.
+    """
+    if is_flatpak():
+        return Path.home() / ".local" / "share"
+    return xdg_base("XDG_DATA_HOME", ".local/share")
+
+
 def config_dir() -> Path:
     return xdg_base("XDG_CONFIG_HOME", ".config") / APP_NAME
 

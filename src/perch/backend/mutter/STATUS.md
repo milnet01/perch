@@ -101,7 +101,8 @@ a follow-up PR or is provided by the per-GNOME packaging.
 - Callers: only the owner of `io.github.milnet01.Perch` (Perch, which
   claims it on start) may call anything but `ping`.
 - Losing the extension while Perch runs reports the backend
-  disconnected.
+  disconnected, and connected again when it returns. A screen lock
+  reports neither.
 - Restore-on-open, remembering moves, and following monitors being
   plugged and unplugged.
 

@@ -20,6 +20,7 @@ import pytest
 
 from perch.backend.mutter import OBJECT_PATH, PROTOCOL_VERSION, SERVICE_NAME
 from perch.backend.mutter import backend as mutter_backend
+from perch.backend.mutter.install import ExtensionStatus
 from perch.backend.mutter.service import PerchMutterEvents1
 
 #: The unique bus name the fake extension runs on.
@@ -114,9 +115,37 @@ def proxy_methods(cls: type) -> set[str]:
     return {name for name in vars(cls) if not name.startswith("_")}
 
 
+class FakeBus:
+    """Who owns the extension's bus name, and what GNOME says of the extension."""
+
+    def __init__(self) -> None:
+        self.owner: str | None = OWNER
+        self.status = ExtensionStatus.READY
+        self._watchers: list[Callable[[str | None], None]] = []
+
+    async def name_owner(self, _name: str) -> str | None:
+        return self.owner
+
+    async def watch(
+        self, _name: str, on_change: Callable[[str | None], None]
+    ) -> Callable[[], None]:
+        self._watchers.append(on_change)
+        return lambda: self._watchers.remove(on_change)
+
+    async def extension_status(self) -> ExtensionStatus:
+        return self.status
+
+    def set_owner(self, owner: str | None) -> None:
+        self.owner = owner
+        for watcher in list(self._watchers):
+            watcher(owner)
+
+
 @asynccontextmanager
-async def serve(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> AsyncIterator[None]:
+async def serve(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> AsyncIterator[FakeBus]:
     import sdbus
+
+    bus = FakeBus()
 
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
@@ -126,13 +155,12 @@ async def serve(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> AsyncIterator
     async def _claim(_name: str) -> Callable[[], Awaitable[None]]:
         return _release
 
-    async def _owner(_name: str) -> str:
-        return OWNER
-
     monkeypatch.setattr(sdbus, "sd_bus_open_user", lambda: object())
     monkeypatch.setattr(sdbus, "set_default_bus", lambda _bus: None)
     monkeypatch.setattr(mutter_backend, "_claim_name", _claim)
     monkeypatch.setattr(mutter_backend, "_MutterProxy", FakeMutterProxy)
-    monkeypatch.setattr(mutter_backend, "_name_owner", _owner)
+    monkeypatch.setattr(mutter_backend, "_name_owner", bus.name_owner)
+    monkeypatch.setattr(mutter_backend, "_watch_owner", bus.watch)
+    monkeypatch.setattr(mutter_backend, "_extension_status", bus.extension_status)
     monkeypatch.setattr(PerchMutterEvents1, "export", lambda _self: None)
-    yield
+    yield bus

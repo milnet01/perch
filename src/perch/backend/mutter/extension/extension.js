@@ -342,6 +342,13 @@ class PerchMutterService {
             () => this._send('OutputsChanged', ''));
     }
 
+    // GNOME disables extensions while the screen is locked; Perch then waits
+    // quietly for the unlock instead of reporting a lost connection.
+    leave(locked) {
+        if (this._tracker)
+            this._send('Leaving', 'b', locked);
+    }
+
     _unsubscribe() {
         if (!this._tracker)
             return;
@@ -756,6 +763,7 @@ export default class PerchExtension extends Extension {
     }
 
     disable() {
+        this._svc?.leave(Main.sessionMode.isLocked);
         this._svc?.unexport();
         this._svc = null;
     }

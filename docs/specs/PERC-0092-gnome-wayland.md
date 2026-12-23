@@ -120,7 +120,7 @@ async def enable_extension() -> bool: ...
 
 The status comes from `org.gnome.Shell.Extensions` on the session bus (`GetExtensionInfo`, `UserExtensionsEnabled`), from `ping` when the extension's name has an owner, and, when GNOME does not know the extension, from the folder. The folder counts as installed only when it holds `metadata.json`: the Flatpak permission below creates it empty (*probed*). `ExtensionMissing` gains a `status` attribute.
 
-- **Folder:** `<host data home>/gnome-shell/extensions/perch@milnet01.github.io/`, resolved as `_host_data_home` in `src/perch/backend/kwin/install.py` does. Files are written in place, `metadata.json` last, because in the Flatpak the folder is a mount and cannot be renamed. A symlink there is refused.
+- **Folder:** `<host data home>/gnome-shell/extensions/perch@milnet01.github.io/`, from `host_data_home` in `src/perch/paths.py`. Files are written in place, `metadata.json` last, because in the Flatpak the folder is a mount and cannot be renamed. A symlink there is refused.
 - **Install, on a click:** copy the files and write the marker `gnome-extension-pending` in Perch's state folder. GNOME finds new files only at login (*probed*: `EnableExtension` answers false until then), so the dialog asks the user to log out and in.
 - **Order at start:** when the chosen backend is `MutterBackend`, `main()` in `src/perch/app.py` calls `prepare_extension()` before `_run_startup_dialogs`. The wizard and the dialog use the status it returns.
 - **Next start:** with the marker present and the status `DISABLED`, call `EnableExtension` and delete the marker. *Probed:* the extension then loads without another login. With the status `READY`, only delete the marker.

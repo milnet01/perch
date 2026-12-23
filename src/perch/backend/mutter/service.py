@@ -27,6 +27,7 @@ class EventSink(Protocol):
     def on_window_changed(self, payload: dict[str, Any]) -> None: ...
     def on_window_removed(self, wid: str) -> None: ...
     def on_outputs_changed(self) -> None: ...
+    def on_leaving(self, locked: bool) -> None: ...
 
 
 class PerchMutterEvents1(
@@ -89,6 +90,11 @@ class PerchMutterEvents1(
     async def outputs_changed(self) -> None:
         if self._from_extension():
             self._sink.on_outputs_changed()
+
+    @dbus_method_async(input_signature="b", method_name="Leaving")
+    async def leaving(self, locked: bool) -> None:
+        if self._from_extension():
+            self._sink.on_leaving(locked)
 
 
 __all__ = ["EventSink", "PerchMutterEvents1"]

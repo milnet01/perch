@@ -70,6 +70,18 @@ class EventFeed:
         """
         self.windows = {info.id: self.windows.get(info.id, info) for info in infos}
 
+    def windows_relisted(self, infos: Iterable[WindowInfo]) -> None:
+        """Take a full list after a time without events, and emit what
+        changed meanwhile. An unchanged window emits nothing."""
+        fresh = {info.id: info for info in infos}
+        for wid in [wid for wid in self.windows if wid not in fresh]:
+            self.window_closed(wid)
+        for wid, info in fresh.items():
+            if wid in self.windows:
+                self.window_reported(info)
+            else:
+                self.window_opened(info)
+
     def outputs_listed(self, outputs: Iterable[OutputInfo]) -> None:
         """Seed the announced outputs from the first query; later ones only
         change them through a reconcile."""

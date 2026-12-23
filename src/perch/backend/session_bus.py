@@ -60,6 +60,29 @@ async def name_owner(name: str) -> str | None:
         return None
 
 
+async def watch_name_owner(
+    name: str, on_change: Callable[[str | None], None]
+) -> Callable[[], None]:
+    """Call ``on_change(owner or None)`` each time ``name`` changes hands;
+    returns what stops it. The watch is in place when this returns, so a
+    :func:`name_owner` asked afterwards misses nothing."""
+    from sdbus import get_default_bus
+
+    def changed(message: Any) -> None:
+        changed_name, _old, new = message.get_contents()
+        if changed_name == name:
+            on_change(new or None)
+
+    slot = await get_default_bus().match_signal_async(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameOwnerChanged",
+        changed,
+    )
+    return slot.close
+
+
 def current_sender() -> str | None:
     """The unique bus name of the caller, or ``None`` outside a dispatch."""
     try:

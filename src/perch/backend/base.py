@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from abc import abstractmethod
 from collections.abc import Mapping
+from enum import Enum
 
 from PySide6.QtCore import QObject, Signal
 
@@ -41,7 +42,14 @@ class ExtensionMissing(BackendUnavailable):
 
     The app shows the "awaiting GNOME extension" tray state for this one,
     not "no compatible compositor" (docs/08 §Icon states).
+
+    ``status`` says why, as the backend's own enum
+    (:class:`perch.backend.mutter.install.ExtensionStatus`).
     """
+
+    def __init__(self, message: str, status: Enum | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class BackendDisconnected(BackendError):

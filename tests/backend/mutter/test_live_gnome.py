@@ -276,6 +276,44 @@ def test_losing_the_extension_disconnects_the_backend(gnome: live_wayland.Sessio
     asyncio.run(run())
 
 
+def test_a_lock_and_unlock_is_not_a_loss(gnome: live_wayland.Session) -> None:
+    """INV-6: GNOME disables extensions while the screen is locked."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        links: list[str] = []
+        b.backend_disconnected.connect(lambda _reason: links.append("disconnected"))
+        await b.start()
+        b.backend_connected.connect(lambda: links.append("connected"))
+        try:
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window to open")
+            wid = events.opened[0].id
+            await asyncio.sleep(1.5)
+            events.log.clear()
+            gnome.shell_js("Main.sessionMode.pushMode('unlock-dialog');")
+            await _wait(lambda: not b._connected, "the extension to leave")
+            with pytest.raises(BackendDisconnected):
+                await b.list_windows()
+            gnome.shell_js("Main.sessionMode.popMode('unlock-dialog');")
+            await _wait(lambda: b._connected, "the extension to come back")
+            await asyncio.sleep(0.5)
+            assert events.log == [] and links == []
+            moved = Geometry(600, 400, 500, 420)
+            gnome.shell_js(
+                "global.display.list_all_windows()[0]"
+                f".move_resize_frame(true, {moved.x}, {moved.y}, {moved.w}, {moved.h});"
+            )
+            await _wait(lambda: wid in events.geometry and _is_at(events, wid, moved), "the move")
+            assert "opened" not in events.of(wid)
+        finally:
+            await b.stop()
+        assert links == ["disconnected"]
+
+    asyncio.run(run())
+
+
 # ── Window and monitor events (PERC-0092) ──────────────────────────────────
 
 

@@ -92,7 +92,7 @@ _PRIVATE_DISPLAY_ONLY = frozenset({"x11"})
 
 #: Stub backends that always run, each against its fake transport.
 FAKED_TRANSPORTS: dict[
-    str, Callable[[pytest.MonkeyPatch, Path], AbstractAsyncContextManager[None]]
+    str, Callable[[pytest.MonkeyPatch, Path], AbstractAsyncContextManager[object]]
 ] = {
     "sway": fake_sway.serve,
     "hyprland": fake_hyprland.serve,

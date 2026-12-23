@@ -15,12 +15,11 @@ from sdbus.dbus_exceptions import DbusServiceUnknownError
 
 from perch.backend import BackendDisconnected, ExtensionMissing
 from perch.backend.mutter import BUNDLED_EXTENSION_DIR, PROTOCOL_VERSION
+from perch.backend.mutter import backend as backend_mod
 from perch.backend.mutter import service as service_mod
-from perch.backend.mutter.backend import (
-    MutterBackend,
-    _decode_window,
-    _MutterProxy,
-)
+from perch.backend.mutter.backend import MutterBackend, _decode_window
+from perch.backend.mutter.install import ExtensionStatus
+from perch.backend.mutter.proxy import MutterProxy
 
 from ..fakes import mutter as fake
 
@@ -38,9 +37,9 @@ def _exported_methods() -> set[str]:
 def test_proxy_members_are_the_extensions_method_names() -> None:
     """sdbus turns list_windows into ListWindows unless method_name pins it."""
     members = {
-        getattr(_MutterProxy, attr).method_name
-        for attr in vars(_MutterProxy)
-        if hasattr(getattr(_MutterProxy, attr), "method_name")
+        getattr(MutterProxy, attr).method_name
+        for attr in vars(MutterProxy)
+        if hasattr(getattr(MutterProxy, attr), "method_name")
     }
     assert members == _exported_methods()
 
@@ -52,8 +51,10 @@ def test_window_on_every_workspace_decodes() -> None:
 
 
 def test_losing_the_extension_disconnects(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The bus name decides; a call that fails does not."""
+
     async def run() -> None:
-        async with fake.serve(monkeypatch, tmp_path):
+        async with fake.serve(monkeypatch, tmp_path) as bus:
             b = MutterBackend()
             reasons: list[str] = []
             b.backend_disconnected.connect(reasons.append)
@@ -65,9 +66,15 @@ def test_losing_the_extension_disconnects(monkeypatch: pytest.MonkeyPatch, tmp_p
             monkeypatch.setattr(fake.FakeMutterProxy, "list_windows", gone)
             with pytest.raises(BackendDisconnected):
                 await b.list_windows()
+            await b.list_outputs()
+            assert reasons == []
+
+            bus.set_owner(None)
+            await asyncio.sleep(0.01)
             assert len(reasons) == 1
             with pytest.raises(BackendDisconnected):
                 await b.list_outputs()
+            await b.stop()
             assert len(reasons) == 1
 
     asyncio.run(run())
@@ -82,6 +89,7 @@ def test_unreachable_extension_is_extension_missing(
                 raise DbusServiceUnknownError("no extension")
 
             monkeypatch.setattr(fake.FakeMutterProxy, "ping", absent)
+            monkeypatch.setattr(backend_mod, "START_WAIT_S", 0.05)
             with pytest.raises(ExtensionMissing):
                 await MutterBackend().start()
 
@@ -255,5 +263,162 @@ def test_active_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
             monkeypatch.setattr(fake.FakeMutterProxy, "active_window", none)
             assert await b.get_active_window() is None
             await b.stop()
+
+    asyncio.run(run())
+
+
+# ── Losing and regaining the extension (PERC-0092 §4.4) ────────────────────
+
+
+def _record_all(b: MutterBackend) -> list[tuple[Any, ...]]:
+    seen = _record(b)
+    b.backend_connected.connect(lambda: seen.append(("connected",)))
+    b.backend_disconnected.connect(lambda reason: seen.append(("disconnected", reason)))
+    return seen
+
+
+def _listing(*windows: dict[str, Any]) -> Any:
+    async def list_windows(self: object) -> str:
+        return json.dumps(windows)
+
+    return list_windows
+
+
+def test_a_lock_is_quiet_and_the_unlock_reports_only_differences(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """INV-6, without GNOME."""
+    kept, moved, closed, opened = ({**fake.WINDOW, "id": i} for i in ("k", "m", "c", "o"))
+
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            monkeypatch.setattr(
+                fake.FakeMutterProxy, "list_windows", _listing(kept, moved, closed)
+            )
+            b = MutterBackend()
+            await b.start()
+            seen = _record_all(b)
+            assert b._service is not None
+
+            # The call and the name change can arrive in one read of the bus.
+            leaving = asyncio.ensure_future(b._service.leaving(True))
+            bus.set_owner(None)
+            await leaving
+            await asyncio.sleep(0.01)
+            with pytest.raises(BackendDisconnected):
+                await b.list_windows()
+
+            async def outputs(self: object) -> str:
+                return json.dumps([fake.OUTPUT, {**fake.OUTPUT, "name": "DP-9"}])
+
+            monkeypatch.setattr(fake.FakeMutterProxy, "list_outputs", outputs)
+            monkeypatch.setattr(
+                fake.FakeMutterProxy,
+                "list_windows",
+                _listing(kept, {**moved, "x": 7, "monitor": "DP-9"}, opened),
+            )
+            bus.set_owner(":1.8")
+            await asyncio.sleep(0.01)
+            assert seen[0] == ("output_added", "DP-9")
+            assert sorted(seen[1:]) == [
+                ("closed", "c"),
+                ("geometry", "m", 7, "DP-9", 0),
+                ("geometry", "o", 100, fake.WINDOW["monitor"], 0),
+                ("opened", "o"),
+            ]
+
+            # Events are taken from the new owner.
+            seen.clear()
+            monkeypatch.setattr(service_mod, "current_sender", lambda: ":1.8")
+            await b._service.window_removed("k")
+            assert seen == [("closed", "k")]
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_loss_without_a_lock_is_announced_once_and_ended_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            b = MutterBackend()
+            await b.start()
+            seen = _record_all(b)
+            bus.set_owner(None)
+            await asyncio.sleep(0.01)
+            bus.set_owner(":1.8")
+            await asyncio.sleep(0.01)
+            assert [s[0] for s in seen] == ["disconnected", "connected"]
+            assert len(await b.list_windows()) == 1
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_stopping_while_locked_says_stopped_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            b = MutterBackend()
+            await b.start()
+            seen = _record_all(b)
+            assert b._service is not None
+            await b._service.leaving(True)
+            bus.set_owner(None)
+            await asyncio.sleep(0.01)
+            await b.stop()
+            assert seen == [("disconnected", "stopped")]
+
+    asyncio.run(run())
+
+
+def test_start_waits_for_an_extension_that_is_still_loading(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """INV-12."""
+
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            bus.owner = None
+            b = MutterBackend()
+            starting = asyncio.ensure_future(b.start())
+            await asyncio.sleep(0.05)
+            assert not starting.done()
+            bus.set_owner(fake.OWNER)
+            await asyncio.wait_for(starting, 2)
+            assert len(await b.list_windows()) == 1
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_start_does_not_wait_for_an_extension_that_is_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            bus.owner = None
+            bus.status = ExtensionStatus.DISABLED
+            with pytest.raises(ExtensionMissing) as missing:
+                await asyncio.wait_for(MutterBackend().start(), 2)
+            assert missing.value.status is ExtensionStatus.DISABLED
+
+    asyncio.run(run())
+
+
+def test_another_protocol_needs_a_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """INV-14."""
+
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path):
+            async def old(self: object) -> str:
+                return "1"
+
+            monkeypatch.setattr(fake.FakeMutterProxy, "ping", old)
+            with pytest.raises(ExtensionMissing) as missing:
+                await MutterBackend().start()
+            assert missing.value.status is ExtensionStatus.NEEDS_LOGIN
 
     asyncio.run(run())

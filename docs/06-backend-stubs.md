@@ -83,6 +83,8 @@ The extension reports changes by calling methods on Perch, on the connection tha
 - **Changes** are sent once the window has been quiet for 50 ms. Removing or reordering workspaces counts as a change to every window, because GNOME renumbers their workspaces without telling them.
 - **Closing** is sent on `unmanaging`, and nothing follows it.
 - **Monitors.** `OutputsChanged` makes Perch read the monitors again and emit the differences. A window event naming a new monitor waits for that.
+- **Screen lock.** GNOME switches extensions off while the screen is locked. The extension first sends `Leaving(true)`, so Perch emits nothing. Calls raise `BackendDisconnected` until the unlock.
+- **Coming back.** Perch follows the owner of `io.github.milnet01.Perch.Mutter`. When it returns, Perch subscribes again and emits only what differs from what it knew, monitors first. A loss without a lock emits `backend_disconnected`, and the return `backend_connected`.
 - **`resizable`** is False when the width or height is fixed. GNOME 48 and 49 do not expose the size limits, so there a window with one fixed side counts as resizable.
 - **A workspace that is gone.** GNOME removes empty workspaces by default. A placement on one past the end then goes to the last workspace; with a fixed number of workspaces it fails with `unknown_desktop`.
 

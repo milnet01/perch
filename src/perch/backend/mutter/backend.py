@@ -8,9 +8,10 @@ is deliberately a *thin* shim — all of the Meta.Window / global.display
 work happens inside ``extension/extension.js``; the Python side just calls
 methods and translates the JSON-shaped returns into our frozen dataclasses.
 
-Until the extension lands in a user's ``~/.local/share/gnome-shell/extensions/``
-and is enabled, ``start()`` raises :class:`ExtensionMissing` — the
-"awaiting GNOME extension" state documented in docs/06.
+While the extension is not installed and switched on, ``start()`` raises
+:class:`ExtensionMissing` with the :class:`~.install.ExtensionStatus`. GNOME
+switches it off while the screen is locked; the backend follows its bus name
+and connects again when it returns.
 
 The extension answers only the owner of ``io.github.milnet01.Perch``, so
 ``start()`` claims that name on the connection it calls through.
@@ -18,13 +19,14 @@ The extension answers only the owner of ``io.github.milnet01.Perch``, so
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import os
 from collections.abc import Callable
 from typing import Any
 
-from sdbus import DbusInterfaceCommonAsync, dbus_method_async
 from sdbus.dbus_exceptions import (
     DbusNameHasNoOwnerError,
     DbusNoReplyError,
@@ -42,7 +44,12 @@ from perch.backend.base import (
     WindowBackend,
 )
 from perch.backend.event_feed import EventFeed
-from perch.backend.session_bus import ReleaseName, claim_session_name, name_owner
+from perch.backend.session_bus import (
+    ReleaseName,
+    claim_session_name,
+    name_owner,
+    watch_name_owner,
+)
 from perch.backend.types import (
     Capabilities,
     DesktopIndex,
@@ -55,11 +62,18 @@ from perch.backend.types import (
     WindowType,
 )
 from perch.logging_privacy import summarize_keys
+from perch.tasks import spawn
 
-from . import CLIENT_NAME, INTERFACE_NAME, OBJECT_PATH, PROTOCOL_VERSION, SERVICE_NAME
+from . import CLIENT_NAME, OBJECT_PATH, PROTOCOL_VERSION, SERVICE_NAME
+from .install import ExtensionStatus, extension_status
+from .proxy import MutterProxy as _MutterProxy
 from .service import PerchMutterEvents1
 
 log = logging.getLogger("perch.backend.mutter")
+
+#: How long ``start()`` waits for an extension that is switched on and not
+#: up yet.
+START_WAIT_S = 15.0
 
 #: Errors meaning the extension is gone: GNOME Shell restarted or the
 #: extension was disabled.
@@ -96,15 +110,7 @@ def _session_is_gnome() -> bool:
 
 
 class MutterBackend(WindowBackend):
-    """GNOME Shell backend (stub) — client side of the bundled extension.
-
-    Cheap to construct. ``start()`` opens the session bus, instantiates a
-    proxy for the extension's ``Mutter1`` interface, and awaits a
-    ``Ready`` response before emitting ``backend_connected``. If the
-    extension isn't installed / isn't enabled, the proxy's first call will
-    fail and we surface :class:`BackendUnavailable` so the UI can display
-    the "awaiting GNOME extension" state.
-    """
+    """GNOME Shell backend: the client side of the bundled extension."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -118,6 +124,17 @@ class MutterBackend(WindowBackend):
         # Events that arrive while the window list is being read, or None
         # outside that: they are applied after it.
         self._pending: list[Callable[[], None]] | None = None
+        # True from a successful start() to stop().
+        self._started = False
+        self._stop_watch: Callable[[], None] | None = None
+        self._owner_changed = asyncio.Event()
+        self._attach_task: asyncio.Task[None] | None = None
+        self._tasks: set[asyncio.Task[None]] = set()
+        # The extension left because the screen was locked: nobody is told,
+        # as it comes back at the unlock.
+        self._locked = False
+        # backend_disconnected went out and no backend_connected since.
+        self._told_disconnected = False
 
     @classmethod
     def is_available(cls) -> bool:
@@ -144,23 +161,62 @@ class MutterBackend(WindowBackend):
         self._service = PerchMutterEvents1(self)
         self._service.export()
         try:
+            self._stop_watch = await _watch_owner(SERVICE_NAME, self._owner_seen)
             self._service.extension_owner = await _name_owner(SERVICE_NAME)
-            await self._attach()
-        except Exception as exc:
+            await self._attach_at_start()
+        except BaseException as exc:
             await self.stop()
-            raise ExtensionMissing(
-                f"Perch GNOME Shell extension is not reachable on {SERVICE_NAME}: {exc}. "
-                f"Install/enable 'perch@milnet01.github.io' — see STATUS.md."
-            ) from exc
+            if isinstance(exc, Exception) and not isinstance(exc, BackendUnavailable):
+                raise BackendUnavailable(f"GNOME backend failed to start: {exc}") from exc
+            raise
+        self._started = True
         self.backend_connected.emit()
+
+    async def _attach_at_start(self) -> None:
+        """Attach, waiting for an extension that is switched on but not up
+        yet: Perch may be started before GNOME has loaded it."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + START_WAIT_S
+        while True:
+            self._owner_changed.clear()
+            assert self._service is not None
+            if self._service.extension_owner is not None:
+                try:
+                    await self._attach()
+                    return
+                except BackendDisconnected as exc:
+                    log.info("the extension went away while connecting: %s", exc)
+            else:
+                status = await _extension_status()
+                if status is not ExtensionStatus.READY:
+                    raise ExtensionMissing(
+                        f"Perch's GNOME Shell extension is not running ({status.name})", status
+                    )
+            try:
+                await asyncio.wait_for(self._owner_changed.wait(), deadline - loop.time())
+            except TimeoutError:
+                status = await _extension_status()
+                raise ExtensionMissing(
+                    f"Perch's GNOME Shell extension did not answer within "
+                    f"{START_WAIT_S:.0f} s ({status.name})",
+                    status,
+                ) from None
 
     async def _attach(self) -> None:
         """Connect to the extension: check it, start its events, read the
-        windows and outputs. The listed windows are remembered without a
-        signal; ``Reducer.start`` evaluates them itself."""
+        outputs and windows.
+
+        The first time, the listed windows are remembered without a signal;
+        ``Reducer.start`` evaluates them itself. After a loss, each
+        difference from what was known is emitted, outputs first.
+        """
         version = await self._request("ping")
         if version != PROTOCOL_VERSION:
-            raise BackendError(f"it speaks protocol {version!r}, not {PROTOCOL_VERSION!r}")
+            raise ExtensionMissing(
+                f"the running GNOME extension speaks protocol {version!r}, "
+                f"not {PROTOCOL_VERSION!r}",
+                ExtensionStatus.NEEDS_LOGIN,
+            )
         self._pending = []
         try:
             reply = self._parse_json(await self._request("subscribe"), context="subscribe")
@@ -168,17 +224,81 @@ class MutterBackend(WindowBackend):
             outputs = self._decode_outputs(await self._request("list_outputs"))
             windows = self._decode_windows(await self._request("list_windows"))
             self._outputs = {o.name: o for o in outputs}
-            self._feed.outputs_listed(outputs)
-            self._feed.windows_listed(windows)
             self._connected = True
+            if self._started:
+                self._feed.announce_outputs(outputs)
+                self._feed.windows_relisted(windows)
+            else:
+                self._feed.outputs_listed(outputs)
+                self._feed.windows_listed(windows)
         finally:
             pending, self._pending = self._pending, None
         for apply in pending:
             apply()
 
-    async def stop(self) -> None:
-        was_connected = self._connected
+    # ── Losing and regaining the extension ─────────────────────────────────
+
+    def _owner_seen(self, owner: str | None) -> None:
+        # In a later turn of the loop: ``Leaving`` and the last window events
+        # were sent first, and their handlers are tasks still waiting to run.
+        asyncio.get_running_loop().call_soon(self._on_owner_changed, owner)
+
+    def _on_owner_changed(self, owner: str | None) -> None:
+        if self._service is None or owner == self._service.extension_owner:
+            return
+        self._service.extension_owner = owner
+        self._owner_changed.set()
+        if not self._started:
+            return
+        self._on_extension_lost()
+        if owner is not None:
+            self._locked = False
+            self._attach_task = spawn(
+                self._reattach(), self._tasks, log=log, what="reconnecting to GNOME"
+            )
+
+    def _on_extension_lost(self) -> None:
+        if self._attach_task is not None:
+            self._attach_task.cancel()
+            self._attach_task = None
         self._connected = False
+        if not self._locked:
+            self._tell_disconnected("GNOME extension went away")
+
+    def _tell_disconnected(self, reason: str) -> None:
+        if not self._told_disconnected:
+            self._told_disconnected = True
+            self.backend_disconnected.emit(reason)
+
+    async def _reattach(self) -> None:
+        try:
+            await self._attach()
+        except BackendDisconnected as exc:
+            # Gone again; the name watch hears it return.
+            log.info("the GNOME extension went away while reconnecting: %s", exc)
+            return
+        except BackendError as exc:
+            log.warning("could not reconnect to the GNOME extension: %s", exc)
+            self._tell_disconnected(str(exc))
+            return
+        if self._told_disconnected:
+            self._told_disconnected = False
+            self.backend_connected.emit()
+
+    async def stop(self) -> None:
+        # Quiet when there was no connection to lose: a failed start, or a
+        # loss already reported.
+        announce = self._started and not self._told_disconnected
+        self._started = self._connected = False
+        self._told_disconnected = self._locked = False
+        if self._stop_watch is not None:
+            self._stop_watch()
+            self._stop_watch = None
+        self._attach_task = None
+        for task in list(self._tasks):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
         await self._feed.stop()
         self._proxy = None
         self._service = None
@@ -186,7 +306,7 @@ class MutterBackend(WindowBackend):
         if self._release_name is not None:
             release, self._release_name = self._release_name, None
             await _release_quietly(release)
-        if was_connected:
+        if announce:
             self.backend_disconnected.emit("stopped")
 
     @property
@@ -297,6 +417,9 @@ class MutterBackend(WindowBackend):
     def on_outputs_changed(self) -> None:
         self._after_listing(self._feed.outputs_changed)
 
+    def on_leaving(self, locked: bool) -> None:
+        self._locked = locked
+
     def _on_window(self, payload: dict[str, Any], what: str) -> None:
         info = _decode_window(payload)
         if info is None:
@@ -355,7 +478,9 @@ class MutterBackend(WindowBackend):
         return payload
 
     async def _call(self, method: str, *args: Any) -> Any:
-        """Call the extension; translate losing it to a disconnect.
+        """Call the extension; translate its absence to BackendDisconnected.
+
+        The name watch, not this call, decides that the connection is lost.
 
         A D-Bus error that is not the extension going away (a refusal, an
         exception inside it) is a :class:`BackendError`.
@@ -367,9 +492,6 @@ class MutterBackend(WindowBackend):
         try:
             return await getattr(self._proxy, method)(*args)
         except _GONE as exc:
-            self._connected = False
-            self._proxy = None
-            self.backend_disconnected.emit(f"GNOME extension went away: {exc}")
             raise BackendDisconnected(f"GNOME extension went away: {exc}") from exc
         except BackendError:
             raise
@@ -383,75 +505,13 @@ class MutterBackend(WindowBackend):
             )
 
 
-# ── D-Bus proxy (sdbus) ────────────────────────────────────────────────────
-
-# The extension side returns JSON strings for the "shaped" replies
-# (list_windows, list_outputs, get_window, set_* error envelopes) so we
-# can evolve the schema without renumbering D-Bus signatures every
-# release. Ping / desktop counts are plain integers.
-
-
-class _MutterProxy(
-    DbusInterfaceCommonAsync,
-    interface_name=INTERFACE_NAME,
-):
-    """sdbus proxy for ``io.github.milnet01.Perch.Mutter1``.
-
-    Each method names its D-Bus member: sdbus otherwise turns
-    ``list_windows`` into ``ListWindows``, which the extension does not
-    export (PERC-0212).
-
-    The ``# type: ignore[empty-body]`` markers are the standard pattern for
-    sdbus proxy classes — the decorator supplies the runtime body but
-    mypy still sees ``...``.
-    """
-
-    @dbus_method_async(result_signature="s", method_name="ping")
-    async def ping(self) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(result_signature="s", method_name="subscribe")
-    async def subscribe(self) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(result_signature="s", method_name="active_window")
-    async def active_window(self) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(result_signature="s", method_name="list_windows")
-    async def list_windows(self) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(input_signature="s", result_signature="s", method_name="get_window")
-    async def get_window(self, wid: str) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(result_signature="s", method_name="list_outputs")
-    async def list_outputs(self) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(result_signature="i", method_name="current_workspace")
-    async def current_workspace(self) -> int: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(result_signature="i", method_name="workspace_count")
-    async def workspace_count(self) -> int: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(input_signature="s", result_signature="s", method_name="set_geometry")
-    async def set_geometry(self, request_json: str) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(input_signature="ss", result_signature="s", method_name="set_state")
-    async def set_state(self, wid: str, state: str) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(input_signature="s", result_signature="s", method_name="close_window")
-    async def close_window(self, wid: str) -> str: ...  # type: ignore[empty-body]
-
-    @dbus_method_async(input_signature="ss", result_signature="s", method_name="register_hotkey")
-    async def register_hotkey(  # type: ignore[empty-body]
-        self, callback_id: str, accel: str
-    ) -> str: ...
-
-    @dbus_method_async(input_signature="s", method_name="unregister_hotkey")
-    async def unregister_hotkey(self, callback_id: str) -> None: ...
-
-
-#: Seams the fake transport replaces: claiming CLIENT_NAME, and the unique
-#: bus name the extension's service runs on.
+#: Seams the fake transport replaces: claiming CLIENT_NAME, the unique bus
+#: name the extension's service runs on and its changes, and the extension's
+#: state when it does not run.
 _claim_name = claim_session_name
 _name_owner = name_owner
+_watch_owner = watch_name_owner
+_extension_status = extension_status
 
 
 async def _release_quietly(release: ReleaseName) -> None:
