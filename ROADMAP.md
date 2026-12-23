@@ -72,12 +72,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0165] **Pin and hash-check the AppImage runtime stub.**
+- ✅ [PERC-0165] **Pin and hash-check the AppImage runtime stub.**
   packaging/appimage/build.sh:84-88 curls type2-runtime
   `releases/download/continuous/runtime-x86_64`, then `chmod +x`, no hash.
   Fix: pin a tagged runtime release and verify its sha256 before use (as
   generate-pip-sources.sh pins its generator to a commit). Docs:
   docs/10-packaging.md § Runtime stub. MEDIUM. Record: review-code lane 12.
+  Shipped 2026-12-23: e3eae3c. Proven 2026-12-23 by a real AppImage
+  build and a start of the result.
   **Layman:** Every AppImage release includes a piece downloaded from a moving upstream link with no check that it is the expected file.
   Kind: security.
   Source: review-codebase-2026-11-30.
@@ -614,11 +616,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0170] **AppImage self-containment check: include libQt6Network.**
+- ✅ [PERC-0170] **AppImage self-containment check: include libQt6Network.**
   packaging/appimage/build.sh:124 `for lib in Core Gui Widgets DBus` omits
   Network, yet src/perch/instance.py:19 imports PySide6.QtNetwork. Fix: add
   Network to the loop and to docs/10-packaging.md § Verification, which
   lists the same four. MEDIUM. Record: review-code lane 12.
+  Shipped 2026-12-23: 9f2347d; the build also bundles the Brotli
+  libraries Network needs. Proven 2026-12-23 by a real AppImage build
+  and a start of the result.
   **Layman:** A broken AppImage missing a networking library could still pass the release check.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -638,7 +643,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0172] **Small packaging-script fixes: exec in the AppImage entrypoint, quoting, stale generator.**
+- ✅ [PERC-0172] **Small packaging-script fixes: exec in the AppImage entrypoint, quoting, stale generator.**
   - packaging/appimage/entrypoint.sh:20 no `exec`: bash stays as parent and
     takes signals.
   - packaging/appimage/build.sh:94 unquoted `$WORK` (SC2086).
@@ -646,6 +651,8 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
     REFETCH=1 silently runs the cached old generator; :64 hint hard-codes
     .venv/bin/python, not $PYGEN.
   LOW. Records: review-code lane 12, check-code, readability lane 12.
+  Shipped 2026-12-23: d65ab48, completed by d99465e. Proven 2026-12-23
+  by a real AppImage build and a start of the result.
   **Layman:** Minor packaging script slips that could cause odd behaviour when building or stopping the AppImage.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -739,7 +746,7 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0180] **Bring dependencies and CI versions up to latest stable, and record the remaining caps.**
+- ✅ [PERC-0180] **Bring dependencies and CI versions up to latest stable, and record the remaining caps.**
   Per check-dependencies 2026-11-30: ruff `<0.17` ceiling's retest has
   fired (0.17.6 out); CI matrix lacks 3.15; release.yml python "3.12" with
   no reason; ubuntu-24.04 runners (26.04 exists); setup-python v7.0.0
@@ -749,12 +756,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   2026-12-22 (check-dependencies): also behind are the Flatpak wheels
   PySide6 6.12.0 (6.12.1) and qasync 0.28.0 (0.29.1). ESLint is done
   (PERC-0241). ruff is now at 0.17.8, globals at 17.15.1.
+  Shipped 2026-12-23: f6688e6 and 45f5ee6. Proven 2026-12-23 by a real
+  AppImage build and a start of the result.
   **Layman:** Some development tools and the test setup are behind the newest versions, which the project's own rules forbid.
   Kind: audit-fix.
   Source: review-debt-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0185] **Check whether the AppImage bundles libGL, and whether a detached Flatpak build works.**
+- ✅ [PERC-0185] **Check whether the AppImage bundles libGL, and whether a detached Flatpak build works.**
   Unverified review-code open questions. (1) harvest-libs.sh EXCLUDE lists
   libGLU/libdrm/libglapi/libgbm but not libGL.so.1, libEGL.so.1 or
   libGLX.so.0, while docs/10-packaging.md says libGL must not be bundled.
@@ -764,6 +773,8 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Moved to planned 2026-12-07 (weekly considered review): both questions
   can be settled now by inspecting a built AppImage and trying a
   detached local Flatpak build; it is queued in batch 15.
+  Shipped 2026-12-23: 2eba993: the AppImage does bundle the libGL dispatchers. A Flatpak
+  build from a detached checkout works (branch HEAD), built the same day.
   **Layman:** Two packaging doubts nobody has tested yet; either could break graphics or a release build.
   Kind: investigate.
   Source: review-codebase-2026-11-30.
@@ -4895,7 +4906,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: fix.
   Source: in-session-2026-10-07 (found installing the AppImage stopgap for PERC-0091).
 
-- 📋 [PERC-0094] **The AppImage prints a libtinfo warning from the system bash at every start.**
+- ✅ [PERC-0094] **The AppImage prints a libtinfo warning from the system bash at every start.**
   Seen 2026-10-07 running Perch-1.2.0-x86_64.AppImage --help:
   `/bin/bash: /tmp/.mount_perch*/usr/lib/libtinfo.so.6: no version
   information available (required by /lib64/libreadline.so.8)`.
@@ -4908,6 +4919,8 @@ Goal: fewer first-run support tickets; the config is safe.
   runs, entrypoint.sh:17 records bundle paths in
   PERCH_HOST_LD_LIBRARY_PATH, so hostenv.py would hand bundle libs to
   host programs it spawns. Check both together.
+  Shipped 2026-12-23: d99465e. Proven 2026-12-23 by a real AppImage build and a start of the result.
+  AppRun never sets LD_LIBRARY_PATH, so the recorded host path is right.
   **Layman:** Starting the AppImage from a terminal prints a confusing warning line, though Perch works.
   Kind: fix.
   Source: in-session-2026-10-07 (AppImage 1.2.0 on openSUSE Tumbleweed).
