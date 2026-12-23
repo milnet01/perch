@@ -369,7 +369,12 @@ class LayoutsPage(QWidget):
         if entries is None:
             return
         entry = edited_value(
-            EntryEditorDialog(None, user_snaps=self._user_snap_names, parent=self)
+            EntryEditorDialog(
+                None,
+                user_snaps=self._user_snap_names,
+                connected_outputs=self._state.connected_outputs,
+                parent=self,
+            )
         )
         if entry is not None:
             entries.append(entry)
@@ -382,7 +387,10 @@ class LayoutsPage(QWidget):
             return
         entry = edited_value(
             EntryEditorDialog(
-                entries[row], user_snaps=self._user_snap_names, parent=self
+                entries[row],
+                user_snaps=self._user_snap_names,
+                connected_outputs=self._state.connected_outputs,
+                parent=self,
             )
         )
         if entry is not None:

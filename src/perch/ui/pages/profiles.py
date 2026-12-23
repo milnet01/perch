@@ -363,11 +363,13 @@ class ProfilesPage(QWidget):
         except RuntimeError:
             loop = None
         if backend is None or loop is None:
+            self._state.connected_outputs = None
             self._set_live_topology("", readable=False)
             return
 
         async def read() -> None:
             readable = True
+            connected: frozenset[str] | None = None
             try:
                 outputs = await backend.list_outputs()
             except Exception:
@@ -375,6 +377,8 @@ class ProfilesPage(QWidget):
                 key, readable = "", False
             else:
                 key = compute_topology_key(outputs)
+                connected = frozenset(o.name for o in outputs if o.is_connected)
+            self._state.connected_outputs = connected
             # The dialog may have closed while the read was out.
             if shiboken6.isValid(self):
                 self._set_live_topology(key, readable=readable)
@@ -516,6 +520,7 @@ class ProfilesPage(QWidget):
                 override=None,
                 available_layouts=self._available_layouts,
                 user_snaps=self._user_snap_names,
+                connected_outputs=self._state.connected_outputs,
                 parent=self,
             )
         )
@@ -533,6 +538,7 @@ class ProfilesPage(QWidget):
                 override=overrides[row],
                 available_layouts=self._available_layouts,
                 user_snaps=self._user_snap_names,
+                connected_outputs=self._state.connected_outputs,
                 parent=self,
             )
         )
@@ -727,6 +733,7 @@ class OverrideEditorDialog(QDialog):
         *,
         available_layouts: tuple[str, ...],
         user_snaps: tuple[str, ...],
+        connected_outputs: frozenset[str] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -737,6 +744,7 @@ class OverrideEditorDialog(QDialog):
         )
         self.resize(560, 540)
         self._user_snaps = user_snaps
+        self._connected_outputs = connected_outputs
 
         self._entries: list[LayoutEntry] = (
             list(override.windows) if override is not None else []
@@ -815,7 +823,12 @@ class OverrideEditorDialog(QDialog):
 
     def _on_add(self) -> None:
         entry = edited_value(
-            EntryEditorDialog(None, user_snaps=self._user_snaps, parent=self)
+            EntryEditorDialog(
+                None,
+                user_snaps=self._user_snaps,
+                connected_outputs=self._connected_outputs,
+                parent=self,
+            )
         )
         if entry is not None:
             self._entries.append(entry)
@@ -827,7 +840,10 @@ class OverrideEditorDialog(QDialog):
             return
         entry = edited_value(
             EntryEditorDialog(
-                self._entries[row], user_snaps=self._user_snaps, parent=self
+                self._entries[row],
+                user_snaps=self._user_snaps,
+                connected_outputs=self._connected_outputs,
+                parent=self,
             )
         )
         if entry is not None:

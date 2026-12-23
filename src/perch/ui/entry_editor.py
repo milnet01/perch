@@ -34,6 +34,7 @@ class EntryEditorDialog(QDialog):
         entry: LayoutEntry | None = None,
         *,
         user_snaps: tuple[str, ...] = (),
+        connected_outputs: frozenset[str] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -47,7 +48,9 @@ class EntryEditorDialog(QDialog):
         self.match_editor = MatchEditor(parent=self)
         match_layout.addWidget(self.match_editor)
 
-        self.apply_editor = ApplyEditor(user_snaps=user_snaps, parent=self)
+        self.apply_editor = ApplyEditor(
+            user_snaps=user_snaps, connected_outputs=connected_outputs, parent=self
+        )
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok

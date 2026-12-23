@@ -228,6 +228,7 @@ class RulesPage(QWidget):
             profiles=[p.name for p in config.profiles],
             layouts=list(config.layouts),
             user_snaps=tuple(config.snaps),
+            connected_outputs=self._state.connected_outputs,
             parent=self,
         )
         return edited_value(dialog)

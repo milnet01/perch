@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import tomlkit
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QInputDialog, QMessageBox
 
 from perch.backend.mock import MockBackend
 from perch.backend.types import Geometry, OutputInfo
@@ -19,8 +19,13 @@ from perch.core.actions import ApplyAction, PresetGeometry
 from perch.core.layouts import LayoutEntry
 from perch.core.matching import MatchPattern
 from perch.core.profiles import Profile, ProfileOverride
-from perch.ui.dialog import SECTION_PROFILES, ConfigDialog
-from perch.ui.pages.profiles import ProfilesPage
+from perch.ui.dialog import (
+    SECTION_LAYOUTS,
+    SECTION_PROFILES,
+    SECTION_RULES,
+    ConfigDialog,
+)
+from perch.ui.pages.profiles import OverrideEditorDialog, ProfilesPage
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
@@ -216,6 +221,41 @@ async def test_plugging_in_a_monitor_updates_the_topology_shown(
     want = "HDMI-1:2560x1440@1920,0;eDP-1:1920x1200@0,0"
     assert await _settles(lambda: page.current_topology_label.text() == want)
     assert page.name_profile_button.isEnabled()
+
+
+@pytest.mark.parametrize("section", [SECTION_RULES, SECTION_LAYOUTS, SECTION_PROFILES])
+async def test_every_editor_knows_which_monitors_are_connected(
+    qtbot: QtBot,
+    tmp_path: Path,
+    xdg_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    section: str,
+) -> None:
+    backend = MockBackend()
+    backend._add_output(_output("DP-1", 0, 3840, 2160))
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE, backend=backend)
+    qtbot.addWidget(dialog)
+    dp1 = frozenset({"DP-1"})
+    assert await _settles(lambda: dialog._state.connected_outputs == dp1)
+
+    seen: list[object] = []
+
+    def run(editor: Any) -> int:
+        if isinstance(editor, OverrideEditorDialog):
+            editor._on_add()
+        else:
+            seen.append(editor.apply_editor._connected_outputs)
+        return int(QDialog.DialogCode.Rejected)
+
+    monkeypatch.setattr(QDialog, "exec", run)
+    page: Any = dialog._pages[section]
+    if section == SECTION_RULES:
+        page._run_editor(None)
+    elif section == SECTION_LAYOUTS:
+        page._on_add_entry()
+    else:
+        page._on_add_override()
+    assert seen == [dp1]
 
 
 def test_add_override_persists_on_commit(

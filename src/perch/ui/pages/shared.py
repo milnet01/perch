@@ -113,6 +113,9 @@ class DialogState:
     # Tuple of the rules as they exist at open time (re-based after each
     # save). The Rules page diffs against it to find what changed.
     original_rules: tuple[Rule, ...] = ()
+    # Names of the monitors connected now, for the editors' warning; None
+    # until read, or when they cannot be. The Profiles page keeps it current.
+    connected_outputs: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         self.original_rules = tuple(self.config.rules)

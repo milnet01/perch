@@ -11,7 +11,8 @@ Geometry and snap are exclusive — the radio buttons enforce the rule the
 TOML parser applies at load time. Monitor and desktop are checked with the
 loader's own parsers as they are typed; a bad value gets a red outline,
 and the error as its tooltip and accessible description, as
-:class:`~perch.ui.widgets.match_editor.MatchEditor` does.
+:class:`~perch.ui.widgets.match_editor.MatchEditor` does. A monitor name
+that is valid but not connected gets a warning icon and still saves.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QRadioButton,
     QStackedWidget,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -54,9 +56,11 @@ class ApplyEditor(QWidget):
         self,
         *,
         user_snaps: tuple[str, ...] = (),
+        connected_outputs: frozenset[str] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self._connected_outputs = connected_outputs  # None: not known
 
         # ── Placement (geometry XOR snap) ──────────────────────────────
         self.placement_group = QGroupBox(self.tr("Placement"), self)
@@ -127,6 +131,11 @@ class ApplyEditor(QWidget):
         )
         extras_form.addRow(self.tr("Move to monitor:"), self.monitor_edit)
         self.monitor_edit.setAccessibleName(self.tr("Move to monitor"))
+        self.monitor_warning = self.monitor_edit.addAction(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning),
+            QLineEdit.ActionPosition.TrailingPosition,
+        )
+        self.monitor_warning.setVisible(False)
 
         self.desktop_edit = QLineEdit()
         self.desktop_edit.setPlaceholderText(
@@ -189,11 +198,33 @@ class ApplyEditor(QWidget):
 
     # ── Validation ──────────────────────────────────────────────────────
     def _paint_validation(self, *_: object) -> None:
-        mark_field(self.monitor_edit, self._monitor_error())
+        error = self._monitor_error()
+        mark_field(self.monitor_edit, error)
+        warning = None if error else self._monitor_warning_text()
+        self.monitor_warning.setVisible(warning is not None)
+        if warning is not None:
+            self.monitor_warning.setToolTip(warning)
+            self.monitor_edit.setToolTip(warning)
+            self.monitor_edit.setAccessibleDescription(warning)
         mark_field(self.desktop_edit, self._desktop_error())
 
     def _monitor_error(self) -> str | None:
         return _field_error(parse_monitor, self.monitor_edit, "monitor")
+
+    def _monitor_warning_text(self) -> str | None:
+        """Why the monitor named will not be found now, or None."""
+        monitor = _int_or_text(self.monitor_edit.text())
+        if (
+            self._connected_outputs is None
+            or not isinstance(monitor, str)
+            or monitor in ("primary", "current")
+            or monitor in self._connected_outputs
+        ):
+            return None
+        return self.tr(
+            "No monitor with this name is connected now. You can still save "
+            "it; it takes effect when that monitor is connected."
+        )
 
     def _desktop_error(self) -> str | None:
         return _field_error(parse_desktop, self.desktop_edit, "desktop")

@@ -4,102 +4,107 @@
 <context>
     <name>ApplyEditor</name>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="62"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="66"/>
         <source>Placement</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="66"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="70"/>
         <source>Geometry</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="67"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="71"/>
         <source>Snap preset</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="98"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="102"/>
         <source>Snap preset:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="122"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="126"/>
         <source>Also set</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="126"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="130"/>
         <source>output name, &apos;primary&apos;, &apos;current&apos;, or integer index</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="133"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="142"/>
         <source>integer desktop index, &apos;current&apos;, or &apos;all&apos;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="68"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="72"/>
         <source>Don&apos;t move or resize</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="105"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="109"/>
         <source>The window keeps its size and place; only the settings below apply.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="128"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="132"/>
         <source>Move to monitor:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="129"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="133"/>
         <source>Move to monitor</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="135"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="144"/>
         <source>Move to desktop:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="136"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="145"/>
         <source>Move to desktop</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="140"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="149"/>
         <source>unset</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="141"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="150"/>
         <source>true</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="142"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="151"/>
         <source>false</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="143"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="152"/>
         <source>Maximized:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="144"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="153"/>
         <source>Maximized</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="235"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="225"/>
+        <source>No monitor with this name is connected now. You can still save it; it takes effect when that monitor is connected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="266"/>
         <source>maximized=true cannot be combined with an explicit geometry or snap preset.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/widgets/apply_editor.py" line="250"/>
+        <location filename="../src/perch/ui/widgets/apply_editor.py" line="281"/>
         <source>this has no effect — set at least one of geometry, snap, monitor, desktop, or maximized.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -188,22 +193,22 @@ Your changes were not saved.</source>
 <context>
     <name>EntryEditorDialog</name>
     <message>
-        <location filename="../src/perch/ui/entry_editor.py" line="41"/>
+        <location filename="../src/perch/ui/entry_editor.py" line="42"/>
         <source>Edit entry</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/entry_editor.py" line="41"/>
+        <location filename="../src/perch/ui/entry_editor.py" line="42"/>
         <source>Add entry</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/entry_editor.py" line="45"/>
+        <location filename="../src/perch/ui/entry_editor.py" line="46"/>
         <source>Match</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/entry_editor.py" line="75"/>
+        <location filename="../src/perch/ui/entry_editor.py" line="78"/>
         <source>Invalid entry</source>
         <translation type="unfinished"></translation>
     </message>
@@ -720,47 +725,47 @@ Your changes were not saved.</source>
 <context>
     <name>OverrideEditorDialog</name>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="734"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="741"/>
         <source>Edit override</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="736"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="743"/>
         <source>Add override</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="756"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="764"/>
         <source>Override entries</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="772"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="780"/>
         <source>Add entry</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="773"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="781"/>
         <source>Edit</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="774"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="782"/>
         <source>Delete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="798"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="806"/>
         <source>Add a layout on the Layouts page first.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="802"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="810"/>
         <source>Layout:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="806"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="814"/>
         <source>Override entries:</source>
         <translation type="unfinished"></translation>
     </message>
@@ -866,39 +871,39 @@ Your changes were not saved.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="406"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="410"/>
         <source>Name this profile</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="407"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="411"/>
         <source>Profile name for the monitors connected now:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="417"/>
-        <location filename="../src/perch/ui/pages/profiles.py" line="466"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="421"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="470"/>
         <source>Duplicate name</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="418"/>
-        <location filename="../src/perch/ui/pages/profiles.py" line="467"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="422"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="471"/>
         <source>A profile with that name already exists.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="435"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="439"/>
         <source>Delete profile</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="436"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="440"/>
         <source>Delete this profile?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="574"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="580"/>
         <source>A profile is missing a name. Fill in the Name field or delete the row before saving.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -906,87 +911,87 @@ Your changes were not saved.</source>
 <context>
     <name>RuleEditorDialog</name>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="52"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="53"/>
         <source>Edit rule</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="52"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="53"/>
         <source>Add rule</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="58"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="59"/>
         <source>Optional</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="59"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="60"/>
         <source>Name:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="61"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="62"/>
         <source>Windows it applies to</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="68"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="71"/>
         <source>Only when</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="70"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="73"/>
         <source>Any profile</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="71"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="74"/>
         <source>Profile:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="72"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="75"/>
         <source>Any layout</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="73"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="76"/>
         <source>Layout:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="76"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="79"/>
         <source>Any desktop (or a desktop number, from 0)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="83"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="86"/>
         <source>Only on desktop:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="84"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="87"/>
         <source>Only on desktop</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="151"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="154"/>
         <source>Only on desktop: {error}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="121"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="124"/>
         <source>a desktop number, such as 0 or 1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="123"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="126"/>
         <source>a desktop number cannot be negative</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/rule_editor.py" line="131"/>
+        <location filename="../src/perch/ui/rule_editor.py" line="134"/>
         <source>Invalid rule</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1082,32 +1087,32 @@ Your changes were not saved.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="292"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="293"/>
         <source>Hide rules trace</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="292"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="293"/>
         <source>Show rules trace</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="309"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="310"/>
         <source>{identity} — &quot;{title}&quot;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="323"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="324"/>
         <source>Would apply {action} (dry run)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="347"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="348"/>
         <source>Unnamed rule {number} in the saved file</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="321"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="322"/>
         <source>Not applied: Perch is paused</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1117,52 +1122,52 @@ Your changes were not saved.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="327"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="328"/>
         <source>Apply {action}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="329"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="330"/>
         <source>Last position</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="331"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="332"/>
         <source>Not restored: Perch is paused</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="333"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="334"/>
         <source>Restore last position</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="337"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="338"/>
         <source>Leave alone</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="350"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="351"/>
         <source>Rule: {name}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="352"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="353"/>
         <source>Layout: {name}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="354"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="355"/>
         <source>Never managed (system window)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="355"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="356"/>
         <source>Excluded</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/rules.py" line="356"/>
+        <location filename="../src/perch/ui/pages/rules.py" line="357"/>
         <source>Nothing matched</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1183,71 +1188,71 @@ Your changes were not saved.</source>
 <context>
     <name>WindowsPage</name>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="104"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="113"/>
         <source>No backend attached; the Windows pane is inactive.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="121"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="130"/>
         <source>Managed windows</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="124"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="133"/>
         <source>Live list of windows Perch is tracking. Select a row and use the buttons below to save or forget the remembered geometry for that window&apos;s identity.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="144"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="153"/>
         <source>Windows tracked by the active backend. Pick a preset below and click Apply preset to resize/reposition the selected window. Save as last-seen records the current geometry so Perch restores it on next open.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="156"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="165"/>
         <source>Apply preset</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="161"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="170"/>
         <source>&amp;Preset:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="167"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="176"/>
         <source>Save as last-seen</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="168"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="177"/>
         <source>Forget last-seen</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="327"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="337"/>
         <source>{name} (snap)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="360"/>
-        <location filename="../src/perch/ui/pages/windows.py" line="376"/>
-        <location filename="../src/perch/ui/pages/windows.py" line="385"/>
-        <location filename="../src/perch/ui/pages/windows.py" line="392"/>
-        <location filename="../src/perch/ui/pages/windows.py" line="404"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="370"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="386"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="395"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="402"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="414"/>
         <source>Apply preset failed</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="362"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="372"/>
         <source>Could not read outputs: {err}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="393"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="403"/>
         <source>Preset resolved to an empty placement.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/windows.py" line="406"/>
+        <location filename="../src/perch/ui/pages/windows.py" line="416"/>
         <source>Backend rejected set_geometry: {err}</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1332,22 +1337,22 @@ Your changes were not saved.</source>
 <context>
     <name>parent</name>
     <message>
-        <location filename="../src/perch/ui/pages/shared.py" line="213"/>
+        <location filename="../src/perch/ui/pages/shared.py" line="216"/>
         <source>Move up</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/shared.py" line="214"/>
+        <location filename="../src/perch/ui/pages/shared.py" line="217"/>
         <source>Move down</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/shared.py" line="215"/>
+        <location filename="../src/perch/ui/pages/shared.py" line="218"/>
         <source>Ctrl+Up</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/shared.py" line="216"/>
+        <location filename="../src/perch/ui/pages/shared.py" line="219"/>
         <source>Ctrl+Down</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1410,14 +1415,14 @@ Fix config.toml, or use Settings → Exclusions.</source>
 <context>
     <name>perch.backend</name>
     <message>
-        <location filename="../src/perch/backend/kwin/backend.py" line="370"/>
+        <location filename="../src/perch/backend/kwin/backend.py" line="369"/>
         <source>Perch lost its connection to KWin and could not reconnect: {err}</source>
-        <extracomment>How long we&apos;ll wait for the JS script&apos;s ``ScriptReady`` ping after calling ``run()``. Matches the ceiling used in the M2.5 spike. Default timeout for a single ``execute`` round-trip (query or command). A query that takes longer than this on a non-stressed KWin is almost always a symptom of a dead script rather than a slow one. A script polls again at once after each reply, so no ``PollCommand`` for longer than the heartbeat ceiling plus this margin means its poll chain is broken; the backend then reloads it. How many closed window ids are remembered, so late reports for them are dropped (``window_closed`` is terminal, docs/03 §Event ordering). Releases what a ``_BusSetup`` claimed. Claims Perch&apos;s bus name; tests replace it. The unique bus name of ``org.kde.KWin``&apos;s current owner. Yields ``(old_owner, new_owner)`` each time ``org.kde.KWin`` changes hands.</extracomment>
+        <extracomment>How long we&apos;ll wait for the JS script&apos;s ``ScriptReady`` ping after calling ``run()``. Matches the ceiling used in the M2.5 spike. Default timeout for a single ``execute`` round-trip (query or command). A query that takes longer than this on a non-stressed KWin is almost always a symptom of a dead script rather than a slow one. A script polls again at once after each reply, so no ``PollCommand`` for longer than the heartbeat ceiling plus this margin means its poll chain is broken; the backend then reloads it. How many closed window ids are remembered, so late reports for them are dropped (``window_closed`` is terminal, docs/03 §Event ordering). KWin names the stand-in output it creates while every monitor is off &quot;Placeholder-N&quot;; it is not a monitor, so list_outputs leaves it out. Releases what a ``_BusSetup`` claimed. Claims Perch&apos;s bus name; tests replace it. The unique bus name of ``org.kde.KWin``&apos;s current owner. Yields ``(old_owner, new_owner)`` each time ``org.kde.KWin`` changes hands.</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/backend/kwin/backend.py" line="625"/>
-        <location filename="../src/perch/backend/kwin/backend.py" line="646"/>
+        <location filename="../src/perch/backend/kwin/backend.py" line="626"/>
+        <location filename="../src/perch/backend/kwin/backend.py" line="647"/>
         <source>Hotkey unavailable: {err}</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1433,22 +1438,22 @@ Fix config.toml, or use Settings → Exclusions.</source>
 <context>
     <name>perch.ui.dialog</name>
     <message>
-        <location filename="../src/perch/ui/pages/layouts.py" line="559"/>
+        <location filename="../src/perch/ui/pages/layouts.py" line="567"/>
         <source>Match</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/layouts.py" line="560"/>
+        <location filename="../src/perch/ui/pages/layouts.py" line="568"/>
         <source>Apply</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="697"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="703"/>
         <source>Layout</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/pages/profiles.py" line="698"/>
+        <location filename="../src/perch/ui/pages/profiles.py" line="704"/>
         <source>Entries</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1730,6 +1735,21 @@ Fix config.toml, or use Settings → Exclusions.</source>
     <message>
         <location filename="../src/perch/ui/tray.py" line="462"/>
         <source>Quit Perch</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/pages/windows.py" line="50"/>
+        <source>Centre (50%)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/pages/windows.py" line="51"/>
+        <source>Top half</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/pages/windows.py" line="52"/>
+        <source>Bottom half</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

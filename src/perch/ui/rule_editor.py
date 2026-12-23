@@ -45,6 +45,7 @@ class RuleEditorDialog(QDialog):
         profiles: Sequence[str] = (),
         layouts: Sequence[str] = (),
         user_snaps: tuple[str, ...] = (),
+        connected_outputs: frozenset[str] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -63,7 +64,9 @@ class RuleEditorDialog(QDialog):
         self.match_editor = MatchEditor(parent=self)
         match_layout.addWidget(self.match_editor)
 
-        self.apply_editor = ApplyEditor(user_snaps=user_snaps, parent=self)
+        self.apply_editor = ApplyEditor(
+            user_snaps=user_snaps, connected_outputs=connected_outputs, parent=self
+        )
 
         context_group = QGroupBox(self.tr("Only when"))
         context_form = QFormLayout(context_group)

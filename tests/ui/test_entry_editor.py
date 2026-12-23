@@ -74,3 +74,35 @@ def test_ok_on_a_bad_entry_focuses_the_bad_field(
     qtbot.waitExposed(editor)
     editor._on_accept()
     assert editor.focusWidget() is editor.apply_editor.monitor_edit
+
+
+@pytest.mark.parametrize(
+    ("connected", "monitor", "warned"),
+    [
+        ({"DP-1"}, "DP-5", True),
+        ({"DP-1"}, " DP-1 ", False),
+        ({"DP-1"}, "primary", False),
+        ({"DP-1"}, "current", False),
+        ({"DP-1"}, "7", False),  # an index into a profile, not a name
+        ({"DP-1"}, "", False),
+        ({"DP-1"}, "all", False),  # refused outright: the error shows instead
+        (None, "DP-5", False),  # the monitors could not be read
+    ],
+)
+def test_a_monitor_that_is_not_connected_is_warned_about(
+    qtbot: QtBot, connected: set[str] | None, monitor: str, warned: bool
+) -> None:
+    editor = EntryEditorDialog(
+        connected_outputs=None if connected is None else frozenset(connected)
+    )
+    qtbot.addWidget(editor)
+    editor.match_editor.app_id_edit.setText("code")
+    apply = editor.apply_editor
+    apply.monitor_edit.setText(monitor)
+    assert apply.monitor_warning.isVisible() is warned
+    assert ("connected" in apply.monitor_edit.accessibleDescription()) is warned
+    if warned:
+        assert editor.value().apply.monitor == monitor  # a warning, not an error
+    apply.monitor_edit.setText("primary")
+    assert not apply.monitor_warning.isVisible()
+    assert apply.monitor_edit.accessibleDescription() == ""
