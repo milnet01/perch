@@ -1,7 +1,7 @@
 <!-- ants-spec-format: 1 -->
 # PERC-0092 — Make Perch fully work on GNOME Wayland
 
-**Status:** spec draft (2026-12-23).
+**Status:** accepted (2026-12-23).
 **Kind:** feature.
 **Source:** ROADMAP PERC-0092 (user-decision-2026-10-02, confirmed 2026-12-23).
 
@@ -27,7 +27,8 @@ Facts marked *probed* were measured on 2026-12-23 on a headless GNOME Shell 51 w
 ## 3. Scope decisions (agreed with the user)
 
 - GNOME comes before the other roadmap items — the user, 2026-10-02 and again 2026-12-23.
-- Perch installs the extension itself, on a click, rather than waiting for extensions.gnome.org — Claude's recommendation, awaiting the user's review of this spec.
+- Perch installs the extension itself, on a click, rather than waiting for extensions.gnome.org — the user, 2026-12-23.
+- Turn on from the tray may ask the user to restart Perch (§4.7) — the user, 2026-12-23.
 - Perch reconnects after the screen is unlocked instead of asking to run on the lock screen — Claude. Nothing needs placing while locked, and a lock-screen extension draws extra scrutiny at extensions.gnome.org.
 
 ## 4. Design

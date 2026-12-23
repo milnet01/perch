@@ -4410,20 +4410,15 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: feature.
   Source: user-request-2026-09-19.
 
-- 📋 [PERC-0073] **Give the Sway and GNOME backends real window and output event streams.**
+- 📋 [PERC-0073] **Give the Sway backend real window and output event streams.**
   Split out of PERC-0044, which set can_observe_geometry and
-  can_observe_outputs to False on both because neither backend emits a
-  single observation signal. Sway: subscribe to i3-IPC `window` and
+  can_observe_outputs to False because the backend emits no
+  observation signal. The GNOME half is built in PERC-0092. Subscribe to i3-IPC `window` and
   `output` events on the aio connection and run its main loop as a task,
   emitting window_opened / window_closed / geometry_changed /
-  window_changed and the output signals. GNOME: the Shell extension has to
-  emit window-created / size-changed / position-changed and
-  monitors-changed over D-Bus, and the Python side forward them. Neither
-  can be verified without the matching session (i3ipc is not even in the
-  dev environment), which is why this was not written blind; flip the
-  capabilities back to True only with the stream proved on a live
-  session.
-  **Layman:** Teach Perch to notice windows opening on GNOME and Sway, so it can put them back where they belong.
+  window_changed and the output signals. Flip the capabilities back to True only with the stream proved
+  on a live session (pytest -m sway).
+  **Layman:** Teach Perch to notice windows opening on Sway, so it can put them back where they belong.
   Kind: implement.
   Source: in-session-2026-09-19, split out of PERC-0044.
 
@@ -4878,7 +4873,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: fix.
   Source: user-request-2026-10-02 (Perch dead on the user's login).
 
-- 📋 [PERC-0092] **Make Perch fully work on GNOME Wayland.**
+- 🚧 [PERC-0092] **Make Perch fully work on GNOME Wayland.**
   The user's priority (2026-10-02): next after the Flatpak runtime fix,
   because Perch is for all Linux users. Today GNOME Wayland is a stub
   (README: stub, help wanted): the Mutter backend sees no window or output
@@ -4904,7 +4899,7 @@ Goal: fewer first-run support tickets; the config is safe.
   events, hotkeys, packaging) stays planned and needs a spec.
   Design written 2026-12-23: docs/specs/PERC-0092-gnome-wayland.md
   (events, hotkeys, monitor changes, install on a click). Reviewed twice
-  independently; draft until the user agrees to it.
+  independently; accepted by the user 2026-12-23.
   **Layman:** Perch should work for GNOME users as well as it does for KDE users.
   Kind: feature.
   Source: user-decision-2026-10-02.
