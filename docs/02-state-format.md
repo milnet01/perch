@@ -199,22 +199,21 @@ JSON because:
   "active_profile": "Docked (dual external)",
   "active_layout":  "coding",
   "windows": {
-    "app:firefox::primary": {
-      "identity": { "app_id": "firefox" },
-      "last_seen": "2026-05-01T14:22:03Z",
-      "geometry": { "x": 0,   "y": 0,    "w": 2560, "h": 1440, "monitor": "DP-1",  "desktop": 1 }
+    "app:firefox": {
+      "identity": "app:firefox",
+      "geometry": { "x": 0, "y": 0, "w": 2560, "h": 1440 },
+      "monitor": "DP-1",
+      "desktop": 1,
+      "last_seen": "2026-05-01T14:22:03+00:00"
     },
-    "app:code::title:~/perch": {
-      "identity": { "app_id": "code", "title_regex": "^~/perch" },
-      "last_seen": "2026-05-01T14:22:59Z",
-      "geometry": { "x": 0,   "y": 0,    "w": 1600, "h": 1000, "monitor": "DP-1",  "desktop": 1 }
+    "app:code": {
+      "identity": "app:code",
+      "geometry": { "x": 0, "y": 0, "w": 1600, "h": 1000 },
+      "monitor": "DP-1",
+      "desktop": 1,
+      "last_seen": "2026-05-01T14:22:59+00:00"
     }
-  },
-  "topology_history": [
-    { "key": "eDP-1:1920x1200@0,0",
-      "first_seen": "2026-04-10T08:00:00Z",
-      "last_seen":  "2026-04-30T18:01:00Z" }
-  ]
+  }
 }
 ```
 
@@ -281,7 +280,7 @@ A write the disk accepts only in part raises before step 3, so a truncated file 
 ## Export / import
 
 - **Export**: writes `config.toml` as-is to a user-chosen path. Does *not* include `state.json` — last-seen geometries are machine-local and not worth shipping.
-- **Import**: reads a TOML file, validates its schema, offers a dry-run diff in the UI ("5 rules added, 2 layouts changed, 1 rule conflict"), and on confirmation replaces the current `config.toml` atomically.
+- **Import**: reads a TOML file, validates its schema, shows a unified diff against the current file, and on confirmation replaces the current `config.toml` atomically.
 
 ### Round-trip criterion
 
