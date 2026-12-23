@@ -73,14 +73,5 @@ package() {
     install -Dm644 src/perch/backend/kwin/script/contents/code/main.js \
         "$pkgdir/usr/share/perch/kwin/contents/code/main.js"
 
-    # Compiled translation catalogues (built by the i18n-update script;
-    # contributors run it before tagging). Missing .qm is not fatal — the
-    # app falls back to source strings.
-    if compgen -G "translations/*.qm" > /dev/null; then
-        install -d "$pkgdir/usr/share/perch/translations"
-        install -Dm644 translations/*.qm \
-            -t "$pkgdir/usr/share/perch/translations"
-    fi
-
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

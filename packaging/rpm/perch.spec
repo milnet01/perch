@@ -153,17 +153,6 @@ install -Dm644 src/perch/backend/kwin/script/metadata.json \
 install -Dm644 src/perch/backend/kwin/script/contents/code/main.js \
     %{buildroot}%{_datadir}/perch/kwin/contents/code/main.js
 
-# Translations — compiled .qm files. Contributors run scripts/i18n-update.sh
-# to keep the .ts sources in sync; the build compiles them here.
-if [ -f translations/perch_en.ts ]; then
-    for ts in translations/*.ts; do
-        qm="%{buildroot}%{_datadir}/perch/translations/$(basename "${ts%.ts}").qm"
-        install -d "$(dirname "$qm")"
-        lrelease-qt6 "$ts" -qm "$qm" 2>/dev/null || \
-            pyside6-lrelease "$ts" -qm "$qm" 2>/dev/null || true
-    done
-fi
-
 %check
 appstream-util validate-relax --nonet \
     %{buildroot}%{_metainfodir}/io.github.milnet01.Perch.metainfo.xml
@@ -191,7 +180,6 @@ python3 -c 'import json, sys; json.load(open("%{buildroot}%{_datadir}/perch/kwin
 %dir %{_datadir}/perch/kwin/contents/code
 %{_datadir}/perch/kwin/metadata.json
 %{_datadir}/perch/kwin/contents/code/main.js
-%{_datadir}/perch/translations/
 
 %changelog
 # The RPM %changelog is deliberately empty. Perch's upstream changelog is

@@ -92,11 +92,5 @@ package() {
     install -Dm644 src/perch/backend/kwin/script/contents/code/main.js \
         "$pkgdir/usr/share/perch/kwin/contents/code/main.js"
 
-    if compgen -G "translations/*.qm" > /dev/null; then
-        install -d "$pkgdir/usr/share/perch/translations"
-        install -Dm644 translations/*.qm \
-            -t "$pkgdir/usr/share/perch/translations"
-    fi
-
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

@@ -1,7 +1,8 @@
 """Translation loading.
 
 Translations live at ``translations/perch_<locale>.ts`` in the source tree,
-compiled to ``perch_<locale>.qm`` at install time by ``pyside6-lrelease``.
+compiled to ``perch_<locale>.qm`` by ``pyside6-lrelease``. No package ships
+compiled catalogues yet.
 See ``docs/08-ui.md`` §Localization.
 
 The module-level :class:`QTranslator` instances are **load-bearing**: Qt
