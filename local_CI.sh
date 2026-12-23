@@ -158,6 +158,9 @@ run "docs check (links + drift)" "$PYTHON" tools/docs_check.py
 # pyproject's version, so a hand edit that breaks the lockstep is caught
 # before push rather than at release time.
 run "version lockstep" "$PYTHON" tools/version_lockstep_check.py
+# Mirrors ci.yml's docs job: the packages agree with pyproject on dependency
+# floors and install the same data files.
+run "packaging lockstep" "$PYTHON" tools/packaging_lockstep_check.py
 # Mirrors ci.yml's docs job. `npm ci` is skipped when node_modules is already
 # current, which keeps a repeat run fast.
 eslint_js() {

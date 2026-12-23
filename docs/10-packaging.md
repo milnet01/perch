@@ -359,14 +359,22 @@ The KDE Store build is essentially the Flatpak artefact wrapped for the store's 
 
 ## Shared artefacts
 
-Every channel installs the same four shared-data files:
+Every channel installs the same shared-data files:
 
 1. `/usr/share/applications/io.github.milnet01.Perch.desktop`
 2. `/usr/share/metainfo/io.github.milnet01.Perch.metainfo.xml`
 3. `/usr/share/icons/hicolor/scalable/apps/io.github.milnet01.Perch.svg`
-4. `/usr/share/perch/kwin/...` (the KWin script, staged here; copied to the user's `kwin/scripts/` directory at runtime by the KWin backend on both Flatpak and non-Flatpak installs for uniformity)
+4. `/usr/share/icons/hicolor/symbolic/status/perch-tray*-symbolic.svg` (the tray icons)
+5. `/usr/share/perch/kwin/...` (the KWin script, staged here; copied to the user's `kwin/scripts/` directory at runtime by the KWin backend on both Flatpak and non-Flatpak installs for uniformity)
 
-`data/` in the repo is the canonical source of the first three.
+`data/` in the repo is the canonical source of the first four.
+
+The PKGBUILDs, the RPM spec and the Flatpak manifest each spell out this list,
+and all but the manifest repeat `pyproject.toml`'s dependency floors.
+`tools/packaging_lockstep_check.py` runs in CI and in `local_CI.sh`, and fails
+when one of them disagrees with `pyproject.toml` or `data/`. It compares floors
+only: `pyproject.toml`'s upper bounds stay out of the distro packages, because a
+distribution ships one version of each library.
 
 ## Ubuntu 24.04 LTS — dependency caveats
 
