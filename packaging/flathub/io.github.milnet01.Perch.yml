@@ -101,7 +101,7 @@ modules:
         sha256: b46a99a5e56ea8f027e9315dd0a149f37b72257d56c61d415d6293d43674f43d
 
   # --- PySide6 + Qt -----------------------------------------------------------
-  # The Qt Company's own wheels: abi3, so any python >= 3.10 imports them.
+  # The Qt Company's own wheels: abi3, so any python from 3.10 on imports them.
   # perch's build step trims them to the modules Perch loads
   # (trim-pyside6.sh).
   - name: python3-pyside6-essentials

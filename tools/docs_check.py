@@ -28,6 +28,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,8 +42,8 @@ SCANNED = [
     ROOT / "CODE_OF_CONDUCT.md",
     ROOT / "CHANGELOG.md",
     ROOT / "CLAUDE.md",
-    # Packaging prose a reader follows. The AppImage README carries a
-    # version bump.json rewrites.
+    # Packaging prose a reader follows. bump.json rewrites the version in the
+    # AppImage README.
     ROOT / "packaging/appimage/README.md",
 ]
 
@@ -59,6 +60,10 @@ DRIFT_ONLY = [
 # [text](target) — skip images, which carry the same shape behind a `!`.
 LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*$")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+CODE_SPAN = re.compile(r"(`[^`]*`)")
+INLINE_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+EMPHASIS_UNDERSCORES = re.compile(r"(?<!\w)(_{1,2})(?=\S)(.+?)(?<=\S)\1(?!\w)")
 SKIP_SCHEMES = ("http://", "https://", "mailto:", "ftp://")
 
 
@@ -80,7 +85,9 @@ DRIFT_RULES = (
     ),
     DriftRule(
         name="pre-3.12 Python floor",
-        pattern=re.compile(r"requires-python.*3\.11|python_requires.*3\.11|>= ?3\.11"),
+        pattern=re.compile(
+            r"(?:requires-python.*|python_requires.*|>= ?)\b3\.(?:\d|1[01])(?!\d)"
+        ),
         allowed=frozenset({"docs/coding-standards.md", "docs/contributing-dev-setup.md"}),
         why="Perch floors Python 3.12 (Phase 2.5 research); the two standards "
         "documents state that rule and so must quote the string",
@@ -91,13 +98,19 @@ DRIFT_RULES = (
 def slug(heading: str) -> str:
     """GitHub's heading-to-anchor transform, near enough for a link check.
 
-    Each whitespace character becomes one hyphen; runs are NOT collapsed.
-    ``## v1.0.1 - Get it downloadable`` with an em dash anchors as
-    ``v101--get-it-downloadable``, because the dropped dash leaves two
-    spaces behind. Collapsing them reports a working link as broken.
+    Underscores are part of the anchor, except the pairs that mark emphasis
+    outside a code span. Each whitespace character becomes one hyphen; runs
+    are NOT collapsed. ``## v1.0.1 - Get it downloadable`` with an em dash
+    anchors as ``v101--get-it-downloadable``, because the dropped dash leaves
+    two spaces behind. Collapsing them reports a working link as broken.
     """
-    text = re.sub(r"`|\*|_", "", heading.lower())
-    text = re.sub(r"[^\w\s-]", "", text)
+    text = "".join(
+        part[1:-1]
+        if CODE_SPAN.fullmatch(part)
+        else EMPHASIS_UNDERSCORES.sub(r"\2", INLINE_LINK.sub(r"\1", part))
+        for part in CODE_SPAN.split(heading)
+    )
+    text = re.sub(r"[^\w\s-]", "", text.lower())
     return re.sub(r"\s", "-", text.strip())
 
 
@@ -107,11 +120,26 @@ def anchors(path: Path) -> frozenset[str]:
     # re-slugging it per link made the check scale with the link count.
     if path.suffix != ".md" or not path.is_file():
         return frozenset()
-    found = set()
+    found: set[str] = set()
+    fence = ""
     for line in path.read_text(encoding="utf-8").splitlines():
+        marker = FENCE.match(line)
+        if fence:
+            # Closed by the same character, at least as long, with no text after.
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker:
+            fence = marker[1]
+            continue
         match = HEADING.match(line)
         if match:
-            found.add(slug(match.group(1)))
+            base = anchor = slug(match[1])
+            repeat = 0
+            while anchor in found:  # GitHub numbers a repeated heading
+                repeat += 1
+                anchor = f"{base}-{repeat}"
+            found.add(anchor)
     return frozenset(found)
 
 
@@ -135,7 +163,7 @@ def check_links(findings: list[str]) -> None:
                 if (
                     anchor
                     and resolved.suffix == ".md"
-                    and slug(anchor) not in anchors(resolved)
+                    and unquote(anchor) not in anchors(resolved)
                 ):
                     findings.append(f"{rel}:{number}: anchor not a heading — {target}")
 
@@ -155,8 +183,15 @@ def check_drift(findings: list[str]) -> None:
                     )
 
 
+def check_listed(findings: list[str]) -> None:
+    for doc in (*SCANNED, *DRIFT_ONLY):
+        if not doc.is_file():
+            findings.append(f"{doc.relative_to(ROOT)}: listed for scanning but missing")
+
+
 def main() -> int:
     findings: list[str] = []
+    check_listed(findings)
     check_links(findings)
     check_drift(findings)
     if findings:
