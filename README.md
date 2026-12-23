@@ -144,14 +144,16 @@ Perch is for Linux only today. A Windows edition is on the
 
 ## For developers
 
-Perch is Python 3.12+ with PySide6 (Qt 6). To run from source:
+Perch is Python 3.12+ with PySide6 (Qt 6). Install the
+[system packages Qt needs](docs/contributing-dev-setup.md#requirements) first,
+then:
 
 ```bash
 git clone https://github.com/milnet01/perch.git
 cd perch
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 python -m pip install -e ".[dev]"
-perch --version
+perch              # starts the tray app
 ```
 
 - **Full dev setup, tests, and the pre-push check:**
