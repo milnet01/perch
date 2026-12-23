@@ -20,15 +20,16 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from PySide6.QtCore import QSize  # noqa: E402
-from PySide6.QtGui import QPixmap  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtGui import QPainter, QPixmap  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMenu  # noqa: E402
 
 from perch.core.actions import AbsoluteGeometry, ApplyAction, PresetGeometry  # noqa: E402
 from perch.core.matching import MatchPattern  # noqa: E402
@@ -49,7 +50,7 @@ def _save(pixmap: QPixmap, path: Path) -> None:
 
 
 def render_tray_menu() -> None:
-    """Screenshot of the tray menu with a representative TrayState."""
+    """Screenshot of the tray menu, its Snap submenu open beside it."""
     snap = SnapPreset(
         name="workbench",
         geometry=AbsoluteGeometry(100, 100, 1600, 1000),
@@ -64,22 +65,45 @@ def render_tray_menu() -> None:
     )
     controller = TrayController(state)
     menu = build_tray_menu(state, controller, parent=None)
-    menu.ensurePolished()
-    menu.adjustSize()
-    size = menu.sizeHint()
-    # Force a reasonable minimum so the screenshot is readable on HiDPI.
-    size = QSize(max(size.width(), 280), max(size.height(), 360))
-    menu.resize(size)
-    menu.show()
+    # A larger font keeps the picture readable in an app store; QT_SCALE_FACTOR
+    # clips under the offscreen platform.
+    font = menu.font()
+    font.setPointSize(13)
+    snap_action = next(
+        a for a in menu.actions() if a.text() == "Snap focused window"
+    )
+    snap_menu = next(
+        m for m in menu.findChildren(QMenu) if m.menuAction() is snap_action
+    )
+    for shown in (menu, snap_menu):
+        shown.setFont(font)
+        shown.ensurePolished()
+        shown.resize(shown.sizeHint())
+    menu.setActiveAction(snap_action)
     QApplication.processEvents()
-    pix = menu.grab()
-    _save(pix, OUT / "tray-menu.png")
+    main_pix, snap_pix = menu.grab(), snap_menu.grab()
+    # Offscreen, an open submenu is a separate window that grab() leaves out, so
+    # paint the two side by side, the submenu level with its entry.
+    offset = QPoint(main_pix.width(), menu.actionGeometry(snap_action).top())
+    composite = QPixmap(
+        offset.x() + snap_pix.width(),
+        max(main_pix.height(), offset.y() + snap_pix.height()),
+    )
+    composite.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(composite)
+    painter.drawPixmap(0, 0, main_pix)
+    painter.drawPixmap(offset, snap_pix)
+    painter.end()
+    _save(composite, OUT / "tray-menu.png")
 
 
 def render_rules_editor() -> None:
     """Screenshot of the Rules table with a representative set of rules."""
-    # The dialog normally loads a tomlkit document. For rendering we
-    # hand-build a Config with demo rules and inject a stub document.
+    # The dialog builds its pages from the document it loads, so the demo rules
+    # go into a real one, held in memory.
+    import tomlkit
+
+    from perch.config.edit import add_rule
     from perch.config.schema import Config, GeneralSettings
     from perch.ui.dialog import SECTION_RULES, ConfigDialog
 
@@ -106,15 +130,16 @@ def render_rules_editor() -> None:
             context=Context(profile="docked", layout="coding"),
         ),
     ]
-    config = Config(general=GeneralSettings(), rules=rules)
-
-    class _FakeDoc:
-        """Stand-in for TOMLDocument (no disk I/O in the screenshot path)."""
+    document = tomlkit.document()
+    for rule in rules:
+        add_rule(document, rule)
 
     dialog = ConfigDialog(
-        config,
+        Config(general=GeneralSettings()),
         REPO / "docs" / "screenshots" / "_stub_config.toml",
-        load_document_callback=lambda _path: _FakeDoc(),
+        load_document_callback=lambda _path: document,
+        # What a running Perch supplies; without it dry run is greyed out.
+        rules_trace=SimpleNamespace(dry_run=False, trace=(), trace_listeners=[]),
         save_callback=lambda _path, _doc: None,
     )
     dialog.select_section(SECTION_RULES)
