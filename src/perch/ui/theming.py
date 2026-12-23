@@ -4,7 +4,8 @@ Per ``[general].theme`` (``"auto" | "light" | "dark"`` — see
 :file:`docs/08-ui.md` §Config dialog):
 
 * ``"auto"`` (default) defers to the platform: no palette override, no
-  style override, whatever ``colorScheme()`` reports. Plasma 6 and GNOME
+  style override, except where Qt has no theme for a dark desktop
+  (:func:`_platform_ignores_dark`). Plasma 6 and GNOME
   report Dark or Light rather than Unknown, so reading the scheme and
   forcing a matching palette would replace Breeze and any high-contrast
   scheme the user chose. Leaving it alone is what lets both through.
@@ -28,7 +29,8 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
 from perch.config.schema import Theme
@@ -103,29 +105,71 @@ def resolve_effective_theme(theme: Theme) -> Literal["light", "dark", "system"]:
 #: The style the platform chose, recorded before Perch first forces Fusion,
 #: so a live switch back to ``"auto"`` can hand it back.
 _platform_style: str | None = None
-#: The theme Perch forced ("light" or "dark"), or False while the platform's
-#: own is in use. Re-applying the same one re-styles every open widget for
-#: nothing, so it is skipped.
+#: What Perch forced ("light", "dark", or "auto-dark" for the dark palette
+#: under "auto"), or False while the platform's own is in use. Re-applying
+#: the same one re-styles every open widget for nothing, so it is skipped.
 _overridden: str | bool = False
+#: The setting last applied, for when the desktop switches.
+_theme: Theme = "auto"
+#: Whether the desktop's switches are being followed.
+_following = False
+
+
+def _desktop_is_dark() -> bool:
+    return QGuiApplication.styleHints().colorScheme() is Qt.ColorScheme.Dark
+
+
+def _platform_ignores_dark(app: QApplication) -> bool:
+    """Whether Qt knows the desktop is dark but draws it light.
+
+    So on GNOME, for which Qt has no theme of its own and falls back to
+    plain Fusion. A platform style, or a palette already dark, is the
+    desktop's own and is left alone.
+    """
+    return (
+        _desktop_is_dark()
+        and app.style().name().lower() == "fusion"
+        and app.palette().color(QPalette.ColorRole.Window).lightness() > 127
+    )
+
+
+def _on_desktop_switched() -> None:
+    app = QApplication.instance()
+    if _theme == "auto" and isinstance(app, QApplication):
+        apply_theme(app, "auto")
+
+
+def _follow_desktop() -> None:
+    global _following
+    if not _following:
+        QGuiApplication.styleHints().colorSchemeChanged.connect(
+            lambda _scheme: _on_desktop_switched()
+        )
+        _following = True
 
 
 def apply_theme(app: QApplication, theme: Theme) -> None:
     """Apply ``theme`` to ``app``'s palette and style.
 
     * ``"auto"`` → leave the platform alone; if an earlier call forced a
-      theme, restore the platform style and palette.
+      theme, restore the platform style and palette. On a dark desktop Qt
+      draws light, the dark palette. Follows the desktop's later switches.
     * ``"light"`` / ``"dark"`` → Fusion + matching palette.
 
     Fusion is chosen because it looks identical everywhere, so a user's
     explicit ``theme = "dark"`` produces the same dialog on KDE, GNOME
     and Xfce — the whole point of the override.
     """
-    global _platform_style, _overridden
+    global _platform_style, _overridden, _theme
+    _theme = theme
+    _follow_desktop()
     if _platform_style is None:
         _platform_style = app.style().name()
 
     effective = resolve_effective_theme(theme)
     if effective == "system":
+        if _overridden == "auto-dark" and _desktop_is_dark():
+            return
         if _overridden:
             platform = QStyleFactory.create(_platform_style)
             if platform is not None:
@@ -134,6 +178,10 @@ def apply_theme(app: QApplication, theme: Theme) -> None:
             app.setPalette(QPalette())
             _overridden = False
             log.debug("apply_theme: restored platform style %s", _platform_style)
+        if _platform_ignores_dark(app):
+            app.setPalette(_dark_palette())
+            _overridden = "auto-dark"
+            log.debug("apply_theme: dark palette for a dark desktop")
         return
 
     if effective == _overridden:

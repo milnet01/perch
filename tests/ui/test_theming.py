@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QPalette
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication
 
 from perch.ui import theming
@@ -40,6 +40,7 @@ def _restore_theme(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     style, palette = app.style().name(), QPalette(app.palette())
     monkeypatch.setattr(theming, "_platform_style", None)
     monkeypatch.setattr(theming, "_overridden", False)
+    monkeypatch.setattr(theming, "_theme", "auto")
     yield
     app.setStyle(style)
     app.setPalette(palette)
@@ -150,6 +151,8 @@ def test_apply_theme_auto_with_dark_scheme_leaves_platform_alone(
     hints = QGuiApplication.styleHints()
     monkeypatch.setattr(hints, "colorScheme", lambda: Qt.ColorScheme.Dark)
     style_before = app.style().name()
+    # A dark platform palette, as Breeze or a high-contrast theme gives.
+    app.setPalette(QPalette(QColor(20, 30, 20)))
     original = QPalette(app.palette())
     apply_theme(app, "auto")
     assert app.style().name() == style_before
@@ -184,3 +187,75 @@ def test_apply_theme_sets_fusion_style(qtbot: QtBot) -> None:
     app = _app()
     apply_theme(app, "dark")
     assert app.style().objectName().lower() == "fusion"
+
+
+# ── PERC-0009: a dark desktop Qt has no theme for ──────────────────────
+
+
+def _window_is_dark() -> bool:
+    return _app().palette().color(QPalette.ColorRole.Window).lightness() < 128
+
+
+def test_auto_follows_a_desktop_qt_only_reports_as_dark(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On GNOME Qt says the desktop is dark and still hands out its plain
+    light palette, at startup and when the user switches."""
+    del qtbot
+    app = _app()
+    app.setStyle("Fusion")
+    app.setPalette(QPalette())
+    assert not _window_is_dark()
+    dark = [True]
+    monkeypatch.setattr(theming, "_desktop_is_dark", lambda: dark[0])
+    apply_theme(app, "auto")
+    assert _window_is_dark()
+    changed = QGuiApplication.styleHints().colorSchemeChanged
+    dark[0] = False
+    changed.emit(Qt.ColorScheme.Light)
+    assert not _window_is_dark()
+    dark[0] = True
+    changed.emit(Qt.ColorScheme.Dark)
+    assert _window_is_dark()
+
+
+def test_auto_keeps_the_style_of_a_desktop_that_has_one(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A style of the platform's own, like Breeze, brings its own colours."""
+    del qtbot
+    app = _app()
+    app.setStyle("Windows")
+    app.setPalette(QPalette())
+    monkeypatch.setattr(theming, "_desktop_is_dark", lambda: True)
+    apply_theme(app, "auto")
+    assert app.style().name().lower() == "windows"
+    assert not _window_is_dark()
+
+
+def test_a_chosen_theme_ignores_the_desktop_switching(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del qtbot
+    monkeypatch.setattr(theming, "_desktop_is_dark", lambda: True)
+    apply_theme(_app(), "light")
+    QGuiApplication.styleHints().colorSchemeChanged.emit(Qt.ColorScheme.Dark)
+    assert not _window_is_dark()
+
+
+def test_saving_again_on_a_dark_desktop_does_not_restyle(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PERC-0140, for the dark palette "auto" chose."""
+    del qtbot
+    app = _app()
+    app.setStyle("Fusion")
+    app.setPalette(QPalette())
+    monkeypatch.setattr(theming, "_desktop_is_dark", lambda: True)
+    apply_theme(app, "auto")
+    calls: list[object] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "setStyle", calls.append)
+        patch.setattr(app, "setPalette", calls.append)
+        apply_theme(app, "auto")
+    assert calls == []

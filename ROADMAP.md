@@ -3125,9 +3125,17 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: feature.
   Source: docs/11-roadmap.md Post-v1 ideas (migrated 2026-08-26).
 
-- 📋 [PERC-0009] **Runtime theme-change propagation.**
+- ✅ [PERC-0009] **Runtime theme-change propagation.**
   Global re-apply without a restart. Referenced from `docs/08-ui.md`
   § Interaction. [S]
+  Settings already applied a changed theme at once, and Plasma's own
+  colours follow by themselves. Built: with Auto on a dark GNOME, which
+  Qt draws light, Perch uses its dark palette and follows later
+  switches. Measured on headless GNOME 51 from the Flatpak: right at
+  startup and on both switches. Unpackaged Perch missed a dark desktop
+  at startup there, because Qt first reported it as light, and was right
+  after the next switch; whether that happens on a real login is not
+  known.
   **Layman:** Switch your desktop theme and Perch follows immediately instead of after a restart.
   Kind: enhancement.
   Source: docs/11-roadmap.md Post-v1 ideas (migrated 2026-08-26).

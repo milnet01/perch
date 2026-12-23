@@ -32,6 +32,10 @@ Sections under each release are populated on a best-effort basis — empty secti
   When the desktop refused to move a window, Perch could skip every
   window after it, or stop while starting.
 
+- **On a dark GNOME, Perch is dark too** (PERC-0009)
+  With the theme on Auto its windows stayed light. They now also follow
+  when you switch the desktop between light and dark.
+
 - **Perch's windows show Perch's icon** (PERC-0255)
   GNOME showed a generic one.
 
