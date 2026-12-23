@@ -242,7 +242,7 @@ All errors carry a short human-readable message in `args[0]`. Backends must not 
 
 Each backend fills in `capabilities` to record what it can do. Its design doc, or its `STATUS.md` for a stub, says why each bit is set.
 
-The core does not read `capabilities`, and no UI feature is hidden or greyed out on one. The core calls the method it needs and handles `BackendUnsupported` at that call. The action is logged at WARNING and skipped, except that a refused maximise falls back to the target monitor's work area ([02-state-format.md](02-state-format.md) §Apply actions).
+Outside the backends, Perch reads one capability: with `can_register_hotkeys` false the core registers no hotkeys and the Hotkeys page greys its rows ([08-ui.md](08-ui.md) §Hotkeys). For everything else the core calls the method it needs and handles `BackendUnsupported` at that call. The action is logged at WARNING and skipped, except that a refused maximise falls back to the target monitor's work area ([02-state-format.md](02-state-format.md) §Apply actions).
 
 ## Identity helpers
 
@@ -280,7 +280,7 @@ The selection can be overridden:
 
 `perch.backend.mock.MockBackend` implements the full interface in memory:
 
-- Has pre-seeded windows and outputs.
+- Starts with no windows or outputs; the test driver adds them.
 - Emits events when the test driver pokes them.
 - Records every command call for assertions.
 - Declares full capabilities by default; tests can flip flags off to exercise degraded paths.

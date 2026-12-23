@@ -29,7 +29,7 @@ Confirmed in Phase 2.5 research:
 - `QSocketNotifier` is level-triggered on POSIX — correct for the X socket.
 - **One readable wakeup can cover multiple queued events.** Always drain with `while d.pending_events(): handle(d.next_event())`.
 - **Call `d.flush()` after sending requests** from non-event contexts (outbound geometry writes, property reads). `python-xlib` buffers writes; without the flush, requests sit in userspace.
-- **Never call `d.sync()` on the main thread.** It's a round-trip that blocks until the server replies. `d.flush()` is non-blocking and is what we want.
+- **Never call `d.sync()` on the main thread.** It's a round-trip that blocks until the server replies. `d.flush()` is non-blocking and is what we want. One exception: grabbing a hotkey syncs, because a `BadAccess` refusal must arrive before Perch reports the key as registered.
 - **Never call `d.next_event()` without `pending_events()` first.** It blocks the Qt thread.
 - **Events can arrive during a reply wait.** While `python-xlib` waits for a reply it moves any event it reads into its own queue, so the socket is empty and `QSocketNotifier` never fires for it. Every public backend method that talks to the server therefore checks `pending_events()` when it returns and, if anything is queued, schedules a drain on the next turn of the Qt loop.
 

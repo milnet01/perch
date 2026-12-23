@@ -93,6 +93,24 @@ Why long-poll, not tight polling:
 
 For bulk operations (apply a whole layout), Python emits a single command with a `batch: [...]` array and the script runs all sub-ops in one tick, landing in the same compositor frame.
 
+**Commands.** A command is `{"seq": …, "op": …}` plus the arguments below, or `{"seq": …, "batch": […]}` whose entries are commands without a `seq`. `src/perch/backend/kwin/protocol.py` builds them and `runOne` in `main.js` runs them.
+
+| `op` | Arguments | Result, besides `ok` |
+|---|---|---|
+| `setFrameGeometry` | `id, x, y, w, h`, optional `output` | — |
+| `setDesktop` | `id, desktop` (0-based, `-1` = all desktops) | — |
+| `setMaximizeMode` | `id, vertical, horizontal` | — |
+| `setFullScreen`, `setMinimized` | `id, value` | — |
+| `closeWindow` | `id` | — |
+| `queryWindows` | — | `windows`: a snapshot of each normal window |
+| `queryWindow` | `id` | `window` |
+| `queryActiveWindow` | — | `window`, or `null` when no normal window has the focus |
+| `queryOutputs` | — | `outputs`: `name, x, y, w, h, scale, refresh_mhz` of each |
+| `queryCurrentDesktop` | — | `desktop` (0-based) |
+| `queryDesktopCount` | — | `count` |
+
+A failed command answers `{"ok": false, "error": …}`, with kinds such as `unknown_window`, `unknown_output` and `unknown_desktop`. A batch runs every entry even after one fails, and answers `batch` with each entry's result; its `ok` is true only if all of them succeeded.
+
 **JSON strings end-to-end, not typed D-Bus arguments.** `callDBus` in KWin's JS sandbox has a known footgun (KWin bug 486024): variadic args go through Qt's best-guess type coercion, which breaks for numeric D-Bus signatures (`i`, `u` vs. JS's unified `double`). Perch sidesteps this by making every argument to `WindowAdded` / `PollCommand` / `CommandDone` etc. a **string** (JSON-encoded payload, decoded on the Python side). Adds a few μs per call — negligible — and makes the script robust against KWin marshalling quirks.
 
 **What the sandbox has.** Probed on `kwin_wayland --virtual` (Plasma 6) on 2026-09-19: there is no `setTimeout`, `setInterval` or `Qt`. `QTimer` is constructible, and its signal is `timeout` — `triggered` is undefined, so connecting to it throws and kills the handler. `workspace.sendClientToScreen` exists and `sendClientToOutput` does not. `main.js`'s `singleShot()` helper is the one timer idiom. `eslint.config.js` encodes this list as the script's globals, so `npm run lint` (and both gates) reject a browser API here. `tests/backend/kwin/test_live_kwin.py` moves a real window on the virtual KWin and waits for `WindowGeometryChanged`, the event the `triggered` bug had silenced.
@@ -192,8 +210,9 @@ Only the *source* differs:
   (tests use this; end users shouldn't).
 
 The mirror is handled by :func:`perch.backend.kwin.install.ensure_installed`.
-It's idempotent when the on-disk version already matches the bundled
-version, and will tear down / rewrite a stale install otherwise.
+It skips the copy when the installed version and a digest of the files both
+match the bundled script, and rewrites the install otherwise. It refuses to
+replace a non-empty directory that is not a Perch script.
 
 The script is **versioned** (in `metadata.json` `KPlugin.Version` — see
 :data:`perch.backend.kwin.BUNDLED_SCRIPT_VERSION`) and **pinned** by the
@@ -339,7 +358,7 @@ If/when Plasma 5 support is added (post-v1), it ships as a *second* bundled scri
 - **Window with no `app_id`** (some Java / Electron apps early in startup): the script withholds `WindowAdded`, checking every `WM_CLASS_POLL_MS`, and sends it as soon as `app_id` is non-empty; after `WM_CLASS_RETRY_MS` it sends `app_id=""` and the core uses title-based identity.
 - **XWayland clients** are reported by KWin alongside native Wayland windows. They have both `resourceName` and `resourceClass` set (measured 2026-12-22 on a virtual KWin).
 - **Per-output scaling**: KWin reports logical coordinates; Perch stores them as-is.
-- **Decorations**: the script's `frameGeometry` values include server-side decorations. Numbers are directly comparable to what the X11 backend produces *after* `_NET_FRAME_EXTENTS` subtraction — documented so cross-session-type continuity works.
+- **Decorations**: the script's `frameGeometry` values include server-side decorations. The X11 backend reports the same outer frame ([04-backend-x11.md](04-backend-x11.md) §Reading geometry), so positions saved in one session type fit the other.
 - **API break on 6.x.y minor releases**: KWin scripting has no formal stability promise. Each point release should be smoke-tested. See [11-roadmap.md](11-roadmap.md) risks list.
 
 ## Testing strategy
