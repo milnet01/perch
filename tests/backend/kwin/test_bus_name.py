@@ -43,6 +43,21 @@ def test_the_default_bus_is_put_back(private_bus: str) -> None:
     assert bus_tls.bus is before
 
 
+def test_the_private_bus_can_start_no_service(private_bus: str) -> None:
+    """PERC-0237: each live KWin run left xdg-desktop-portal and ksecretd
+    running, started by the private bus and never stopped."""
+    from sdbus import sd_bus_open_user, set_default_bus
+    from sdbus_async.dbus_daemon import FreedesktopDbus
+
+    del private_bus
+
+    async def startable() -> list[str]:
+        set_default_bus(sd_bus_open_user())
+        return await FreedesktopDbus().list_activatable_names()
+
+    assert asyncio.run(startable()) == ["org.freedesktop.DBus"]
+
+
 def test_a_name_held_by_another_process_is_not_treated_as_ours(
     private_bus: str,
 ) -> None:

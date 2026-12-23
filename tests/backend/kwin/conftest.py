@@ -5,7 +5,8 @@ tests run against a real KWin scripting API without touching the user's
 session. The private Wayland socket name includes the PID to avoid
 collisions with concurrent runs. KWin and the backend share a temporary
 ``XDG_DATA_HOME``, so Perch's script is installed there and never into the
-developer's own ``~/.local/share/kwin/scripts``.
+developer's own ``~/.local/share/kwin/scripts``. KWin's config, state and
+cache are temporary too: it saves its shortcuts and screen setup on its own.
 
 Tests marked with ``@pytest.mark.kwin`` use these fixtures and skip
 automatically when ``dbus-daemon`` / ``kwin_wayland`` are not on PATH, or
@@ -22,6 +23,7 @@ import select
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -40,14 +42,41 @@ def _have_tools() -> bool:
     )
 
 
+#: A session bus that can start no service: it names no service folder. The
+#: stock session config starts xdg-desktop-portal and ksecretd for KWin, and
+#: those outlive the daemon, holding pytest's output open.
+_BUS_CONFIG = """\
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow receive_sender="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+
 def _start_dbus_daemon() -> tuple[subprocess.Popen[bytes], str]:
     """Launch a private session-bus daemon; return (process, address)."""
+    with tempfile.NamedTemporaryFile("w", suffix=".conf") as config:
+        config.write(_BUS_CONFIG)
+        config.flush()
+        # The daemon has read the file by the time it prints its address.
+        return _launch_dbus_daemon(config.name)
+
+
+def _launch_dbus_daemon(config: str) -> tuple[subprocess.Popen[bytes], str]:
     rfd, wfd = os.pipe()
     try:
         proc = subprocess.Popen(
             [
                 "dbus-daemon",
-                "--session",
+                f"--config-file={config}",
                 "--nofork",
                 f"--print-address={wfd}",
             ],
@@ -134,7 +163,9 @@ def kwin_data_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def virtual_kwin_session(kwin_data_home: Path) -> Iterator[str]:
+def virtual_kwin_session(
+    kwin_data_home: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[str]:
     """A private ``DBUS_SESSION_BUS_ADDRESS`` with a live virtual KWin.
 
     Module-scoped because spinning up kwin_wayland is slow (~1 s) and
@@ -153,8 +184,9 @@ def virtual_kwin_session(kwin_data_home: Path) -> Iterator[str]:
         "DBUS_SESSION_BUS_ADDRESS": address,
         # KWin resolves installed script packages from here.
         "XDG_DATA_HOME": str(kwin_data_home),
-        # Suppress xdg-desktop-portal activation chatter on the private bus.
-        "GNOME_DESKTOP_SESSION_ID": "kwin-virtual-test",
+        "XDG_CONFIG_HOME": str(tmp_path_factory.mktemp("kwin-config-home")),
+        "XDG_STATE_HOME": str(tmp_path_factory.mktemp("kwin-state-home")),
+        "XDG_CACHE_HOME": str(tmp_path_factory.mktemp("kwin-cache-home")),
     }
     kwin_proc = subprocess.Popen(
         [
