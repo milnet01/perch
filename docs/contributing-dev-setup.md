@@ -7,13 +7,28 @@ How to get a working Perch dev environment and run the checks CI runs.
 - **Python `>=3.12`** (see [`docs/01-architecture.md`](01-architecture.md) §Dependencies). 3.12, 3.13, and 3.14 are all supported; CI runs the full matrix.
 - A Linux session. Perch is Linux-only by design.
 - `git`, a POSIX shell.
-- System packages for a Qt runtime. On openSUSE Tumbleweed:
+- System packages for a Qt runtime.
+
+  openSUSE Tumbleweed:
   ```sh
   sudo zypper install libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
-      libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
-      libxcb-xinerama0 libxcb-xkb1 libEGL libGL libdbus-1-3
+      libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+      libxcb-shape0 libxcb-xkb1 Mesa-libEGL1 Mesa-libGL1 libdbus-1-3 \
+      fontconfig libgthread-2_0-0 krb5
   ```
-  Equivalent lists for Fedora / Debian live in `.github/workflows/ci.yml`.
+  Fedora:
+  ```sh
+  sudo dnf install libxkbcommon-x11 xcb-util-cursor xcb-util-image \
+      xcb-util-keysyms xcb-util-renderutil xcb-util-wm libglvnd-egl \
+      libglvnd-glx dbus-libs fontconfig freetype
+  ```
+  Debian 13 or Ubuntu 24.04 (`python3-venv` is for the next section):
+  ```sh
+  sudo apt install python3-venv libxkbcommon-x11-0 libxcb-cursor0 \
+      libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+      libxcb-render-util0 libxcb-shape0 libxcb-xkb1 libegl1 libgl1 \
+      libdbus-1-3 libfontconfig1 libglib2.0-0 libgssapi-krb5-2
+  ```
 - `xvfb` if you want to run the full test suite without a real X server.
 
 ## Clone + editable install
@@ -21,7 +36,7 @@ How to get a working Perch dev environment and run the checks CI runs.
 ```sh
 git clone https://github.com/milnet01/perch.git
 cd perch
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
@@ -35,6 +50,7 @@ The editable install gives you `perch` as a console script driven by `src/perch/
 perch --version          # prints: perch <version>
 perch --check-config                 # loads (or seeds) ~/.config/perch/config.toml and exits
 PERCH_DEBUG=1 perch --check-config   # same, with DEBUG-level logging
+perch                                # starts the tray app
 ```
 
 Fresh-environment behaviour (no existing config) is that `perch --check-config` writes a default `config.toml` into `$XDG_CONFIG_HOME/perch/` and exits `0`. A malformed `config.toml` with no `config.toml.bak` makes it exit non-zero, with a pinpoint error in `$XDG_STATE_HOME/perch/perch.log` and on stderr. Plain `perch` starts on built-in defaults instead and opens Settings with the error.
@@ -89,12 +105,11 @@ global is on its list.
 
 ### Documentation-only pushes
 
-`./local_CI.sh --docs` runs the docs job alone: the version and
-packaging lockstep checks, ESLint, and `tools/docs_check.py`, which
+`./local_CI.sh --docs` runs the docs job alone: `tools/docs_check.py`, which
 verifies every relative link in the docs set resolves and that no retired or
-forbidden string has crept outside the documents that record it. It is
-stdlib-only and finishes in well under a second, against roughly half a minute
-for the full gate.
+forbidden string has crept outside the documents that record it;
+the version and packaging lockstep checks; and ESLint, which may run `npm ci`
+first.
 
 The pre-push hook selects it on its own. Two `git config` keys, set per clone,
 tell it how:
@@ -146,4 +161,4 @@ Summarised from [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`CLAUDE.md`](../CLA
 2. **No debt of any kind** — no `TODO`/`FIXME` without a linked issue, no stubs-that-pretend, no silent workarounds, no suppressed type or lint warnings without an inline reason.
 3. **Milestones are discrete.** Exit criteria are defined in [`docs/11-roadmap.md`](11-roadmap.md); a milestone is done only when they all pass in CI.
 4. **Python floor is 3.12.** No `requires-python = ">=3.11"` strays, and no `from __future__` import that 3.12 no longer needs — with the deliberate exception of `from __future__ import annotations`, which is still opt-in and is the one Perch modules do use (see [`coding-standards.md`](coding-standards.md)).
-5. Forbidden imports (retired libraries and invariants locked in Phase 2 / 2.5 — see [`docs/11-roadmap.md`](11-roadmap.md)): `dbus_next`, `ewmh`, `asyncqt`, `tomli_w`, `PySide6.QtAsyncio`. `asyncio.get_event_loop()` and `asyncio.ensure_future()` from a Qt slot are also forbidden; use `get_running_loop()` or `@qasync.asyncSlot` instead.
+5. Forbidden imports (retired libraries and invariants locked in Phase 2 / 2.5 — see [`docs/11-roadmap.md`](11-roadmap.md)): `dbus_next`, `ewmh`, `asyncqt`, `tomli_w`, `PySide6.QtAsyncio`. `asyncio.get_event_loop()` and `asyncio.ensure_future()` from a Qt slot are also forbidden; use `get_running_loop()`, and `qasync.asyncSlot` or `perch.tasks.spawn`, instead.

@@ -48,6 +48,10 @@ Linux system from about 2022 or later, such as Ubuntu 22.04 or Debian 12.
    ./Perch-2.1.0-x86_64.AppImage
    ```
 
+**It says "Cannot mount AppImage"?** Your system lacks FUSE, which an AppImage
+uses to open itself. Install your distribution's `fuse3` package, or add
+`--appimage-extract-and-run` to the command.
+
 Right-click the tray icon for the menu. To start Perch when you log in, choose
 **Configure Perch…** and tick **Start Perch at login** on the General page.
 
@@ -62,7 +66,9 @@ With the packages below, the command is `perch --settings`.
 
 ### openSUSE and Fedora: install the package
 
-This version updates along with the rest of your system.
+This version updates along with the rest of your system. The packages are built
+from [`packaging/rpm/`](packaging/rpm/README.md) on the openSUSE Build Service,
+in the project `home:milnet:perch`.
 
 **openSUSE Tumbleweed**
 
@@ -84,7 +90,8 @@ That is expected.
 
 ### Flatpak
 
-Perch is not on Flathub. Download `io.github.milnet01.Perch.flatpak` from the
+This also needs a 64-bit Intel or AMD computer. Perch is not on Flathub.
+Download `io.github.milnet01.Perch.flatpak` from the
 [**Releases page**](https://github.com/milnet01/perch/releases/latest), then:
 
 ```bash
@@ -92,7 +99,8 @@ flatpak install --user io.github.milnet01.Perch.flatpak
 flatpak run io.github.milnet01.Perch
 ```
 
-A Flatpak installed from a file does not update itself. To update, install the
+Flatpak fetches the shared runtime Perch needs from Flathub by itself. A Flatpak
+installed from a file does not update itself. To update, install the
 next release's file over it.
 
 A package for Arch Linux (AUR) is planned.
@@ -144,14 +152,16 @@ Perch is for Linux only today. A Windows edition is on the
 
 ## For developers
 
-Perch is Python 3.12+ with PySide6 (Qt 6). To run from source:
+Perch is Python 3.12+ with PySide6 (Qt 6). Install the
+[system packages Qt needs](docs/contributing-dev-setup.md#requirements) first,
+then:
 
 ```bash
 git clone https://github.com/milnet01/perch.git
 cd perch
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 python -m pip install -e ".[dev]"
-perch --version
+perch              # starts the tray app
 ```
 
 - **Full dev setup, tests, and the pre-push check:**

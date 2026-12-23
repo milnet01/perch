@@ -135,7 +135,8 @@ Outside an AppImage the variable is unset and both are no-ops.
 **Runtime stub.** `build.sh` fetches the AppImage `runtime-x86_64` from a tagged
 `type2-runtime` release on GitHub and checks it against a sha256 pinned beside
 the tag; a mismatch stops the build. `PERCH_APPIMAGE_RUNTIME=/path` uses a local
-copy instead, unchecked, when that download is unreachable. CI (GitHub Actions) is the intended release
+copy instead, unchecked, when that download is unreachable. CI (GitHub Actions)
+is the intended release
 build — the fetch is reliable there.
 
 ## Flatpak

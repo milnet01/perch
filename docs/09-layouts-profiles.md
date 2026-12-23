@@ -93,7 +93,7 @@ The **topology key** is a canonical string describing the currently connected ou
 <output>:<w>x<h>@<x>,<y>[;<output>:<w>x<h>@<x>,<y>][;...]
 ```
 
-Segments are sorted alphabetically by output name. Example:
+Segments are sorted as whole strings, so `DP-1-1:…` comes before `DP-1:…`. Example:
 
 ```
 DP-1:2560x1440@0,0;HDMI-1:1920x1080@2560,360
@@ -119,7 +119,7 @@ On every `output_added` / `output_removed` / `output_changed` event (debounced 3
 
 1. Recompute the topology key.
 2. If it matches an existing profile, activate it: `state.active_profile = "<name>"`. If the profile declares a `default_layout`, apply that layout too — the config loader rejects a `default_layout` that names no declared layout, so the name always resolves. A profile declaring none leaves the current layout in force: step 3 keeps layouts working without a named profile, so a topology change must not silently drop one the user activated by hand.
-3. If no profile matches, activate the implicit *unnamed* profile — "running without a named profile." Last-seen restore and rules still work; layouts still work. The tray just shows *"Perch — unknown topology"*.
+3. If no profile matches, activate the implicit *unnamed* profile — "running without a named profile." Last-seen restore and rules still work; layouts still work. The tray shows *idle* in place of a profile name.
 4. Either way, re-evaluate rules for all currently-open windows (their `context.profile` may now match or stop matching).
 
 ### Creating a profile

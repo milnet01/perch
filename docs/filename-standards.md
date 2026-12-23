@@ -16,7 +16,8 @@ Two kinds of document, distinguished by filename:
   `dependency-policy.md`, `contributing-dev-setup.md`, `coding-standards.md`,
   `filename-standards.md`. Use this for cross-cutting policy that isn't part of
   the numbered design narrative.
-- Asset subdirs are plain lowercase: `docs/screenshots/`, `docs/testing/`.
+
+Subfolders are plain lowercase: `docs/screenshots/`, `docs/testing/`.
 
 ## Python source (`src/perch/`)
 

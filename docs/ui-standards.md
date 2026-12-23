@@ -48,10 +48,13 @@ detectors for several of them.
 
 ## Async in the UI
 
-- Long or awaitable work runs through **`qasync.asyncSlot`**, never a blocking
-  call on the Qt thread. The dialog's apply-preset path wraps its coroutine as
-  `slot = qasync.asyncSlot()(_apply); slot()`; the reducer binds backend
-  signals via `qasync.asyncSlot(object)(self._on_window_opened)`.
+- Long or awaitable work runs as a task, never as a blocking call on the Qt
+  thread. A signal wired to an async handler goes through
+  **`qasync.asyncSlot`**, as the reducer's
+  `qasync.asyncSlot(object)(self._on_window_opened)` does. A sync slot that
+  starts a coroutine uses `spawn` (`src/perch/tasks.py`), as the tray's intents
+  do. A dialog page that calls `loop.create_task` itself must hold the task, or
+  asyncio may collect it mid-run.
 - **Never block the event loop** — no synchronous D-Bus round-trips, no
   `time.sleep`, no long CPU loops in a slot. (The one deliberate exception is
   `sni_probe.py`, which uses `sdbus_block` *because it runs before the qasync

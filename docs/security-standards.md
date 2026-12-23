@@ -59,12 +59,10 @@ describes the actual code as it ships; aspirational items are labelled as such.
   takes the text already read rather than re-reading the file, so a file that
   changes between the check and the write cannot be written unvalidated.
 - **No secrets stored.** Perch persists window identities, geometries, rules, and
-  layouts — no passwords, tokens, or credentials. No file is written more
-  permissive than `0644`; the exact mode is umask-masked (so `0644` under the
-  usual `umask 022`, tighter under a stricter umask). This is intentional and
-  safe because nothing sensitive is stored. If you ever add a secret-bearing
-  field, that assumption — and every write path's permissions — must be
-  revisited.
+  layouts — no passwords, tokens, or credentials. `config.toml` and
+  `state.json` are created `0600`. The autostart entry is `0644`; the log
+  and an exported config follow the umask. If you ever add a secret-bearing
+  field, revisit every write path, the export included.
 - **Window titles are treated as sensitive.** The log file omits window titles
   (they often leak paths, URLs, chat counterparties), and there is no switch
   that puts them back: `logging_privacy` redacts unconditionally, and
@@ -132,10 +130,12 @@ behalf.
 
 ## Supply chain and artifact integrity
 
-- **AppImage bundles pinned deps.** The AppImage build freezes the exact built
-  wheel into a `requirements.txt` recipe and installs from it in a container
-  (`packaging/appimage/build.sh`), so the bundled dependency set is reproducible
-  for a given build rather than floating.
+- **The AppImage's dependencies are not pinned.** `packaging/appimage/build.sh`
+  installs the wheel it has just built, and pip, on the build host, picks the
+  newest dependency versions `pyproject.toml` allows. Two builds of one Perch
+  version can therefore differ. The container supplies only system libraries.
+- **The Flatpak's sources are pinned** by sha256 or commit, and its build has no
+  network ([10-packaging.md](10-packaging.md) §Flatpak).
 - **SHA256SUMS on releases.** Source tarballs from GitHub are SHA256-summed and
   the sums are published in the release notes — verify a download against them
   before running it ([10-packaging.md](10-packaging.md) §Signed binaries /

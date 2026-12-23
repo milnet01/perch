@@ -52,8 +52,9 @@ coroutine via `asyncio.run(..., loop_factory=QEventLoop)` (imported there as
   `asyncio.get_event_loop()`. Schedule with `loop.create_task(...)` /
   `asyncio.create_task(...)` from inside a coroutine.
 - Wire Qt signals to async handlers through **`qasync.asyncSlot(...)`** (see
-  `core/reducer.py::bind_signals`), never `asyncio.ensure_future()` from a
-  slot. Both `get_event_loop()` and slot-side `ensure_future()` are forbidden
+  `core/reducer.py::bind_signals`). A sync slot that starts a coroutine itself
+  uses `spawn` in `src/perch/tasks.py`, which keeps the task alive and logs what
+  it raises. Never call `asyncio.ensure_future()` from a slot. Both `get_event_loop()` and slot-side `ensure_future()` are forbidden
   invariants — see the [house rules](contributing-dev-setup.md#house-rules).
 
 ## Forbidden imports
