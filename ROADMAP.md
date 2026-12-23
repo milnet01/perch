@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=249 -->
+<!-- ants-roadmap-id-high-water: PERC=254 -->
 
 # Perch — Roadmap
 
@@ -59,13 +59,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: core.
 
-- 📋 [PERC-0164] **Pin the stable AUR package's tarball digest instead of SKIP.**
+- ✅ [PERC-0164] **Pin the stable AUR package's tarball digest instead of SKIP.**
   packaging/aur/PKGBUILD:42 `sha256sums=('SKIP')` at pkgver=2.0.2. The comment at :38-41
   ("SKIP while pkgver is a placeholder … release flow rewrites this") is
   false; packaging/aur/README.md says nothing rewrites it. Fix: real sha256
   in PKGBUILD and .SRCINFO, add both to .claude/bump.json/cut-release, fix
   the comment. MEDIUM (code) / HIGH (readability). Records: review-code
   lane 12, review-readability lane 12.
+  Shipped 2026-12-23: 387c31f.
   **Layman:** An Arch user installing Perch gets no check that the download is the genuine release.
   Kind: security.
   Source: review-codebase-2026-11-30.
@@ -82,11 +83,13 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0166] **Bump ESLint to clear the minimatch ReDoS advisory.**
+- ✅ [PERC-0166] **Bump ESLint to clear the minimatch ReDoS advisory.**
   GHSA-g3hv-75wg-m249 (minimatch 7.0.0-11.0.0, moderate) via eslint
   10.11.0 → @eslint/config-array (package.json `"eslint": "^10.11.0"`).
   Fix: eslint ≥ 10.15 (and globals 17.14) and refresh package-lock.json.
   Dev-only. Record: check-dependencies.
+  Shipped 2026-12-23: already cleared by ESLint 10.17 in the lock file;
+  npm audit reports 0 vulnerabilities; globals bumped in f6688e6.
   **Layman:** A developer-only lint tool pulls in a library with a known flaw; users are not affected.
   Kind: security.
   Source: review-debt-2026-11-30.
@@ -585,25 +588,27 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0168] **flatpak-build.sh: write the release bundle only after the smoke checks pass.**
+- ✅ [PERC-0168] **flatpak-build.sh: write the release bundle only after the smoke checks pass.**
   packaging/flathub/flatpak-build.sh:93-99 runs `flatpak build-bundle` before
   the install and the three smoke checks; on failure `set -e` exits leaving
   dist/…flatpak. Fix: bundle after smoke 3/3, or trap-delete $BUNDLE. Also
   LOW perf: :102 a second `flatpak-builder --force-clean --install` pass
   could install from $REPODIR instead (measure first). MEDIUM. Record:
   review-code lanes 12 and p8.
+  Shipped 2026-12-23: 8039311.
   **Layman:** A failed Flatpak build can leave a release file behind that looks fine to upload.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0169] **aur.sh: stop on a failed clone, push HEAD:master, and fix its false messages.**
+- ✅ [PERC-0169] **aur.sh: stop on a failed clone, push HEAD:master, and fix its false messages.**
   packaging/submit/aur.sh:84 `git clone … 2>/dev/null` treats any failure
   as "repo missing" and builds an unrelated repo; :119 `push -u origin
   master` fails where init.defaultBranch=main (use HEAD:master); :101-102
   promises an identity fallback that does not exist; :74 warning claims a
   version check that perch-git skips. MEDIUM. Records: review-code lane 12,
   review-readability lane 12 (HIGH for :101).
+  Shipped 2026-12-23: 349a4b7.
   **Layman:** The Arch submission script can hide a real connection error and fail on its first push.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -619,13 +624,15 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0171] **Build translations in the RPM and AUR packages, or stop claiming they ship.**
+- ✅ [PERC-0171] **Build translations in the RPM and AUR packages, or stop claiming they ship.**
   packaging/rpm/perch.spec:162-163 `lrelease-qt6 … || pyside6-lrelease … ||
   true` with neither tool in BuildRequires. packaging/aur/PKGBUILD:78-84 and
   perch-git/PKGBUILD:95 install translations/*.qm, but .gitignore excludes
   *.qm, so the archive never has them; the comment there is false. Only
   perch_en.ts exists today. LOW. Records: review-code lane 12,
   review-readability lane 12.
+  Shipped 2026-12-23: 802f4e2, the claims are removed: there are no
+  translations to build yet.
   **Layman:** The Linux packages would silently ship without translations once any exist.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -644,19 +651,20 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0173] **Project hooks: run the pinned ruff and drop stale history and paths.**
+- ✅ [PERC-0173] **Project hooks: run the pinned ruff and drop stale history and paths.**
   .claude/hooks/python-post-edit.sh:31 runs ruff from PATH: here
   ~/.local/bin/ruff 0.17.4, while .venv has the pinned 0.16.4 (<0.17).
   Prefer .venv/bin/ruff; say on stderr when none is found; :29-30 milestone
   history. docs-drift-check.sh:13 "Phase 0–3" history; :29 pattern includes
   a `perch/` dir that does not exist (CLAUDE.md names it too). SC2001 in
   both. Records: review-code lane 12, readability lane 12, check-code.
+  Shipped 2026-12-23: e4e3889.
   **Layman:** The automatic lint check after each edit uses a different ruff version than the project's own.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0174] **intent_dispatch_audit: catch `pass` and other empty handlers, and fix its docs.**
+- ✅ [PERC-0174] **intent_dispatch_audit: catch `pass` and other empty handlers, and fix its docs.**
   tools/intent_dispatch_audit.py:159-184 counts `pass`, a bare `return`,
   and `_log.info(...)` as real work; :217-244 does not flatten `try*` or
   `async with`. :150 reports `case A() | B()` / `case A() as x` as missing
@@ -664,62 +672,68 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   message. Docstrings :44-47 (no .set()/.clear() special case), :49 and
   ci.yml:73 ("exit code is finding count"; it is 1), :162-164. MEDIUM.
   Records: review-code lane 13, readability lane 13.
+  Shipped 2026-12-23: 727e66c.
   **Layman:** The check meant to catch tray menu items that do nothing would miss some of them.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0175] **ci_lockstep_check: ignore commented-out labels and see `uses:` checks.**
+- ✅ [PERC-0175] **ci_lockstep_check: ignore commented-out labels and see `uses:` checks.**
   tools/ci_lockstep_check.py:86 RUN_LABEL matches raw text, so `#  run
   "mypy ($ver)" …` counts as present; labels are compared by name only.
   :110 skips every `uses:` step as setup, so a lint action added to ci.yml
   needs no local counterpart. Fix: strip comments before matching; report
   unknown `uses:` steps. MEDIUM. Record: review-code lane 13.
+  Shipped 2026-12-23: bad3b1f.
   **Layman:** The check that keeps the local pre-push test in step with online CI can say all is well when a check is missing.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0176] **docs_check: report missing listed files and slug anchors the way GitHub does.**
+- ✅ [PERC-0176] **docs_check: report missing listed files and slug anchors the way GitHub does.**
   tools/docs_check.py:119/:145 skip a listed-but-missing file silently and
   :167-168 still print len(SCANNED). :137 slugs the link's anchor too and
   :98 strips `_`, so bad anchors pass. :110 counts headings inside code
   fences and adds no -1/-2 suffix for repeats. :82 rule named "pre-3.12"
   matches 3.11 only. :43-44 comment garbled. MEDIUM. Record: review-code
   lane 13, readability lane 13.
+  Shipped 2026-12-23: c47f737.
   **Layman:** The documentation link checker can miss broken links and claims to check files it skipped.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0177] **version_lockstep_check: check every version on a matching line.**
+- ✅ [PERC-0177] **version_lockstep_check: check every version on a matching line.**
   tools/version_lockstep_check.py:104 reads only `m.group(1)`, so the second
   {NEW} slot in the .SRCINFO `source =` line is never checked for
   staleness (question 1 covers it today). Fix: check `m.groups()`. LOW.
   Record: review-code lane 13.
+  Shipped 2026-12-23: e4de12b.
   **Layman:** The version consistency check can miss an old version number left in a package file.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0178] **install-gnome-extension.py: replace a symlinked or partial install safely.**
+- ✅ [PERC-0178] **install-gnome-extension.py: replace a symlinked or partial install safely.**
   scripts/install-gnome-extension.py:63-66 `shutil.rmtree(target)` raises on
   a symlink, a dangling symlink then fails at copytree, and remove-then-copy
   leaves a partial extension on failure. :42 hand-builds the path and accepts
   a relative XDG_DATA_HOME, which perch.paths.xdg_base ignores. Fix: unlink
   symlinks, copy to a sibling temp dir then os.replace; use xdg_base. LOW.
   Records: review-code lane 13, readability lane 13.
+  Shipped 2026-12-23: 6e82753.
   **Layman:** Reinstalling the GNOME extension with --force can crash or leave a half-copied extension.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
   Lanes: tooling.
 
-- 📋 [PERC-0179] **Give `npm run lint` the same paths the gate lints.**
+- ✅ [PERC-0179] **Give `npm run lint` the same paths the gate lints.**
   package.json:8 `"lint": "eslint"` has no path and eslint.config.js no
   `ignores`: a bare run (2026-11-30) gave 115 errors from .venv, .venvs,
   .audit, packaging/flathub/.build and experiments/. local_CI.sh:166 names
   the two src dirs, so the gate is unaffected. Fix: name those dirs in the
   script or add ignores. LOW. Record: readability lane 07 (lead).
+  Shipped 2026-12-23: 56905ce.
   **Layman:** Running the project's lint command by hand floods the screen with errors from files that are not Perch's.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1222,12 +1236,13 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: review-test-2026-11-30.
   Lanes: sway.
 
-- 📋 [PERC-0238] **Give the seven unlabelled built-in presets translated names in the Windows pane.**
+- ✅ [PERC-0238] **Give the seven unlabelled built-in presets translated names in the Windows pane.**
   LOW. Follow-up to PERC-0127 (6698bf5). The Windows pane's preset
   list takes labels from tray.BUILTIN_SNAP_MENU_ITEMS; center, top-half,
   bottom-half, top-left-quarter, top-right-quarter, bottom-left-quarter
   and bottom-right-quarter have no entry there, so they show their raw
   ids. Needs a label table not tied to the tray menu's entries.
+  Shipped 2026-12-23: 6a61a37.
   **Layman:** A few preset names in the settings window still show as code-like ids.
   Kind: review-fix.
   Source: review-codebase-2026-11-30.
@@ -1270,12 +1285,14 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: in-session-2026-12-22 (found recording the 2.0.2 AppImage).
   Lanes: ui, packaging.
 
-- 📋 [PERC-0243] **X11: fall back to a screen when none is marked primary.**
+- ✅ [PERC-0243] **X11: fall back to a screen when none is marked primary.**
   With no RandR primary set, every output has is_primary False
   (backend/x11/outputs.py) and core/resolver.py raises "no primary
   output is connected", so each layout entry is skipped. Seen with the
   2.0.2 AppImage on Xvfb; the code is the same on main. Likely fix: treat
   the first connected output as primary, as the Hyprland backend does.
+  Shipped 2026-12-23: c63a62c, with_a_primary() used by the X11 and Sway
+  backends.
   **Layman:** On simple X11 desktops where no main screen has been chosen, layouts and rules that say "primary" do nothing.
   Kind: fix.
   Source: in-session-2026-12-22 (found recording 2.0.2 on Xvfb).
@@ -1291,10 +1308,12 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: in-session-2026-12-22 (pre-push gate).
   Lanes: tests.
 
-- 📋 [PERC-0245] **Publish the RPM for Fedora 45.**
+- ✅ [PERC-0245] **Publish the RPM for Fedora 45.**
   The OBS project home:milnet:perch builds Fedora_44 and Tumbleweed only.
   Fedora 45 was released 2026-11-03. Add the repository, check the build,
   then update README.md.
+  Shipped 2026-12-23: 37ed9b6; Fedora_45 added to home:milnet:perch,
+  2.1.0 built green there.
   **Layman:** People on the newest Fedora cannot install Perch as a normal package yet.
   Kind: package.
   Source: in-session-2026-12-22 (README check).
@@ -1335,13 +1354,16 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Source: peer report 2026-12-22 (album-builder session).
   Lanes: backend/kwin, backend/x11, core.
 
-- 📋 [PERC-0248] **KWin: report a title or state change that arrives with a move.**
+- ✅ [PERC-0248] **KWin: report a title or state change that arrives with a move.**
   main.js sends WindowGeometryChanged then WindowPropertiesChanged from
   one payload. on_window_geometry_changed stores the whole snapshot, so
   on_window_properties_changed finds it equal and emits nothing, and the
   reducer keeps the old title, state and app id. Likely fix: the geometry
   handler stores only geometry, monitor and desktop. Read in the code; not
   yet reproduced.
+  Shipped 2026-12-23: 317401c. Both KWin script events now compare to
+  the last reported window; also fixes a KDE desktop-only move never
+  being remembered.
   **Layman:** On KDE, when a window moves and changes its title or state at the same moment, Perch can miss the second change until the window changes again.
   Kind: fix.
   Source: in-session-2026-12-22 (review of PERC-0246).
@@ -1359,6 +1381,22 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   Kind: fix.
   Source: peer report 2026-12-22 (claude-config).
   Lanes: backend/kwin.
+
+- 📋 [PERC-0252] **Refresh the monitor warning in an editor that is already open.**
+  ApplyEditor.connected_outputs is read when the editor opens
+  (PERC-0239). Update it when the backend reports a monitor change.
+  **Layman:** If you unplug a monitor while editing a rule, the warning sign appears only after you reopen the editor.
+  Kind: fix.
+  Source: in-session-2026-12-23.
+
+- 📋 [PERC-0253] **The AppImage prints many Fontconfig warnings on a system with a newer Fontconfig.**
+  Seen 2026-12-23 with an unpacked 1.1.0 AppImage on Tumbleweed: the
+  bundled EL8 libfontconfig rejects the host rules in
+  /etc/fonts/conf.d (48-guessfamily.conf). Check whether the chosen font
+  differs, then leave libfontconfig to the host or bundle a newer one.
+  **Layman:** Starting the AppImage from a terminal prints font warnings, and fonts may not follow your system settings.
+  Kind: fix.
+  Source: in-session-2026-12-23.
 
 ### Promised features not yet built
 
@@ -1518,12 +1556,14 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: x11.
 
-- 📋 [PERC-0239] **Build or drop the promised yellow warning for a monitor that is not connected.**
+- ✅ [PERC-0239] **Build or drop the promised yellow warning for a monitor that is not connected.**
   docs/08-ui.md §Validation and error surfacing says typing a monitor
   that names an output not present (e.g. monitor = "DP-5") shows a
   yellow warning icon. Nothing builds it (found 2026-12-07 while building
   PERC-0043). Decide: build it in the apply editor (src/perch/ui/widgets/
   apply_editor.py) against the backend's outputs, or remove the line.
+  Shipped 2026-12-23: c2bea8c. Limit: the warning does not refresh in an
+  editor that is already open when a monitor is unplugged.
   **Layman:** The manual promises a warning sign for a screen name Perch cannot see, but no such sign exists.
   Kind: doc-fix.
   Source: perc-0043-build-2026-12-07.
@@ -1560,18 +1600,19 @@ the promise.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0197] **test_windows_pane: make the save-flush and button tests able to fail.**
+- ✅ [PERC-0197] **test_windows_pane: make the save-flush and button tests able to fail.**
   HIGH tests/ui/test_windows_pane.py:257 test_commit_schedules_state_flush
   passes with mark_dirty a no-op (probe): record_window already dirtied the
   store. Fix: clear the flag before commit() or record mark_dirty calls.
   MEDIUM :223, :238, :296 call _on_* slots directly, so a dropped
   clicked.connect passes; use button.click(). Record: review-tests L7.
+  Shipped 2026-12-23: 36df987.
   **Layman:** Some Settings tests would still pass if the buttons or the save stopped working.
   Kind: test.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0198] **KWin unit tests: match the expected error and check real booleans.**
+- ✅ [PERC-0198] **KWin unit tests: match the expected error and check real booleans.**
   - tests/backend/kwin/test_backend.py:76, :84 bare
     pytest.raises(BackendUnavailable) also passes on the later bus failure;
     add match= for the session check.
@@ -1579,17 +1620,19 @@ the promise.
   - test_bus_name.py:56 readline() with no deadline can hang; :58/:76 leave
     sdbus's default bus on a dead daemon; save and restore it.
   MEDIUM/LOW. Record: review-tests L1.
+  Shipped 2026-12-23: 66d6e54.
   **Layman:** A few KDE tests pass for the wrong reason.
   Kind: test.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0199] **X11 tests: a keysym-aware hotkey stub and a real reset control for the session display test.**
+- ✅ [PERC-0199] **X11 tests: a keysym-aware hotkey stub and a real reset control for the session display test.**
   tests/backend/x11/test_hotkeys.py:135 _StubDisplay.keysym_to_keycode
   ignores the keysym, so swapped Num_Lock/Scroll_Lock passes; map keysym
   to keycode. tests/backend/test_session_display.py:63 fixed 0.2 s sleep
   decides whether a server reset is seen; add a positive control against an
   Xvfb without -noreset. MEDIUM. Record: review-tests L2.
+  Shipped 2026-12-23: fd41ccd.
   **Layman:** Two X11 tests can pass even if the code they guard is wrong.
   Kind: test.
   Source: review-test-2026-11-30.
@@ -1613,7 +1656,7 @@ the promise.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0201] **Settings dialog tests: assert what their names promise.**
+- ✅ [PERC-0201] **Settings dialog tests: assert what their names promise.**
   - tests/ui/test_import_export_pane.py:190 "resets pending state" checks
     one button; also assert cancel disabled and pending path/text cleared.
     :72 promises instruction text, checks buttons; :141 "atomically"
@@ -1622,12 +1665,13 @@ the promise.
   - test_key_capture.py:80/:102 `event.isAccepted()` proves nothing (the
     accel() check does); drop it or ignore() first.
   MEDIUM/LOW. Record: review-tests L6.
+  Shipped 2026-12-23: 2f38494.
   **Layman:** Some Settings tests check less than they claim.
   Kind: test.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0202] **Core tests: compare full values and use window types that reach the check under test.**
+- ✅ [PERC-0202] **Core tests: compare full values and use window types that reach the check under test.**
   - tests/core/test_layouts.py:55, test_snaps.py:25 isinstance(...,
     PercentGeometry) only; compare the value with pytest.approx.
   - test_reducer.py:868 MENU/SPLASH cases exit via is_builtin_excluded
@@ -1635,6 +1679,7 @@ the promise.
   - test_engine_performance.py:169 wall-clock ceiling adds no detection
     beyond the call count; drop it.
   LOW. Record: review-tests L3, L4.
+  Shipped 2026-12-23: 035f56e.
   **Layman:** A few rule-engine tests check only the type of a result or never reach the code they name.
   Kind: test.
   Source: review-test-2026-11-30.
@@ -1656,19 +1701,20 @@ the promise.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0204] **Add end-to-end tests for the delivered features verify-delivery found untested.**
+- ✅ [PERC-0204] **Add end-to-end tests for the delivered features verify-delivery found untested.**
   No test covers (verify-delivery 2026-11-30): KWin restore-on-reopen end to
   end (reducer + live KWin); restart round trip; profile re-selection via
   the signal/debounce path; --debug; cold --settings; exit watchdog firing
   in a real process; shipped translations load. Regression tests for
   other open fixes (hotkeys, X11 untyped windows, Plasma 5 refusal, config
   banner, tray snap, (none), live import) ride with those items.
+  Shipped 2026-12-23: 8c35da7.
   **Layman:** Several features that work today have no test that would catch them breaking.
   Kind: test.
   Source: review-test-2026-11-30.
   Lanes: tests.
 
-- 📋 [PERC-0237] **Stop the live KWin fixture leaking D-Bus-activated services.**
+- ✅ [PERC-0237] **Stop the live KWin fixture leaking D-Bus-activated services.**
   tests/backend/kwin/conftest.py starts a private dbus-daemon with the
   default session config, so it activates xdg-desktop-portal and
   ksecretd. Teardown stops only dbus-daemon and kwin_wayland; the two
@@ -1680,10 +1726,19 @@ the promise.
   2026-12-04: seen again. A live-KWin test run left
   xdg-desktop-portal-kde and ksecretd running after pytest exited; they
   held the runner's stdout pipe open, so a piped command never finished.
+  Shipped 2026-12-23: a29b3fa, the live KWin tests now use their own
+  config folders and stop their private bus.
   **Layman:** Each run of the KDE tests leaves two background programs running until you log out.
   Kind: test.
   Source: review-test-2026-11-30.
   Lanes: tests.
+
+- 📋 [PERC-0254] **The live GNOME test may leave services running after it ends.**
+  PERC-0237 fixed this for the KWin fixture. Check the GNOME one the
+  same way: list private-bus processes before and after a run.
+  **Layman:** A developer test may leave small background programs running.
+  Kind: test.
+  Source: in-session-2026-12-23.
 
 ### Speed and memory
 
@@ -1786,13 +1841,15 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0181] **Measure, then stop the pre-push gate repeating interpreter-independent work.**
+- ✅ [PERC-0181] **Measure, then stop the pre-push gate repeating interpreter-independent work.**
   local_CI.sh:201 runs the matrix serially; :207-208 ruff, mypy (pinned
   py3.12) and the lockstep run per interpreter, forced by
   tools/ci_lockstep_check.py:176; :208 cold mypy/ruff caches in the
   throwaway worktree; :164 `npm ci` every hooked push; :196 three
   `uv pip install -e`. UNMEASURED: time ./local_CI.sh on a quiet machine
   first. Change ci.yml with local_CI.sh. MEDIUM. Records: review-code p8, p9.
+  Shipped 2026-12-23: f6688e6, a lint job runs ruff, mypy and the audits
+  once.
   **Layman:** Every push waits for the same checks to run three times when once would do.
   Kind: perf.
   Source: review-codebase-2026-11-30.
@@ -2026,7 +2083,7 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: config.
 
-- 📋 [PERC-0182] **Correct the stale and false comments in the packaging scripts.**
+- ✅ [PERC-0182] **Correct the stale and false comments in the packaging scripts.**
   - packaging/submit/obs.sh:3 and :164 name a _service/source service that
     does not exist; :22-23 says it creates the project (:100-104 exits);
     :25-40 history; :50 names only ~/.oscrc; :114 "cannot disagree".
@@ -2036,30 +2093,33 @@ the promise.
   - packaging/appimage/build.sh:115-117 says three library paths match;
     entrypoint.sh:19 and harvest-libs.sh:46 differ.
   Records: review-code lane 12, readability lane 12.
+  Shipped 2026-12-23: 56e5c6a.
   **Layman:** Notes inside the packaging scripts describe steps that no longer exist, which misleads whoever maintains them.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0183] **Check the hand-kept dependency floors and install lists across the four packages.**
+- ✅ [PERC-0183] **Check the hand-kept dependency floors and install lists across the four packages.**
   Runtime floors live in pyproject.toml:28-32, packaging/aur/PKGBUILD:15-23,
   perch-git/PKGBUILD:20-28 and perch.spec:80-94; they diverge (pyproject
   `qasync>=0.28,<1`, packaging `>=0.28`). The data-file install list is
   kept in both PKGBUILDs, perch.spec and the Flatpak manifest. Fix: a
   lockstep check like tools/version_lockstep_check.py. MEDIUM. Record:
   readability lane 12.
+  Shipped 2026-12-23: 437b357, tools/packaging_lockstep_check.py.
   **Layman:** The same package list is copied into four packaging files and has already drifted.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
   Lanes: packaging.
 
-- 📋 [PERC-0184] **Mark the KWin IPC spike as a frozen snapshot and fix its memory figure.**
+- ✅ [PERC-0184] **Mark the KWin IPC spike as a frozen snapshot and fix its memory figure.**
   experiments/kwin_ipc_spike/host.py:81-101 long-poll server has drifted
   from src/perch/backend/kwin/service.py with no note saying it is frozen;
   harness.py:10-11 says results land in SPIKE_RESULTS.md (it prints JSON);
   harness.py:156-157 self_rss_mib returns peak ru_maxrss beside KWin's
   current RSS. Also tools/vulture_whitelist.py service.py line numbers are
   stale. LOW. Records: review-code lane 13, readability lane 13.
+  Shipped 2026-12-23: 630148a.
   **Layman:** An old experiment's notes and one of its numbers could mislead anyone who reuses it.
   Kind: refactor.
   Source: review-codebase-2026-11-30.
@@ -2170,9 +2230,23 @@ the promise.
   Source: review-codebase-2026-11-30.
   Lanes: kwin, app.
 
+- 📋 [PERC-0250] **Remove the setTabOrder calls in the settings window that appear to do nothing.**
+  src/perch/ui/dialog.py: check with a keyboard-order test whether the
+  calls change anything, then delete them and their comment.
+  **Layman:** Some leftover code about the Tab key order seems to have no effect.
+  Kind: refactor.
+  Source: in-session-2026-12-23.
+
+- 📋 [PERC-0251] **Remove two layout-editing functions nothing calls.**
+  update_layout_entry and reorder_layout_entries in
+  src/perch/config/edit.py have no caller outside tests.
+  **Layman:** Two leftover functions are never used by the app.
+  Kind: refactor.
+  Source: in-session-2026-12-23.
+
 ### Docs and records
 
-- 📋 [PERC-0102] **Rename the roadmap's old version sections to match what was really released.**
+- ✅ [PERC-0102] **Rename the roadmap's old version sections to match what was really released.**
   Store-only fix (roadmap_log retitle_section / amend_field section), never a hand-edit.
   - v1-0-1-get-it-downloadable: v1.0.1 was never tagged; its shipped items
     (PERC-0001) went out in 1.1.0.
@@ -2183,12 +2257,14 @@ the promise.
   (place_by_release). Same change: README.md:78 links the anchor
   #v101--get-it-downloadable; update it. Medium. From review-ledger 1-4.
   2026-12-22: README.md no longer links #v101--get-it-downloadable.
+  Shipped 2026-12-23: the four version-named sections are now named by
+  theme.
   **Layman:** The roadmap's chapter names promise version numbers that never happened or shipped different things, which confuses anyone reading it.
   Kind: doc-fix.
   Source: review-debt-2026-11-30.
   Lanes: docs.
 
-- 📋 [PERC-0103] **Correct stale text in roadmap items PERC-0012, PERC-0042, PERC-0002 and PERC-0043.**
+- ✅ [PERC-0103] **Correct stale text in roadmap items PERC-0012, PERC-0042, PERC-0002 and PERC-0043.**
   Store ops only (amend_field layman, amend_headline, amend_body).
   - PERC-0012 layman says snap options show in your own language;
     translations/ holds only perch_en.ts. Reword to the fix made.
@@ -2201,12 +2277,13 @@ the promise.
   - PERC-0043 'Sequencing: run verify-delivery AFTER this item' is stale;
     verify-delivery ran 2026-11-30.
   Low. From review-ledger 5, 6 and other observations.
+  Shipped 2026-12-23: all four items corrected.
   **Layman:** A few roadmap entries describe the past wrongly, such as promising translations and a Flathub listing that do not exist.
   Kind: doc-fix.
   Source: review-debt-2026-11-30.
   Lanes: docs.
 
-- 📋 [PERC-0104] **Tidy CHANGELOG.md: missing release links, empty headings, and two unrecorded fixes.**
+- ✅ [PERC-0104] **Tidy CHANGELOG.md: missing release links, empty headings, and two unrecorded fixes.**
   - Link refs at the foot define [Unreleased], [1.1.0], [1.0.0] only;
     add [1.2.0], [2.0.0], [2.0.1], [2.0.2] compare links.
   - [1.0.0] has empty '### Deprecated' and '### Security' headings, and
@@ -2217,6 +2294,8 @@ the promise.
   - 24dfde8 (Flatpak manifest pinned to v2.0.2's commit) is after the tag,
     [Unreleased] is empty: add a Fixed line.
   Low. From review-ledger Q2, check-doc-facts, own check.
+  Shipped 2026-12-23: missing links added, empty headings removed, both
+  unrecorded fixes listed.
   **Layman:** The change history has a few gaps and loose ends, so some fixes are not listed and some version links are missing.
   Kind: doc-fix.
   Source: review-debt-2026-11-30.
@@ -2244,7 +2323,7 @@ the promise.
   Source: review-document-2026-11-30.
   Lanes: docs.
 
-- 📋 [PERC-0106] **README install steps: name the supported Fedora versions, CPU, Flatpak runtime source, and the build service.**
+- ✅ [PERC-0106] **README install steps: name the supported Fedora versions, CPU, Flatpak runtime source, and the build service.**
   README.md, from review-readme:
   - :56 hard-codes Fedora_44 and dnf5-only `addrepo --from-repofile`
     syntax; say which releases OBS builds and the dnf4 form (R1.2, set-aside 4).
@@ -2258,12 +2337,13 @@ the promise.
   - :77 AUR 'Coming soon' while sign-ups are paused indefinitely
     (PERC-0002): reword or drop.
   Low.
+  Shipped 2026-12-23: 631677b.
   **Layman:** The install instructions leave some people guessing whether their computer is supported and where the downloads come from.
   Kind: doc-fix.
   Source: review-document-2026-11-30.
   Lanes: docs.
 
-- 📋 [PERC-0107] **Fix the run-from-source steps in README and contributing-dev-setup.md.**
+- ✅ [PERC-0107] **Fix the run-from-source steps in README and contributing-dev-setup.md.**
   - docs/contributing-dev-setup.md Smoke-test: 'perch  # loads (or seeds)
     config.toml and exits cleanly' is wrong; __main__.py cli() starts the
     tray app; `perch --check-config` loads and exits. Same for the
@@ -2281,12 +2361,13 @@ the promise.
   is sound). It also says `--docs` is stdlib-only and finishes well
   under a second; local_CI.sh's docs job also runs eslint with a
   possible npm ci (local_CI.sh:161-165).
+  Shipped 2026-12-23: 85da3cc.
   **Layman:** A developer following the setup notes is told the wrong thing about how to start Perch from source.
   Kind: doc-fix.
   Source: review-document-2026-11-30.
   Lanes: docs.
 
-- 📋 [PERC-0108] **Correct design-doc details in docs/02, 07, 08, 09 and filename-standards that disagree with the code.**
+- ✅ [PERC-0108] **Correct design-doc details in docs/02, 07, 08, 09 and filename-standards that disagree with the code.**
   - docs/02-state-format.md state.json sketch: identity as an object and
     monitor/desktop inside geometry; real file (state_store.py
     WindowRecord.to_json) has identity as a string and monitor/desktop
@@ -2320,6 +2401,7 @@ the promise.
     PERC-0129 fixes the code. Revise :70's Revert text when PERC-0110
     builds Revert.
   Already covered elsewhere: docs/08 unused mutators (PERC-0051).
+  Shipped 2026-12-23: e00e06b.
   **Layman:** A few technical documents describe file formats and screens slightly differently from how Perch really works.
   Kind: doc-fix.
   Source: review-document-2026-11-30.
@@ -2344,7 +2426,7 @@ the promise.
   Source: review-document-2026-11-30.
   Lanes: docs, hyprland.
 
-- 📋 [PERC-0235] **Correct security-standards.md, the async-slot rule, and docs/10's AppImage runtime note.**
+- ✅ [PERC-0235] **Correct security-standards.md, the async-slot rule, and docs/10's AppImage runtime note.**
   - docs/security-standards.md: says no file is more permissive than
     0644, umask-masked; config/writer.py:72 creates 0600 (doc wrong).
     'portal first, then KGlobalAccel': native Plasma never probes the
@@ -2361,12 +2443,13 @@ the promise.
   - docs/10-packaging.md:129 says appimagetool fetches the runtime;
     build.sh:77-84 curls it itself.
   Low. From review-code 2026-11-30 (dims 2, 9), areas A, B, D, E.
+  Shipped 2026-12-23: 8d8e171.
   **Layman:** Some of the project's rule documents describe file permissions, build steps and coding rules that the code no longer follows.
   Kind: doc-fix.
   Source: review-document-2026-11-30.
   Lanes: docs.
 
-## v1.0.1 — Get it downloadable
+## Get it downloadable
 
 Goal: anyone can install Perch without building from source.
 
@@ -2389,8 +2472,8 @@ Goal: anyone can install Perch without building from source.
   AUR is deferred (2026-07-18) pending the maintainer completing AUR account
   setup — the post-registration confirmation step (SSH-key / email code) fails
   to load on the AUR site. The `packaging/aur/` PKGBUILDs stay CI-validated and
-  ready; only the `git push` to the AUR remote waits. Flathub and KDE Store are
-  unaffected.
+  ready; only the `git push` to the AUR remote waits. Flathub was
+  dropped later (see below).
   Progress (2026-08-27): Flathub is now submission-ready and nothing has
   been submitted. The manifest could not be built by anyone before this --
   it based on the PyQt base app for a PySide6 application, pinned a KDE
@@ -2884,7 +2967,7 @@ Goal: anyone can install Perch without building from source.
   Kind: package.
   Source: split from PERC-0002 at the 1.1.0 release cut (in-session-2026-08-28).
 
-- ✅ [PERC-0042] **The Flathub manifest builds offline and is submission-ready.**
+- ✅ [PERC-0042] **The Flatpak manifest builds offline from pinned sources.**
   Split out of PERC-0002 alongside PERC-0041, on the same grounds: the
   manifest work shipped and is verifiable, while the Flathub PR it enables
   has not been opened. PERC-0002 stays open for that submission, for AUR
@@ -2907,13 +2990,13 @@ Goal: anyone can install Perch without building from source.
   survivors are load-bearing (the KWin talk-name and the two filesystem
   paths) with written justifications ready for the PR body.
 
-  NOT shipped, and tracked by PERC-0002: the three manual live-Plasma
-  checks and the flathub/flathub PR itself.
+  Superseded since: Perch is not going to Flathub, and the manifest now
+  builds on org.freedesktop.Platform with Qt bundled (PERC-0091).
   **Layman:** The Flatpak recipe now actually builds, which it never did before.
   Kind: package.
   Source: split from PERC-0002 at the 1.1.0 release cut (in-session-2026-08-28).
 
-## v1.1 — Onboarding & robustness
+## Onboarding & robustness
 
 Goal: fewer first-run support tickets; the config is safe.
 
@@ -3051,7 +3134,7 @@ Goal: fewer first-run support tickets; the config is safe.
   also picked up the M3…M9 strings that had never been re-scanned. Locked by
   `tests/test_translations.py`. See `docs/accessibility-i18n-standards.md`
   § Marking strings. [S]
-  **Layman:** The tray menu's snap options now show up in your own language instead of always in English.
+  **Layman:** The tray menu's snap options can now be translated, so they will appear in your language once a translation exists.
   Kind: fix.
   Source: in-session 2026-07-18.
 
@@ -3168,7 +3251,7 @@ Goal: fewer first-run support tickets; the config is safe.
   track it or fold the tail into these bodies before it is lost. Line numbers
   there are as at e336950, before the tranche-1 fixes.
 
-  Sequencing: run `verify-delivery` AFTER this item, not before. It works by
+  Sequencing, now past (`verify-delivery` ran 2026-11-30): run it after this item, not before. It works by
   running a feature against the promise made for it, and the four features here
   are documented-but-absent — so a run today would spend a full pass
   rediscovering exactly this bullet.
@@ -3495,7 +3578,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: security.
   Source: review-code 2026-08-31 (lanes backend-kwin, compositor-scripts, backend-iface-stubs, config).
 
-- 📋 [PERC-0051] **Reconcile the documentation the audit found contradicting the code.**
+- ✅ [PERC-0051] **Reconcile the documentation the audit found contradicting the code.**
   Roughly thirty places where a lane named the DOCUMENT as the wrong side,
   left unfixed because each needs a contract decision rather than an edit.
   The largest: docs/05-backend-kwin.md §Pre-placement hook and
@@ -3559,6 +3642,7 @@ Goal: fewer first-run support tickets; the config is safe.
   and 1d match the code; the leftover about currentDesktopChanged is moot
   (the script no longer sends OutputsChanged on a desktop switch). Still
   open on the doc side: the rest of this item.
+  Shipped 2026-12-23: 6518504, dd31b2a, 00e5025.
   **Layman:** The manual describes things the code does not do, and vice versa.
   Kind: doc-fix.
   Source: review-code 2026-08-31 (all ten lanes).
@@ -4565,7 +4649,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: fix.
   Source: review-contract 2026-09-25 on docs/07, loop 3 (docs/reviews/2026-09-25-docs-07-review.md).
 
-- 📋 [PERC-0086] **Re-render the April tray-menu and rules-editor screenshots the app listing still shows.**
+- ✅ [PERC-0086] **Re-render the April tray-menu and rules-editor screenshots the app listing still shows.**
   docs/screenshots/tray-menu.png and rules-editor.png were last rendered
   2026-04-20 (142bc0c). The tray menu has since gained Pause Perch (renamed
   from Pause restore), Donate and Report an issue, and the settings window
@@ -4575,6 +4659,8 @@ Goal: fewer first-run support tickets; the config is safe.
   beside it (a working composite, with a larger font rather than
   QT_SCALE_FACTOR, which clips offscreen, was made 2026-09-28 for the Hub
   website). Re-run after PERC-0043 rebuilds the Rules page.
+  Shipped 2026-12-23: e9b58d4, tray picture now includes the Snap
+  submenu.
   **Layman:** The pictures app stores show of Perch's menu are from before several menu changes.
   Kind: doc-fix.
   Source: in-session-2026-09-28 Hub website page check.
@@ -4963,7 +5049,7 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: fix.
   Source: user-report-2026-11-21.
 
-## v1.2 — Smarts
+## Smarts
 
 Goal: Perch learns instead of only obeying.
 
@@ -5012,7 +5098,7 @@ Goal: Perch learns instead of only obeying.
 
 ---
 
-## v2.0 — Wayland-native
+## Wayland-native
 
 Goal: one backend for the wlroots family instead of four hand-written stubs.
 

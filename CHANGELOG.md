@@ -8,6 +8,49 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ## [Unreleased]
 
+### Added
+
+- **Settings warns when a monitor you chose is not connected** (PERC-0239)
+  A yellow warning sign appears beside the monitor name in rules,
+  layouts and profiles. The setting is kept.
+
+### Changed
+
+- **The Windows page lists snap positions by their full names** (PERC-0238)
+  The list no longer shows the same quarter positions twice.
+
+- **Fedora 45 packages are available** (PERC-0245)
+  The openSUSE build service now builds Perch for Fedora 45 as well as
+  Fedora 44 and openSUSE Tumbleweed.
+
+- **The AppImage and Flatpak carry newer libraries** (PERC-0180)
+  The AppImage bundles Python 3.15, and the Flatpak bundles Qt for
+  Python 6.12.1.
+
+### Fixed
+
+- **On KDE, moving a window to another virtual desktop is remembered** (PERC-0248)
+  Perch noticed the move but did not save it unless the window also
+  changed size or place.
+
+- **Rules for the "primary" monitor work when the desktop names none** (PERC-0243)
+  On Sway, and on X11 desktops with no primary monitor set, Perch now
+  picks one instead of ignoring the rule.
+
+- **The AppImage starts on systems without the Brotli library** (PERC-0170)
+  Two library files were missing from it. Most desktops already have
+  them, but on one that does not, Perch could not start.
+
+- **The AppImage no longer prints a warning at every start** (PERC-0094)
+  A request to stop now also goes to Perch itself; before, it stopped
+  only the launcher.
+
+### Security
+
+- **The AppImage build checks the start-up code it downloads** (PERC-0165)
+  The build now uses one fixed version and stops if the file does not
+  match its known fingerprint.
+
 ## [2.1.0] — 2026-12-23
 
 **Theme:** Hotkeys work, and your windows stay where you put them.
@@ -241,6 +284,9 @@ Sections under each release are populated on a best-effort basis — empty secti
   as it already did on KDE and GNOME. Windows saved before this update
   may reopen shifted by the title-bar height once; after that they are
   remembered correctly.
+- **The Flatpak recipe names the right commit for its release**
+  It paired the release's tag with an older commit, so building the
+  recipe as published stopped with an error.
 
 ### Security
 
@@ -930,6 +976,8 @@ Sections under each release are populated on a best-effort basis — empty secti
   the tray menu. They now use QT_TRANSLATE_NOOP("perch.ui.tray", …) and
   translations/perch_en.ts was regenerated (also picking up strings added
   since M3 that had never been re-extracted).
+- **The setup wizard no longer prints "Start Perch at login" twice**
+  The label and its check mark each repeated the same sentence.
 
 ## [1.0.0] — 2026-04-21
 
@@ -997,27 +1045,20 @@ First stable release. Perch is a persistent, compositor-aware window geometry ma
 - **M8.a — RPM spec for OBS + Fedora COPR:** `packaging/rpm/perch.spec` — one unified spec with `%if 0%{?suse_version}` guards for the PySide6 package-name divergence (openSUSE `python3-PySide6` vs. Fedora `python3-pyside6`). `%check` runs `appstream-util validate-relax --nonet` and `desktop-file-validate` inline so metadata regressions abort the build before package generation. `packaging/rpm/_service` drives OBS tagged rebuilds via `obs_scm` + `set_version`. `packaging/rpm/README.md` covers the OBS and COPR submission flows + the local smoke-build recipe. Translations (`*.qm`) are compiled at install time via `lrelease-qt6` or `pyside6-lrelease`, landing under `/usr/share/perch/translations/`.
 - **M7.a — Tray status icons + HiDPI audit:** Three symbolic status variants land at `data/icons/hicolor/symbolic/status/perch-tray{,-warning,-error}-symbolic.svg`. `src/perch/ui/icons.py` loads the bundle via `QIcon.fromTheme("perch-tray-symbolic", bundled_fallback)` so packaged installs pick up the user's icon theme and dev checkouts still render. `src/perch/ui/tray.py` gains a `TrayIconState` enum + `TrayState.{icon_state,tooltip}` derivation + `TrayIcon._on_state_changed` that swaps `setIcon` on every state transition; new `TrayState` fields `awaiting_extension` and `compositor_missing` complete the docs/08 §Icon states matrix (warning on degraded-backend or missing-extension; error wins when no compositor is detected). `src/perch/app.py` reads the SNI-probe outcome into the initial `TrayState` instead of the previous log-then-forget. `pyproject.toml` adds `[tool.hatch.build.targets.wheel.shared-data]` mapping `data/icons → share/icons`, the desktop entry → `share/applications/`, and the AppStream metainfo → `share/metainfo/` so `pip install` deposits everything where `QIcon.fromTheme` + `xdg-open` + `appstreamcli` expect it. Qt's SVG renderer handles HiDPI at every scale factor natively — no raster variants shipped. 14 new tests (`tests/ui/test_tray_icon_states.py`); docs/08 §Tray icon rewritten present-tense; docs/11 §M7 gets an in-progress status line + per-subphase tracker.
 
-### M2 exit criteria, verified
-
-- Compliance suite passes against `MockBackend` (22 tests green).
-- Rules engine has 100 % line coverage (verified via `coverage run -m pytest`).
-- Scripted event sequences through `MockBackend` produce the expected `set_geometry` calls — `tests/core/test_reducer.py` is the table-driven pytest called out by the roadmap.
-
 ### Changed
 
 - `pyproject.toml`: hatchling `src/`-layout wheel + sdist config wired; `tool.hatch.version` sources `__version__` from the package; `ruff.target-version` lifted from the stray `py311` to `py312` to match the locked Python floor; `mypy --strict` and `pytest-qt`/`asyncio_mode = "auto"` knobs added.
 - **Backend lifecycle methods renamed `connect()` / `disconnect()` → `start()` / `stop()`** to avoid the collision with `QObject.connect` / `QObject.disconnect` (Qt's signal/slot staticmethods). Signal names (`backend_connected`, `backend_disconnected`) are unchanged. Docs updated across `01-architecture.md`, `03-backend-interface.md`, `05-backend-kwin.md`, `06-backend-stubs.md`, `11-roadmap.md`.
 
-### Deprecated
-
-### Removed
-
 ### Fixed
 
 - **Orphan `PollCommand` awaiter after `unloadScript`** (surfaced by the M2.5 cycle probe before M5 ever has to debug it). When the KWin JS script is unloaded, any in-flight `PollCommand` coroutine on the Python side is still `await`ing the asyncio command queue; the next queued command would be consumed by the orphan and its reply routed to a KWin callback ID that no longer exists, so the new script instance never saw the command. Fixed in `experiments/kwin_ipc_spike/host.py` via `invalidate_polls()` — atomically swaps in a fresh `asyncio.Event`, signals the old one, so all orphan awaiters return `{"nop": true, "reason": "invalidated"}` and the queue is free for the new instance. `docs/05-backend-kwin.md` §Poll invalidation records the pattern so the real `KWinBackend` in M5 inherits the fix.
 
-### Security
-
 [Unreleased]: https://github.com/milnet01/perch/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/milnet01/perch/compare/v2.0.2...v2.1.0
+[2.0.2]: https://github.com/milnet01/perch/compare/v2.0.1...v2.0.2
+[2.0.1]: https://github.com/milnet01/perch/compare/v2.0.0...v2.0.1
+[2.0.0]: https://github.com/milnet01/perch/compare/v1.2.0...v2.0.0
+[1.2.0]: https://github.com/milnet01/perch/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/milnet01/perch/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/milnet01/perch/releases/tag/v1.0.0
