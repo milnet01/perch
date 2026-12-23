@@ -203,7 +203,7 @@ Key constraints:
 
 - `QApplication` is constructed **in the sync wrapper**, not inside `main()`. qasync 0.28's `QEventLoop.__init__` asserts `QApplication.instance() is not None` and runs *before* the coroutine does, so a `QApplication` constructed inside `main()` is too late. The `loop_factory=QEventLoop` form (3.11+) has replaced the older `with loop: loop.run_forever()` incantation.
 - `app.aboutToQuit → asyncio.Event` is the handshake that keeps the qasync loop alive long enough for the last teardown coroutines to run. Without it, `loop.close()` happens while Perch is still awaiting bus-name release and spams teardown warnings.
-- Sync Qt slots that need to call async backend methods use `@qasync.asyncSlot()` — *not* `asyncio.ensure_future`, which loses exception propagation.
+- A Qt signal wired straight to an async handler uses `qasync.asyncSlot(...)`. A sync slot or callback that starts a coroutine itself uses `spawn` in `src/perch/tasks.py`, which keeps the task alive and logs what it raises. Neither uses `asyncio.ensure_future`, which loses exception propagation.
 - sdbus-python attaches to whatever loop is running at its first `await`; no explicit `set_event_loop` glue is needed. `sdbus.set_default_bus(await sdbus.sd_bus_open_user_async())` goes inside `main()`.
 
 Teardown order (implemented in `main()`'s `finally` block, [`src/perch/app.py`](../src/perch/app.py)):

@@ -127,8 +127,8 @@ spawns: `host_env()` for a spawn Perch makes itself, and the `host_environment()
 context manager for one Qt makes on its behalf (`QDesktopServices.openUrl`).
 Outside an AppImage the variable is unset and both are no-ops.
 
-**Runtime stub.** `appimagetool` fetches the AppImage `runtime-x86_64` from
-GitHub; `build.sh` accepts `PERCH_APPIMAGE_RUNTIME=/path` to use a local copy
+**Runtime stub.** `build.sh` downloads the AppImage `runtime-x86_64` from
+GitHub and hands it to `appimagetool`; it accepts `PERCH_APPIMAGE_RUNTIME=/path` to use a local copy
 when that download is unreachable. CI (GitHub Actions) is the intended release
 build — the fetch is reliable there.
 
