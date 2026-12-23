@@ -26,6 +26,7 @@ import logging
 import os
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -184,9 +185,9 @@ class KWinBackend(WindowBackend):
         self._scripting: KWinScripting | None = None
         self._connected: bool = False
 
-        # The last snapshot seen of each open window, from events and
-        # queries. Only used to drop repeated reports; get_window always
-        # asks KWin. list_windows replaces it, and losing KWin empties it.
+        # Each open window as last reported, so a report can be compared with
+        # it. A query only adds windows not seen before: overwriting one here
+        # would hide a change whose event is still on its way.
         self._windows: dict[WindowId, WindowInfo] = {}
         # Windows closed lately, newest last: reports about them are dropped.
         self._closed: deque[WindowId] = deque(maxlen=CLOSED_IDS_KEPT)
@@ -480,7 +481,7 @@ class KWinBackend(WindowBackend):
             if info is not None:
                 infos.append(info)
         # A full list: anything missing from it has closed.
-        self._windows = {info.id: info for info in infos}
+        self._windows = {info.id: self._windows.get(info.id, info) for info in infos}
         return infos
 
     async def get_window(self, wid: WindowId) -> WindowInfo:
@@ -488,7 +489,6 @@ class KWinBackend(WindowBackend):
         info = _decode_window(result.get("window"), "get_window")
         if info is None:
             raise BackendError("get_window: KWin sent a malformed window")
-        self._windows[info.id] = info
         return info
 
     async def get_active_window(self) -> WindowInfo | None:
@@ -505,7 +505,6 @@ class KWinBackend(WindowBackend):
         info = _decode_window(payload, "get_active_window")
         if info is None:
             raise BackendError("get_active_window: KWin sent a malformed window")
-        self._windows[info.id] = info
         return info
 
     async def list_outputs(self) -> list[OutputInfo]:
@@ -707,32 +706,44 @@ class KWinBackend(WindowBackend):
         self._emit_window_event(None, lambda: self.window_closed.emit(wid))
 
     def on_window_geometry_changed(self, payload: dict[str, Any]) -> None:
-        info = _decode_window(payload, "WindowGeometryChanged")
+        self._report_change(_decode_window(payload, "WindowGeometryChanged"))
+
+    def on_window_properties_changed(self, payload: dict[str, Any]) -> None:
+        self._report_change(_decode_window(payload, "WindowPropertiesChanged"))
+
+    def _report_change(self, info: WindowInfo | None) -> None:
+        """Emit what changed since the last report of this window.
+
+        Both script events carry the whole window, so either one reports
+        everything, and the second of a pair finds nothing new. Geometry,
+        monitor and desktop go out as geometry_changed, the only event Perch
+        records a placement from (docs/03); every other field as
+        window_changed, first, as on X11.
+        """
         if info is None or info.id in self._closed:
             return
         previous = self._windows.get(info.id)
         self._windows[info.id] = info
-        if (
+        placed = (
             previous is None
             or previous.geometry != info.geometry
             or previous.monitor != info.monitor
             or previous.desktop != info.desktop
-        ):
-            self._emit_window_event(
-                info.monitor,
-                lambda: self.geometry_changed.emit(
-                    info.id, info.geometry, info.monitor, info.desktop
-                ),
-            )
+        )
+        changed = previous is None or info != replace(
+            previous, geometry=info.geometry, monitor=info.monitor, desktop=info.desktop
+        )
 
-    def on_window_properties_changed(self, payload: dict[str, Any]) -> None:
-        info = _decode_window(payload, "WindowPropertiesChanged")
-        if info is None or info.id in self._closed:
-            return
-        if self._windows.get(info.id) == info:
-            return
-        self._windows[info.id] = info
-        self._emit_window_event(info.monitor, lambda: self.window_changed.emit(info))
+        def emit() -> None:
+            if changed:
+                self.window_changed.emit(info)
+            if placed:
+                self.geometry_changed.emit(
+                    info.id, info.geometry, info.monitor, info.desktop
+                )
+
+        if changed or placed:
+            self._emit_window_event(info.monitor, emit)
 
     def _emit_window_event(self, monitor: OutputName | None, emit: Callable[[], None]) -> None:
         """Emit now, or hold until the output the event names is announced.

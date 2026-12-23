@@ -110,7 +110,7 @@ Every method on `io.github.milnet01.Perch.KWin1` has signature `s` (one JSON-enc
 | `workspace.windowAdded(window)` | `WindowAdded` | `id, app_id, old_app_id, wm_class, title, pid, type, state, x, y, w, h, output, desktop, role` |
 | `workspace.windowRemoved(window)` | `WindowRemoved` | `id` |
 | `window.frameGeometryChanged(old)` | `WindowGeometryChanged` (debounced) | same as `WindowAdded` (full snapshot) |
-| `window.captionChanged()` (and other property signals) | `WindowPropertiesChanged` (debounced) | same as `WindowAdded` |
+| `window.captionChanged()` (and other property signals, `desktopsChanged` included) | `WindowPropertiesChanged` (debounced) | same as `WindowAdded` |
 | `workspace.screensChanged()` | `OutputsChanged` | empty string (Perch re-queries via `queryOutputs` command) |
 
 `id` is `window.internalId.toString()` (a QUuid), stable for the window's lifetime. `desktop` is 0-based (`-1` = sticky / all desktops); the script converts from KWin's 1-based `x11DesktopNumber` at the boundary.

@@ -777,6 +777,58 @@ def test_on_window_properties_changed_emits_window_changed() -> None:
     assert changed == [WindowType.DIALOG]
 
 
+_EDITOR = {
+    "id": "w-1", "app_id": "editor", "title": "old", "type": "normal",
+    "state": "normal", "x": 0, "y": 0, "w": 100, "h": 100,
+    "output": "HDMI-A-1", "desktop": 0,
+}
+
+
+def _log_changes(b: KWinBackend) -> list[object]:
+    seen: list[object] = []
+    b.window_changed.connect(lambda info: seen.append((info.title, info.state)))
+    b.geometry_changed.connect(lambda _wid, g, _m, d: seen.append((g.x, d)))
+    return seen
+
+
+def test_a_property_change_sent_with_a_move_is_still_reported() -> None:
+    """The script sends both events from one snapshot, the move first. The
+    property change goes out first, so the move is recorded for the new title."""
+    b = _drive_events()
+    b.on_window_added(_EDITOR)
+    seen = _log_changes(b)
+    after = {**_EDITOR, "x": 50, "title": "new", "state": "maximized"}
+    b.on_window_geometry_changed(after)
+    b.on_window_properties_changed(after)
+    assert seen == [("new", WindowState.MAXIMIZED), (50, 0)]
+
+
+def test_a_move_to_another_desktop_alone_is_a_placement() -> None:
+    """The script sends it as a property change; only geometry_changed is recorded."""
+    b = _drive_events()
+    b.on_window_added(_EDITOR)
+    seen = _log_changes(b)
+    b.on_window_properties_changed({**_EDITOR, "desktop": 2})
+    assert seen == [(0, 2)]
+
+
+async def test_a_query_does_not_hide_a_change_still_on_its_way() -> None:
+    b = _drive_events()
+    b.on_window_added(_EDITOR)
+    seen = _log_changes(b)
+    after = {**_EDITOR, "title": "new"}
+
+    async def answer(op: dict[str, Any], **_: Any) -> dict[str, Any]:
+        return {"window": after, "windows": [after]}
+
+    b._call = answer  # type: ignore[assignment]
+    await b.list_windows()
+    await b.get_window("w-1")
+    await b.get_active_window()
+    b.on_window_properties_changed(after)
+    assert seen == [("new", WindowState.NORMAL)]
+
+
 async def test_on_outputs_changed_reconciles_added_changed_removed(
     wayland_env: None,
     _bus_setup: AsyncMock,
