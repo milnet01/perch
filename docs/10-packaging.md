@@ -324,7 +324,7 @@ license=('GPL-3.0-or-later')
 depends=('python>=3.12' 'pyside6>=6.8' 'python-qasync>=0.28' 'python-sdbus>=0.14.2' 'python-xlib>=0.33' 'python-tomlkit>=0.13')
 makedepends=('python-build' 'python-installer' 'python-hatchling')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/milnet01/perch/archive/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('…')   # the tag's tarball, re-pinned after tagging
 
 build() {
   cd "$pkgname-$pkgver"
@@ -471,7 +471,7 @@ a release is tagged.
   going-live work is PERC-0002, see [`ROADMAP.md`](../ROADMAP.md)):
   - openSUSE OBS: re-run `packaging/submit/obs.sh` to upload the new tarball.
 
-  - AUR: `perch` PKGBUILD `pkgver` bumped and pushed manually.
+  - AUR: once the tarball digest is re-pinned, run `packaging/submit/aur.sh perch`.
   - KDE Store: once live, points at the new release's files.
 
 The `cut-release` skill drives the full sequence; see CLAUDE.md for skill wiring.

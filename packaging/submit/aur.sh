@@ -64,6 +64,19 @@ fi
 # everything else (depends, sums) wherever makepkg exists.
 if [[ "$PKGNAME" == "perch" ]]; then
     python3 tools/version_lockstep_check.py
+    # The lockstep cannot see the digest: a version bump leaves the previous
+    # release's there until it is re-pinned.
+    URL="$(sed -n 's/^\tsource = .*:://p' "$PKG_DIR/.SRCINFO")"
+    if ! DIGEST="$(curl -fsSL --connect-timeout 10 --max-time 120 "$URL" | sha256sum | cut -d' ' -f1)"; then
+        echo "error: could not fetch $URL -- is the release tagged and pushed?" >&2
+        exit 1
+    fi
+    for f in PKGBUILD .SRCINFO; do
+        if ! grep -qF "$DIGEST" "$PKG_DIR/$f"; then
+            echo "error: $PKG_DIR/$f does not carry the release tarball's sha256, $DIGEST" >&2
+            exit 1
+        fi
+    done
 fi
 if command -v makepkg >/dev/null 2>&1; then
     if ! diff -u "$PKG_DIR/.SRCINFO" <(cd "$PKG_DIR" && makepkg --printsrcinfo); then

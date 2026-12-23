@@ -6,10 +6,13 @@ that would build, download or publish something, so nothing leaves the test.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -190,3 +193,29 @@ def test_aur_first_push_goes_to_master_whatever_the_default_branch(tmp_path: Pat
         text=True,
     ).stdout.split()
     assert heads == ["refs/heads/master"]
+
+
+@pytest.mark.parametrize("served", ["the pinned tarball", "another tarball"])
+def test_aur_stable_needs_the_release_tarballs_digest(tmp_path: Path, served: str) -> None:
+    """A version bump leaves the previous release's digest behind."""
+    pinned = hashlib.sha256(b"the pinned tarball").hexdigest()
+    for name in ("PKGBUILD", ".SRCINFO"):
+        _copy(tmp_path, f"packaging/aur/{name}")
+        path = tmp_path / "packaging/aur" / name
+        text = path.read_text(encoding="utf-8")
+        old = text.split("sha256sums")[1].splitlines()[0].strip("=() '")
+        path.write_text(text.replace(old, pinned), encoding="utf-8")
+    lockstep = tmp_path / "tools/version_lockstep_check.py"
+    lockstep.parent.mkdir()
+    lockstep.touch()
+    _stub(tmp_path / "bin", "curl", f"printf %s '{served}'")
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+
+    done = _aur(tmp_path, "perch", remote, dry_run=True)
+
+    if served == "the pinned tarball":
+        assert done.returncode == 0, done.stderr
+    else:
+        assert done.returncode != 0
+        assert "sha256" in done.stderr

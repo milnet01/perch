@@ -22,6 +22,6 @@ pkgbase = perch
 	optdepends = xdg-desktop-portal-kde: preferred portal impl on Plasma 6
 	optdepends = python-i3ipc: Sway backend (optional; Perch degrades gracefully without it)
 	source = perch-2.1.0.tar.gz::https://github.com/milnet01/perch/archive/v2.1.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = 8fdb90d1684f2d003a4e8b2e16f4dc05b022e8d9b750744f2b0eb4ed9f6e1210
 
 pkgname = perch
