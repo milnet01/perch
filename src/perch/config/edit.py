@@ -554,22 +554,6 @@ def add_layout_entry(
     windows.append(_entry_for(windows, entry))
 
 
-def update_layout_entry(
-    document: TOMLDocument,
-    layout_name: str,
-    index: int,
-    entry: LayoutEntry,
-) -> None:
-    """Replace the entry at ``index`` with ``entry``."""
-    windows = _layout_windows(document, layout_name)
-    if not 0 <= index < len(windows):
-        raise ConfigEditError(
-            f"update_layout_entry: index {index} out of range "
-            f"(0..{len(windows) - 1})"
-        )
-    windows[index] = _entry_for(windows, entry)
-
-
 def delete_layout_entry(
     document: TOMLDocument, layout_name: str, index: int
 ) -> None:
@@ -581,18 +565,6 @@ def delete_layout_entry(
             f"(0..{len(windows) - 1})"
         )
     del windows[index]
-
-
-def reorder_layout_entries(
-    document: TOMLDocument, layout_name: str, new_order: list[int]
-) -> None:
-    """Rewrite the layout's windows array to ``new_order``."""
-    _reorder_in_place(
-        _layout_windows(document, layout_name),
-        new_order,
-        "reorder_layout_entries",
-        "entries",
-    )
 
 
 # ── Profiles section ────────────────────────────────────────────────────

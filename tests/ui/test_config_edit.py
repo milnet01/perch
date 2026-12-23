@@ -23,10 +23,8 @@ from perch.config.edit import (
     delete_rule,
     rename_layout,
     reorder_exclusions,
-    reorder_layout_entries,
     reorder_rules,
     set_layout_description,
-    update_layout_entry,
     update_rule,
 )
 from perch.config.loader import validate_text
@@ -315,41 +313,12 @@ def test_add_layout_entry_appends() -> None:
     assert "right-half" in tomlkit.dumps(doc)
 
 
-def test_update_layout_entry_replaces_at_index() -> None:
-    doc = _load_fixture()
-    update_layout_entry(doc, "coding", 0, _entry("neovim", "left-half"))
-    # Replaced, not appended: the one entry is the new one.
-    assert [w["match"] for w in _coding_windows(doc)] == [{"app_id": "neovim"}]
-    assert "left-half" in tomlkit.dumps(doc)
-
-
-def test_update_layout_entry_rejects_out_of_range() -> None:
-    doc = _load_fixture()
-    with pytest.raises(ConfigEditError):
-        update_layout_entry(doc, "coding", 99, _entry("x", "maximize"))
-
-
 def test_delete_layout_entry_removes_at_index() -> None:
     doc = _load_fixture()
     add_layout_entry(doc, "coding", _entry("zzz-added-then-deleted", "right-half"))
     delete_layout_entry(doc, "coding", 1)
     out = tomlkit.dumps(doc)
     assert "zzz-added-then-deleted" not in out
-
-
-def test_reorder_layout_entries_respects_permutation() -> None:
-    doc = _load_fixture()
-    add_layout_entry(doc, "coding", _entry("firefox", "right-half"))
-    add_layout_entry(doc, "coding", _entry("konsole", "bottom-half"))
-    reorder_layout_entries(doc, "coding", [2, 0, 1])
-    order = [w["match"]["app_id"] for w in _coding_windows(doc)]
-    assert order == ["konsole", "code", "firefox"]
-
-
-def test_reorder_layout_entries_rejects_bad_permutation() -> None:
-    doc = _load_fixture()
-    with pytest.raises(ConfigEditError):
-        reorder_layout_entries(doc, "coding", [0, 0])
 
 
 def test_layout_entry_with_percent_geometry_roundtrips() -> None:
@@ -670,10 +639,8 @@ def _app_ids(doc: tomlkit.TOMLDocument) -> list[str | None]:
 def test_layout_entry_mutators_accept_an_inline_windows_array() -> None:
     doc = _inline_windows_doc()
     add_layout_entry(doc, "coding", _entry("c", "maximized"))
-    update_layout_entry(doc, "coding", 0, _entry("z", "left-half"))
-    reorder_layout_entries(doc, "coding", [2, 1, 0])
-    delete_layout_entry(doc, "coding", 1)
-    assert _app_ids(doc) == ["c", "z"]
+    delete_layout_entry(doc, "coding", 0)
+    assert _app_ids(doc) == ["b", "c"]
 
 
 def test_layout_entry_mutators_reject_a_non_array_windows_value() -> None:
