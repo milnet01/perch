@@ -180,7 +180,7 @@ plan. The decisions worth knowing without opening it:
 
 Build it with [`packaging/flathub/flatpak-build.sh`](../packaging/flathub/flatpak-build.sh),
 which builds offline from pinned sources. `BUNDLE=<file>` also writes the
-release file; it names the Flathub remote as where Flatpak fetches
+release file, once the smoke checks pass; it names the Flathub remote as where Flatpak fetches
 `org.freedesktop.Platform`, so `flatpak install --user <file>` works on a
 machine that lacks the runtime. A Flatpak installed from a file does not
 update itself.

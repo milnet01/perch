@@ -93,3 +93,48 @@ def test_appimage_refuses_a_runtime_stub_with_the_wrong_hash(tmp_path: Path) -> 
     assert done.returncode != 0
     assert "sha256" in done.stderr
     assert not list((tmp_path / "dist").iterdir()), "packed an AppImage around an unverified stub"
+
+
+# --- Flatpak -----------------------------------------------------------------
+
+#: ``flatpak``: the ldd smoke check exits with $LDD_RC; build-bundle writes its file.
+_FAKE_FLATPAK = """
+case "$*" in
+  *--command=sh*) exit "$LDD_RC" ;;
+  build-bundle*) echo bundle > "${@: -3:1}" ;;
+esac
+"""
+
+
+def _flatpak_build(tree: Path, ldd_rc: int) -> tuple[int, Path]:
+    _copy(
+        tree,
+        "packaging/flathub/flatpak-build.sh",
+        "packaging/flathub/io.github.milnet01.Perch.yml",
+        "packaging/flathub/python3-deps.yaml",
+    )
+    _stub(tree / "bin", "flatpak-builder", "exit 0")
+    _stub(tree / "bin", "flatpak", _FAKE_FLATPAK)
+    bundle = tree / "dist" / "perch.flatpak"
+    bundle.parent.mkdir()
+    bundle.write_text("from an earlier build", encoding="utf-8")
+    done = _run(
+        tree,
+        "packaging/flathub/flatpak-build.sh",
+        LOCAL="0",
+        BUNDLE=str(bundle),
+        LDD_RC=str(ldd_rc),
+    )
+    return done.returncode, bundle
+
+
+def test_flatpak_smoke_failure_leaves_no_bundle(tmp_path: Path) -> None:
+    returncode, bundle = _flatpak_build(tmp_path, ldd_rc=1)
+    assert returncode != 0
+    assert not bundle.exists()
+
+
+def test_flatpak_bundle_is_written_after_a_green_smoke(tmp_path: Path) -> None:
+    returncode, bundle = _flatpak_build(tmp_path, ldd_rc=0)
+    assert returncode == 0
+    assert bundle.read_text(encoding="utf-8") == "bundle\n"

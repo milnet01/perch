@@ -82,21 +82,14 @@ fi
 # today; a module that needed either would have to narrow this.
 export GIT_CONFIG_GLOBAL=/dev/null
 
+# A failed run must not leave an earlier build's release file looking current.
+[[ -z "${BUNDLE:-}" ]] || rm -f "$BUNDLE"
+
 echo ">> flatpak-builder: build (offline; all sources pinned)"
 flatpak-builder \
     --user --force-clean --disable-rofiles-fuse \
     --repo="$REPODIR" \
     "$BUILDDIR" "$MANIFEST"
-
-# The release file. --runtime-repo lets `flatpak install perch.flatpak`
-# fetch org.freedesktop.Platform itself on a machine that lacks it.
-if [[ -n "${BUNDLE:-}" ]]; then
-    echo ">> bundle: $BUNDLE"
-    mkdir -p "$(dirname "$BUNDLE")"
-    flatpak build-bundle \
-        --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-        "$REPODIR" "$BUNDLE" "$APP_ID" master
-fi
 
 echo ">> install --user from the local repo"
 flatpak-builder --user --force-clean --install \
@@ -132,6 +125,18 @@ flatpak run --command=sh "$APP_ID" -c '
     done
     exit "$missing"'
 echo "   all bundled libraries resolve"
+
+# Written only once the smoke checks pass, so a file at $BUNDLE is one that
+# passed them.
+# The release file. --runtime-repo lets `flatpak install perch.flatpak`
+# fetch org.freedesktop.Platform itself on a machine that lacks it.
+if [[ -n "${BUNDLE:-}" ]]; then
+    echo ">> bundle: $BUNDLE"
+    mkdir -p "$(dirname "$BUNDLE")"
+    flatpak build-bundle \
+        --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+        "$REPODIR" "$BUNDLE" "$APP_ID" master
+fi
 
 cat <<'EOT'
 
