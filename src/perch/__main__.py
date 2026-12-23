@@ -83,7 +83,8 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Open the settings window: in the running Perch if there is one, "
-            "otherwise start Perch and open it."
+            "otherwise start Perch and open it. While Perch runs, starting "
+            "it again without this does the same."
         ),
     )
     return parser
@@ -138,7 +139,9 @@ def cli(argv: list[str] | None = None) -> int:
 
     instance_lock = acquire_instance_lock()
     if instance_lock is None:
-        if args.settings and request_settings():
+        # With or without --settings: where the tray is hidden, starting
+        # Perch again from the app menu is the way to its window.
+        if request_settings():
             log.info("asked the running Perch to open its settings window")
             return 0
         _report_already_running()

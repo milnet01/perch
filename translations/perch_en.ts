@@ -1365,38 +1365,38 @@ Your changes were not saved.</source>
 <context>
     <name>perch.app</name>
     <message>
-        <location filename="../src/perch/app.py" line="109"/>
+        <location filename="../src/perch/app.py" line="110"/>
         <source>Perch — tray icon unavailable</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="116"/>
-        <source>Perch will continue running in the background; the config dialog is still reachable from &lt;code&gt;perch --settings&lt;/code&gt;.</source>
+        <location filename="../src/perch/app.py" line="117"/>
+        <source>Perch is running in the background. To open its settings, start Perch again from your app menu.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="366"/>
+        <location filename="../src/perch/app.py" line="379"/>
         <source>About Perch</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="371"/>
+        <location filename="../src/perch/app.py" line="384"/>
         <source>&lt;h3&gt;Perch {version}&lt;/h3&gt;&lt;p&gt;Persistent, compositor-aware window geometry manager for Linux desktops.&lt;/p&gt;&lt;p&gt;License: GPL-3.0-or-later&lt;br&gt;Home: &lt;a href=&quot;https://github.com/milnet01/perch&quot;&gt;github.com/milnet01/perch&lt;/a&gt;&lt;/p&gt;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="468"/>
+        <location filename="../src/perch/app.py" line="481"/>
         <source>Snap window: {name}</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="726"/>
+        <location filename="../src/perch/app.py" line="734"/>
         <source>This window has no application name, so Perch cannot exclude it.</source>
         <extracomment>Quiet period before the tray&apos;s Windows menu is rebuilt. A terminal or a browser can retitle itself many times a second; one rebuild per burst.</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/app.py" line="745"/>
+        <location filename="../src/perch/app.py" line="753"/>
         <source>Could not exclude {app}: {reason}
 Fix config.toml, or use Settings → Exclusions.</source>
         <translation type="unfinished"></translation>
@@ -1411,7 +1411,7 @@ Fix config.toml, or use Settings → Exclusions.</source>
 <context>
     <name>perch.autostart</name>
     <message>
-        <location filename="../src/perch/autostart.py" line="189"/>
+        <location filename="../src/perch/autostart.py" line="190"/>
         <source>Perch keeps window geometry in sync across sessions.</source>
         <extracomment>Stable basename for the autostart desktop file. It is the installed desktop file&apos;s id, so session managers can correlate Perch&apos;s autostart entry with the application. Type of the ``sdbus.DbusInterfaceCommonAsync`` subclass we pass around. Kept as ``Any`` because the import is lazy — on a test box without an sdbus build we still want :func:`sync` to import without exploding. Portal root object path — every portal interface lives on the same object. Success code of an ``org.freedesktop.portal.Request`` response. How long to wait for the Request&apos;s ``Response`` signal. The portal shows a permission dialog on the first call per install and the response only arrives once the user has answered, so this is deliberately generous — the call runs as a background task and blocks nothing.</extracomment>
         <translation type="unfinished"></translation>
@@ -1435,7 +1435,7 @@ Fix config.toml, or use Settings → Exclusions.</source>
 <context>
     <name>perch.cli</name>
     <message>
-        <location filename="../src/perch/__main__.py" line="194"/>
+        <location filename="../src/perch/__main__.py" line="197"/>
         <source>Perch is already running. Look for its icon in the system tray.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1558,11 +1558,6 @@ Fix config.toml, or use Settings → Exclusions.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../src/perch/ui/onboarding.py" line="140"/>
-        <source>Couldn&apos;t confirm a tray host — Perch still runs; reach it with &lt;code&gt;perch --settings&lt;/code&gt;.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <location filename="../src/perch/ui/onboarding.py" line="157"/>
         <source>Start Perch at login</source>
         <translation type="unfinished"></translation>
@@ -1581,6 +1576,11 @@ Fix config.toml, or use Settings → Exclusions.</source>
         <location filename="../src/perch/ui/onboarding.py" line="192"/>
         <source>GNOME extension needed</source>
         <extracomment>One label per real backend. Keyed by class name so this module does not import :mod:`perch.backend`. ``MockBackend`` is deliberately absent — it means no compatible compositor was found, which is the ⚠ case. Public because it states a contract a test should hold us to: every real backend has exactly one label, so adding a backend without a label here is a caught omission rather than a silent &quot;limited mode&quot;.</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/perch/ui/onboarding.py" line="140"/>
+        <source>Couldn&apos;t confirm a tray host — Perch still runs. To open its settings, start Perch again from your app menu.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

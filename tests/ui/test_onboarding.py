@@ -71,10 +71,10 @@ def test_tray_row_on_gnome_wayland_offers_the_extension() -> None:
     assert onboarding.APPINDICATOR_EXTENSION_URL in result.detail
 
 
-def test_tray_row_elsewhere_points_at_the_settings_command() -> None:
+def test_tray_row_elsewhere_says_how_to_open_settings() -> None:
     result = check_tray(have_host=False, gnome=False)
     assert result.badge == BADGE_WARN
-    assert "perch --settings" in result.detail
+    assert "start Perch again" in result.detail
     # The AppIndicator guidance is GNOME-specific — offering it on KDE or
     # Xfce would send the user after an extension that does not apply.
     assert "AppIndicator" not in result.detail

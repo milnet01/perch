@@ -116,8 +116,8 @@ def _appindicator_hint_box() -> QMessageBox:
     box.setInformativeText(
         QCoreApplication.translate(
             "perch.app",
-            "Perch will continue running in the background; the config dialog "
-            "is still reachable from <code>perch --settings</code>.",
+            "Perch is running in the background. To open its settings, start "
+            "Perch again from your app menu.",
         )
     )
     box.setStandardButtons(QMessageBox.StandardButton.Ok)

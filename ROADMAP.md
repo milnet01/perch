@@ -5104,8 +5104,10 @@ Goal: fewer first-run support tickets; the config is safe.
   Source: build-PERC-0092-2026-12-23.
   Priority: 2.
 
-- 📋 [PERC-0256] **Tell Flatpak users a Settings command that works.**
+- ✅ [PERC-0256] **Tell Flatpak users a Settings command that works.**
   The tray hint and the setup wizard say to run `perch --settings`. In the Flatpak the command is `flatpak run io.github.milnet01.Perch --settings`. On GNOME without a tray this is the only way to Settings. Starting Perch again from the app list only says it is already running; opening Settings there would need no command at all.
+  Starting Perch while it runs opens the running copy's Settings, so no
+  command is needed. The hint and the wizard say so.
   **Layman:** Without a tray icon, Perch says to run a command to open its settings; in the Flatpak that command does not exist.
   Kind: fix.
   Source: PERC-0255-2026-12-23.

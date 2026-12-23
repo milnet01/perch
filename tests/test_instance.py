@@ -127,15 +127,17 @@ def test_no_running_copy_means_no_delivery(
     assert instance.request_settings(timeout_ms=200) is False
 
 
-def test_cli_settings_hands_off_to_the_running_copy(
+@pytest.mark.parametrize("argv", [["--settings"], []])
+def test_a_second_start_opens_the_running_copys_settings(
+    argv: list[str],
     qapp: object,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     xdg_env: Path,
 ) -> None:
-    """docs/08 offers `perch --settings` as the way in when the tray is
-    invisible; with a second copy refused, it has to open the first's
-    window, not report "already running"."""
+    """docs/08 offers starting Perch again as the way in when the tray is
+    invisible: from the app menu it only said "already running", and the
+    command it named does not exist in the Flatpak (PERC-0256)."""
     del qapp, xdg_env
     from perch import __main__ as entry
 
@@ -153,7 +155,7 @@ def test_cli_settings_hands_off_to_the_running_copy(
     # Without the guard a regression past the lock check runs the whole
     # app and the suite hangs instead of failing.
     monkeypatch.setattr("perch.app.main", _must_not_run)
-    assert entry.cli(["--settings"]) == 0
+    assert entry.cli(argv) == 0
     assert requests == [True]
     assert "already running" not in capsys.readouterr().err
 

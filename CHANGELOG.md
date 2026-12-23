@@ -16,6 +16,12 @@ Sections under each release are populated on a best-effort basis — empty secti
   extension of its own: click **Install** when Perch offers it, then log
   out and back in once. For GNOME 48 or later; tested on GNOME 51.
 
+### Changed
+
+- **Starting Perch again opens its settings** (PERC-0256)
+  Before, a second start only said that Perch was already running. This is
+  the way in where the desktop hides the tray icon.
+
 ### Fixed
 
 - **The monitor warning updates while an editor is open** (PERC-0252)

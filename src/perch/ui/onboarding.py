@@ -139,8 +139,8 @@ def check_tray(
         QCoreApplication.translate("perch.ui.onboarding", "Tray icon not confirmed"),
         QCoreApplication.translate(
             "perch.ui.onboarding",
-            "Couldn't confirm a tray host — Perch still runs; reach it with "
-            "<code>perch --settings</code>.",
+            "Couldn't confirm a tray host — Perch still runs. To open its "
+            "settings, start Perch again from your app menu.",
         ),
     )
 

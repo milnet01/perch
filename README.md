@@ -59,8 +59,8 @@ uses to open itself. Install your distribution's `fuse3` package, or add
 Right-click the tray icon for the menu. To start Perch when you log in, choose
 **Configure Perch…** and tick **Start Perch at login** on the General page.
 
-**Can't see the icon?** Some desktops hide tray icons. Open the settings window
-directly instead:
+**Can't see the icon?** Some desktops hide tray icons. Start Perch again to open
+its settings window. From a terminal:
 
 ```bash
 ./Perch-2.2.0-x86_64.AppImage --settings
