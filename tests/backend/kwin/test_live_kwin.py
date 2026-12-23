@@ -329,6 +329,65 @@ def test_a_moved_window_reports_its_new_geometry() -> None:
     _in_fresh_process(_scenario_moved_window)
 
 
+# ── A closed window comes back where it was (PERC-0204) ───────────────────
+
+
+async def _scenario_restores_on_reopen(state_file: str) -> None:
+    from perch.config.schema import validate
+    from perch.core.reducer import Reducer
+    from perch.core.state_store import StateStore
+
+    b = _backend()
+    opened = _probe_opened(b)
+    store = StateStore(Path(state_file))
+    reducer = Reducer(
+        backend=b, config=validate({"schema_version": 1}), state_store=store
+    )
+    await b.start()
+    reducer.bind_signals()
+    await reducer.start()
+    # Not where KWin puts a new window, nor the size the probe asks for.
+    target = Geometry(100, 120, 400, 300)
+
+    async def is_open() -> bool:
+        return bool(opened)
+
+    async def remembered() -> bool:
+        record = store.get_last_seen("app:org.example.PerchProbe")
+        return record is not None and record.geometry == target
+
+    async def closed() -> bool:
+        return not reducer.managed_windows()
+
+    async def restored() -> bool:
+        return (await b.get_window(opened[0])).geometry == target
+
+    client = _open_probe_client()
+    try:
+        await _until(is_open, "the probe window to open", 10.0)
+        # Straight to the backend, so the reducer sees a move it did not make.
+        await b.set_geometry(opened[0], target)
+        await _until(remembered, "the move to be remembered")
+        client.kill()
+        client.wait()
+        await _until(closed, "the closed window to be dropped")
+
+        opened.clear()
+        client = _open_probe_client()
+        await _until(is_open, "the probe window to open again", 10.0)
+        await _until(restored, "the reopened window to go back")
+        await _stays(restored, "the reopened window did not stay there", 0.3)
+    finally:
+        client.kill()
+        client.wait()
+        await reducer.stop()
+        await b.stop()
+
+
+def test_a_reopened_window_goes_back_where_it_was(tmp_path: Path) -> None:
+    _in_fresh_process(_scenario_restores_on_reopen, str(tmp_path / "state.json"))
+
+
 # ── A KWin settings reload keeps the script (PERC-0097) ───────────────────
 
 

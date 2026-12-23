@@ -14,9 +14,15 @@ from __future__ import annotations
 
 # The only input is the repo's own translations/perch_en.ts, so defusedxml's
 # hostile-XML guards buy nothing here (semgrep use-defused-xml, PERC-0061).
+import subprocess
 import xml.etree.ElementTree as ET  # nosemgrep
 from pathlib import Path
 
+import PySide6
+import pytest
+from PySide6.QtCore import QCoreApplication, QLocale
+
+from perch import i18n
 from perch.ui.tray import BUILTIN_SNAP_MENU_ITEMS
 
 TS_PATH = Path(__file__).resolve().parents[1] / "translations" / "perch_en.ts"
@@ -65,3 +71,39 @@ def test_snap_labels_extracted_under_tray_context() -> None:
         f"snap labels not extracted under perch.ui.tray: {missing} — "
         "re-run scripts/i18n-update.sh after changing tray strings"
     )
+
+
+def test_a_compiled_catalogue_is_loaded_for_the_users_language(
+    qapp: QCoreApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The repo's catalogue, translated and compiled, must reach the strings
+    the tray looks up."""
+    lrelease = Path(PySide6.__file__).parent / "lrelease"
+    if not lrelease.exists():
+        pytest.skip("PySide6 here has no lrelease")
+    tree = ET.parse(TS_PATH)  # nosemgrep
+    tree.getroot().set("language", "de_DE")
+    for message in tree.getroot().iter("message"):
+        translation = message.find("translation")
+        if translation is not None and message.get("numerus") != "yes":
+            translation.attrib.pop("type", None)
+            translation.text = "de:" + (message.findtext("source") or "")
+    source = tmp_path / "perch_de.ts"
+    tree.write(source, encoding="utf-8", xml_declaration=True)
+    subprocess.run(
+        [str(lrelease), str(source), "-qm", str(tmp_path / "perch_de.qm")],
+        check=True,
+        capture_output=True,
+    )
+    monkeypatch.setenv("PERCH_TRANSLATIONS_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        QLocale, "system", lambda: QLocale(QLocale.Language.German)
+    )
+    label = BUILTIN_SNAP_MENU_ITEMS[0][1]
+    try:
+        i18n.install_translators(qapp)
+        assert QCoreApplication.translate("perch.ui.tray", label) == f"de:{label}"
+    finally:
+        qapp.removeTranslator(i18n._app_translator)
+        qapp.removeTranslator(i18n._qt_translator)
+    assert QCoreApplication.translate("perch.ui.tray", label) == label
