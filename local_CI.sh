@@ -100,6 +100,26 @@ LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/perch-local-ci.XXXXXX") ||
   { printf 'local_CI.sh: cannot create a log directory\n' >&2; exit 2; }
 FAIL_TAIL=60
 
+# CI runs the test job once per entry in its `python-version` matrix. Read those
+# versions out of ci.yml so adding one to the matrix cannot leave this script
+# testing the old set.
+mapfile -t MATRIX < <(
+  sed -n '/python-version: \[/p' .github/workflows/ci.yml |
+    grep -o '[0-9]\+\.[0-9]\+' | sort -u -V
+)
+
+# Progress for `quiet-machine queue`: one task per `run` line below, the pytest
+# line once per interpreter. Counted from this file, so a new check is included.
+# Does nothing where quiet-machine is absent.
+progress() { command -v quiet-machine >/dev/null && quiet-machine tasks "$1" || true; }
+# "[r]un" keeps tools/ci_lockstep_check.py from reading this line as a check.
+count_checks() { grep -cE '^ *(&& )?[r]un "'; }
+if $DOCS_ONLY; then
+  progress "$(sed '/^\$DOCS_ONLY && verdict/q' local_CI.sh | count_checks)"
+else
+  progress "$(($(count_checks <local_CI.sh) - 1 + ${#MATRIX[@]}))"
+fi
+
 run() {  # run "<label>" <command...>
   local label="$1"; shift
   if $VERBOSE; then
@@ -110,6 +130,7 @@ run() {  # run "<label>" <command...>
       printf '   %sFAIL%s: %s\n\n' "$RED" "$RESET" "$label"
       FAILED+=("$label")
     fi
+    progress +1
     return
   fi
   local log="$LOG_DIR/${label//[^[:alnum:]]/_}.log"
@@ -122,6 +143,7 @@ run() {  # run "<label>" <command...>
     printf '\n'
     FAILED+=("$label")
   fi
+  progress +1
 }
 
 need() {  # need <tool> "<install hint>" — records a failure if the tool is absent
@@ -173,13 +195,6 @@ run "eslint (compositor JavaScript)" eslint_js
 $DOCS_ONLY && verdict "docs"
 
 # ==== job: test (ci.yml) =====================================================
-# CI runs this job once per entry in its `python-version` matrix. Read those
-# versions out of ci.yml so adding one to the matrix cannot leave this script
-# testing the old set.
-mapfile -t MATRIX < <(
-  sed -n '/python-version: \[/p' .github/workflows/ci.yml |
-    grep -o '[0-9]\+\.[0-9]\+' | sort -u -V
-)
 if ((${#MATRIX[@]} == 0)); then
   printf '%s\n\n' "${RED}   could not read the python-version matrix from .github/workflows/ci.yml${RESET}"
   FAILED+=("matrix:unreadable")

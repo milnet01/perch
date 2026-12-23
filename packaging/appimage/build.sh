@@ -41,10 +41,15 @@ DIST="$REPO/dist"; mkdir -p "$DIST"      # dist/ is gitignored
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 echo ">> Perch $VERSION  ->  dist/$OUT  (workdir $WORK)"
 
+# Progress for `quiet-machine queue`; does nothing where that tool is absent.
+progress() { command -v quiet-machine >/dev/null && quiet-machine tasks "$1" || true; }
+progress 6
+
 # 1. wheel ---------------------------------------------------------------------
 echo ">> [1/6] building wheel"
 python3 -m pip wheel "$REPO" --no-deps -w "$WORK/wheels" >/dev/null
 WHEEL="$(ls "$WORK/wheels"/perch-*.whl)"
+progress +1
 
 # 2. AppDir via python-appimage ------------------------------------------------
 echo ">> [2/6] assembling AppDir (python-appimage, $MANYLINUX_TAG, cp$PYVER)"
@@ -58,6 +63,7 @@ echo "$WHEEL" > "$RECIPE/requirements.txt"
     --no-packaging -l "$MANYLINUX_TAG" -p "$PYVER" -n Perch "$RECIPE" )
 APPDIR="$WORK/Perch-x86_64"
 [[ -d "$APPDIR" ]] || { echo "ERROR: AppDir not produced" >&2; exit 1; }
+progress +1
 
 # 3. harvest + fold portable system libs ---------------------------------------
 echo ">> [3/6] harvesting portable Qt/xcb system libs (AlmaLinux 8)"
@@ -72,6 +78,7 @@ HOSTLIST="$WORK/host-provided.txt"
 mv "$HARV/host-provided.txt" "$HOSTLIST"     # a manifest, not a library to bundle
 mkdir -p "$APPDIR/usr/lib/perch-runtime-libs"
 cp -a "$HARV/." "$APPDIR/usr/lib/perch-runtime-libs/"
+progress +1
 
 # 4. AppImage runtime stub -----------------------------------------------------
 echo ">> [4/6] obtaining AppImage runtime"
@@ -96,6 +103,7 @@ else
   }
 fi
 chmod +x "$RUNTIME"
+progress +1
 
 # 5. pack ----------------------------------------------------------------------
 echo ">> [5/6] packing $OUT"
@@ -103,6 +111,7 @@ echo ">> [5/6] packing $OUT"
 # AppRun; one call does both.
 AT="$("$WORK/bvenv/bin/python" -c 'from python_appimage.utils.deps import ensure_appimagetool; print(ensure_appimagetool())')"
 env ARCH=x86_64 "$AT" --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$DIST/$OUT"
+progress +1
 
 # 6. verify self-containment ---------------------------------------------------
 # `--version` exits before touching Qt (see src/perch/__main__.py), so it proves
@@ -158,4 +167,5 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
     done
     echo "   tray icons found under $PREFIX"
   '
+progress +1
 echo ">> done: $DIST/$OUT"

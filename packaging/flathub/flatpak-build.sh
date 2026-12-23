@@ -27,6 +27,11 @@ MANIFEST="$HERE/${APP_ID}.yml"
 BUILDDIR="${BUILDDIR:-$HERE/.build}"
 REPODIR="${REPODIR:-$HERE/.repo}"
 
+# Progress for `quiet-machine queue`; does nothing where that tool is absent.
+progress() { command -v quiet-machine >/dev/null && quiet-machine tasks "$1" || true; }
+# Build, install, three smoke checks, and the release file when asked for.
+if [[ -n "${BUNDLE:-}" ]]; then progress 6; else progress 5; fi
+
 if [[ ! -f "$HERE/python3-deps.yaml" ]]; then
     echo "!! python3-deps.yaml missing -- run generate-pip-sources.sh first" >&2
     exit 1
@@ -90,10 +95,12 @@ flatpak-builder \
     --user --force-clean --disable-rofiles-fuse \
     --repo="$REPODIR" \
     "$BUILDDIR" "$MANIFEST"
+progress +1
 
 echo ">> install --user from the local repo"
 flatpak-builder --user --force-clean --install \
     "$BUILDDIR" "$MANIFEST"
+progress +1
 
 # --- Smoke. Three checks, because they fail differently. ---------------------
 # `--check-config` returns BEFORE any Qt import (see src/perch/__main__.py), so
@@ -107,10 +114,12 @@ flatpak-builder --user --force-clean --install \
 echo ">> smoke 1/3: perch --version and --check-config"
 flatpak run --command=perch "$APP_ID" --version
 flatpak run --command=perch "$APP_ID" --check-config
+progress +1
 
 echo ">> smoke 2/3: the runtime imports resolve inside the sandbox"
 flatpak run --command=python3 "$APP_ID" -c \
     'import PySide6.QtWidgets, PySide6.QtNetwork, PySide6.QtDBus, PySide6.QtSvg, qasync, sdbus, Xlib, tomlkit, regex, perch.instance; print("PERCH_IMPORTS_OK")'
+progress +1
 
 echo ">> smoke 3/3: every bundled library finds its dependencies"
 # shellcheck disable=SC2016  # expanded inside the sandbox, not here
@@ -125,6 +134,7 @@ flatpak run --command=sh "$APP_ID" -c '
     done
     exit "$missing"'
 echo "   all bundled libraries resolve"
+progress +1
 
 # Written only once the smoke checks pass, so a file at $BUNDLE is one that
 # passed them.
@@ -136,6 +146,7 @@ if [[ -n "${BUNDLE:-}" ]]; then
     flatpak build-bundle \
         --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
         "$REPODIR" "$BUNDLE" "$APP_ID" master
+    progress +1
 fi
 
 cat <<'EOT'
