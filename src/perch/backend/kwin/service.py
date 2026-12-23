@@ -15,7 +15,6 @@ instance don't consume the first command queued for the new one.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from collections import deque
@@ -24,9 +23,11 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Protocol
 
-from sdbus import DbusInterfaceCommonAsync, dbus_method_async, get_current_message
+from sdbus import DbusInterfaceCommonAsync, dbus_method_async
 
 from perch.backend.base import BackendDisconnected
+from perch.backend.session_bus import current_sender as _current_sender
+from perch.backend.session_bus import json_object as _safe_json
 
 from . import INTERFACE_NAME, OBJECT_PATH, SERVICE_NAME
 from .protocol import encode_command, encode_nop
@@ -357,26 +358,6 @@ class _Wake(Enum):
     """Sentinel from :meth:`PerchKWin1._next_or_invalidated`."""
 
     INVALIDATED = auto()
-
-
-def _current_sender() -> str | None:
-    """The unique bus name of the caller, or ``None`` outside a dispatch."""
-    try:
-        message = get_current_message()
-    except LookupError:
-        return None
-    return getattr(message, "sender", None)
-
-
-def _safe_json(payload: str) -> dict[str, Any] | None:
-    """Parse a JSON object, returning ``None`` (not raising) on malformed input."""
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    return data
 
 
 __all__ = [

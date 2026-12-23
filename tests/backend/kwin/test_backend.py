@@ -367,7 +367,7 @@ async def test_list_windows_round_trips_and_decodes(started_backend: Any) -> Non
     wins = await b.list_windows()
     assert [w.app_id for w in wins] == ["firefox", "kitty"]
     # Cached for get_window fast path.
-    assert b._windows["w-1"].id == "w-1"
+    assert b._feed.windows["w-1"].id == "w-1"
 
 
 async def test_list_windows_drops_malformed_entries(started_backend: Any) -> None:
@@ -907,7 +907,7 @@ async def test_on_outputs_changed_reconciles_added_changed_removed(
 
     b.on_outputs_changed()
     # Background task; drain it.
-    pending = [t for t in b._bg_tasks]
+    pending = [t for t in b._feed.tasks]
     for t in pending:
         await t
 
@@ -1059,7 +1059,7 @@ async def test_stop_cancels_background_tasks(started_backend: Any) -> None:
         await blocker.wait()
 
     task = asyncio.create_task(_slow())
-    b._bg_tasks.add(task)
+    b._feed.tasks.add(task)
     await b.stop()
     assert task.cancelled()
 
@@ -1104,9 +1104,9 @@ def _win(wid: str, output: str = "A", **extra: Any) -> dict[str, Any]:
 
 async def _drain(b: KWinBackend) -> None:
     for _ in range(50):
-        if not b._bg_tasks:
+        if not b._feed.tasks:
             return
-        await asyncio.gather(*list(b._bg_tasks), return_exceptions=True)
+        await asyncio.gather(*list(b._feed.tasks), return_exceptions=True)
 
 
 async def test_plasma_5_is_refused(
@@ -1297,7 +1297,7 @@ def test_no_window_events_after_a_window_closes() -> None:
     b.on_window_geometry_changed(_win("w-1", x=5))
     b.on_window_properties_changed(_win("w-1", title="t"))
     assert seen == []
-    assert "w-1" not in b._windows
+    assert "w-1" not in b._feed.windows
 
 
 async def test_stop_releases_the_bus_name(
@@ -1329,11 +1329,11 @@ async def test_the_window_cache_forgets_closed_and_lost_windows(
     b.on_window_added(_win("old"))
     b._service.execute = AsyncMock(return_value={"ok": True, "windows": [_win("w1")]})
     await b.list_windows()
-    assert set(b._windows) == {"w1"}
+    assert set(b._feed.windows) == {"w1"}
     changes.queue.put_nowait((":1.10", ""))
     for _ in range(5):
         await asyncio.sleep(0)
-    assert b._windows == {}
+    assert b._feed.windows == {}
     await b.stop()
 
 

@@ -1,4 +1,4 @@
-"""Claiming Perch's well-known name on the session bus.
+"""Perch on the session bus: its well-known name, and who is calling.
 
 The KWin and GNOME backends each claim ``io.github.milnet01.Perch`` on the
 connection they talk to the compositor through: the compositor side then
@@ -8,7 +8,11 @@ answers that name's owner and nobody else (docs/security-standards.md
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
+from typing import Any
+
+from sdbus import get_current_message
 
 #: Releases what :func:`claim_session_name` claimed.
 ReleaseName = Callable[[], Awaitable[None]]
@@ -43,3 +47,23 @@ async def claim_session_name(service_name: str) -> ReleaseName:
         await bus.call_async(msg)
 
     return release
+
+
+def current_sender() -> str | None:
+    """The unique bus name of the caller, or ``None`` outside a dispatch."""
+    try:
+        message = get_current_message()
+    except LookupError:
+        return None
+    return getattr(message, "sender", None)
+
+
+def json_object(payload: str) -> dict[str, Any] | None:
+    """Parse a JSON object, returning ``None`` (not raising) on malformed input."""
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data

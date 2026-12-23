@@ -24,9 +24,7 @@ import asyncio
 import contextlib
 import logging
 import os
-from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +39,7 @@ from perch.backend.base import (
     UnknownWindow,
     WindowBackend,
 )
+from perch.backend.event_feed import EventFeed
 from perch.backend.session_bus import ReleaseName, claim_session_name
 from perch.backend.types import (
     Capabilities,
@@ -53,7 +52,6 @@ from perch.backend.types import (
     WindowState,
 )
 from perch.logging_privacy import redact_payload, summarize_keys
-from perch.tasks import spawn
 
 from . import PLUGIN_ID, SCRIPT_LOAD_NAME, SERVICE_NAME
 from .hotkeys import (
@@ -105,10 +103,6 @@ COMMAND_TIMEOUT_S = 5.0
 #: longer than the heartbeat ceiling plus this margin means its poll chain
 #: is broken; the backend then reloads it.
 POLL_WATCHDOG_S = POLL_CEILING_SECONDS + 5.0
-
-#: How many closed window ids are remembered, so late reports for them are
-#: dropped (``window_closed`` is terminal, docs/03 §Event ordering).
-CLOSED_IDS_KEPT = 256
 
 #: KWin names the stand-in output it creates while every monitor is off
 #: "Placeholder-N"; it is not a monitor, so list_outputs leaves it out.
@@ -185,29 +179,11 @@ class KWinBackend(WindowBackend):
         self._scripting: KWinScripting | None = None
         self._connected: bool = False
 
-        # Each open window as last reported, so a report can be compared with
-        # it. A query only adds windows not seen before: overwriting one here
-        # would hide a change whose event is still on its way.
-        self._windows: dict[WindowId, WindowInfo] = {}
-        # Windows closed lately, newest last: reports about them are dropped.
-        self._closed: deque[WindowId] = deque(maxlen=CLOSED_IDS_KEPT)
+        # What was last reported, and the signals each difference makes.
+        self._feed = EventFeed(self, self.list_outputs, log)
         # Outputs as of the latest list_outputs; set_geometry checks a
         # monitor name against it.
         self._outputs: dict[OutputName, OutputInfo] = {}
-        # Outputs as last announced through the output signals. The diff
-        # runs against this, never against _outputs, which any query
-        # rewrites. None until the first list_outputs seeds it: before then
-        # nobody holds a list to keep current.
-        self._emitted_outputs: dict[OutputName, OutputInfo] | None = None
-        # One reconcile at a time; a change during one runs it once more.
-        self._reconcile_task: asyncio.Task[None] | None = None
-        self._reconcile_again = False
-        # Window signals held back until a reconcile announces the output
-        # they name (docs/03 §Event ordering), in arrival order.
-        self._held: list[Callable[[], None]] = []
-        # Background tasks we spawn from sync event handlers — held so the
-        # asyncio runtime doesn't GC them mid-flight.
-        self._bg_tasks: set[asyncio.Task[None]] = set()
 
     @classmethod
     def is_available(cls) -> bool:
@@ -347,7 +323,7 @@ class KWinBackend(WindowBackend):
         if not self._connected:
             return
         self._connected = False
-        self._windows.clear()
+        self._feed.forget_windows()
         if self._service is not None:
             self._service.invalidate_polls()
             self._service.reset_completion_state(reason)
@@ -387,18 +363,14 @@ class KWinBackend(WindowBackend):
 
         # Cancel before anything else is torn down, so no background task
         # runs against a half-stopped backend.
-        tasks = [
-            t
-            for t in (self._watch_task, self._poll_watch_task, *self._bg_tasks)
-            if t is not None
-        ]
-        self._watch_task = self._poll_watch_task = self._reconcile_task = None
+        tasks = [t for t in (self._watch_task, self._poll_watch_task) if t is not None]
+        self._watch_task = self._poll_watch_task = None
         for task in tasks:
             task.cancel()
         for task in tasks:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        self._bg_tasks.clear()
+        await self._feed.stop()
 
         if self._hotkey_provider is not None:
             try:
@@ -418,9 +390,6 @@ class KWinBackend(WindowBackend):
         if self._service is not None:
             self._service.reset_completion_state()
 
-        self._windows.clear()
-        self._held.clear()
-        self._emitted_outputs = None
         self._service = None
         self._scripting = None
         if self._release_name is not None:
@@ -480,8 +449,7 @@ class KWinBackend(WindowBackend):
             info = _decode_window(entry, "list_windows")
             if info is not None:
                 infos.append(info)
-        # A full list: anything missing from it has closed.
-        self._windows = {info.id: self._windows.get(info.id, info) for info in infos}
+        self._feed.windows_listed(infos)
         return infos
 
     async def get_window(self, wid: WindowId) -> WindowInfo:
@@ -542,8 +510,7 @@ class KWinBackend(WindowBackend):
                 )
             )
         self._outputs = {o.name: o for o in outputs}
-        if self._emitted_outputs is None:
-            self._emitted_outputs = dict(self._outputs)
+        self._feed.outputs_listed(outputs)
         return outputs
 
     async def current_desktop(self) -> DesktopIndex:
@@ -685,25 +652,13 @@ class KWinBackend(WindowBackend):
 
     def on_window_added(self, payload: dict[str, Any]) -> None:
         info = _decode_window(payload, "WindowAdded", level=logging.WARNING)
-        if info is None:
-            return
-        with contextlib.suppress(ValueError):
-            self._closed.remove(info.id)  # an id KWin reused
-        self._windows[info.id] = info
-
-        def emit() -> None:
-            self.window_opened.emit(info)
-            self.geometry_changed.emit(info.id, info.geometry, info.monitor, info.desktop)
-
-        self._emit_window_event(info.monitor, emit)
+        if info is not None:
+            self._feed.window_opened(info)
 
     def on_window_removed(self, payload: dict[str, Any]) -> None:
         wid = payload.get("id")
-        if not isinstance(wid, str):
-            return
-        self._windows.pop(wid, None)
-        self._closed.append(wid)
-        self._emit_window_event(None, lambda: self.window_closed.emit(wid))
+        if isinstance(wid, str):
+            self._feed.window_closed(wid)
 
     def on_window_geometry_changed(self, payload: dict[str, Any]) -> None:
         self._report_change(_decode_window(payload, "WindowGeometryChanged"))
@@ -712,99 +667,15 @@ class KWinBackend(WindowBackend):
         self._report_change(_decode_window(payload, "WindowPropertiesChanged"))
 
     def _report_change(self, info: WindowInfo | None) -> None:
-        """Emit what changed since the last report of this window.
-
-        Both script events carry the whole window, so either one reports
-        everything, and the second of a pair finds nothing new. Geometry,
-        monitor and desktop go out as geometry_changed, the only event Perch
-        records a placement from (docs/03); every other field as
-        window_changed, first, as on X11.
-        """
-        if info is None or info.id in self._closed:
-            return
-        previous = self._windows.get(info.id)
-        self._windows[info.id] = info
-        placed = (
-            previous is None
-            or previous.geometry != info.geometry
-            or previous.monitor != info.monitor
-            or previous.desktop != info.desktop
-        )
-        changed = previous is None or info != replace(
-            previous, geometry=info.geometry, monitor=info.monitor, desktop=info.desktop
-        )
-
-        def emit() -> None:
-            if changed:
-                self.window_changed.emit(info)
-            if placed:
-                self.geometry_changed.emit(
-                    info.id, info.geometry, info.monitor, info.desktop
-                )
-
-        if changed or placed:
-            self._emit_window_event(info.monitor, emit)
-
-    def _emit_window_event(self, monitor: OutputName | None, emit: Callable[[], None]) -> None:
-        """Emit now, or hold until the output the event names is announced.
-
-        docs/03 §Event ordering: output events come before window events
-        naming the output. Once one event is held, later ones queue behind
-        it, so order is kept.
-        """
-        unknown = (
-            bool(monitor)
-            and self._emitted_outputs is not None
-            and monitor not in self._emitted_outputs
-        )
-        if not unknown and not self._held:
-            emit()
-            return
-        self._held.append(emit)
-        if unknown:
-            self._schedule_reconcile()
+        # Both script events carry the whole window, so either one reports
+        # everything, and the second of a pair finds nothing new.
+        if info is not None:
+            self._feed.window_reported(info)
 
     def on_outputs_changed(self) -> None:
         # The D-Bus call that got us here returns at once; the re-query
         # runs in a task.
-        self._schedule_reconcile()
-
-    def _schedule_reconcile(self) -> None:
-        if self._reconcile_task is not None and not self._reconcile_task.done():
-            self._reconcile_again = True
-            return
-        self._reconcile_task = spawn(
-            self._reconcile_outputs(), self._bg_tasks, log=log, what="output reconcile"
-        )
-
-    async def _reconcile_outputs(self) -> None:
-        """Re-query outputs and announce each difference, once."""
-        try:
-            while True:
-                self._reconcile_again = False
-                try:
-                    fresh = await self.list_outputs()
-                except BackendError as exc:
-                    log.warning("outputs reconciliation failed: %s", exc)
-                    return
-                self._announce_outputs({o.name: o for o in fresh})
-                if not self._reconcile_again:
-                    return
-        finally:
-            held, self._held = self._held, []
-            for emit in held:
-                emit()
-
-    def _announce_outputs(self, fresh: dict[OutputName, OutputInfo]) -> None:
-        prev = self._emitted_outputs or {}
-        self._emitted_outputs = dict(fresh)
-        for name, info in fresh.items():
-            if name not in prev:
-                self.output_added.emit(info)
-            elif prev[name] != info:
-                self.output_changed.emit(info)
-        for name in prev.keys() - fresh.keys():
-            self.output_removed.emit(name)
+        self._feed.outputs_changed()
 
     def on_script_ready(self, payload: dict[str, Any]) -> None:
         version = payload.get("version")
