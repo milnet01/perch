@@ -62,7 +62,13 @@ def test_parse_layout_with_windows() -> None:
     entries = layouts["coding"].windows
     assert len(entries) == 2
     assert entries[0].match.app_id == "code"
-    assert isinstance(entries[0].apply.geometry, PercentGeometry)
+    geometry = entries[0].apply.geometry
+    assert isinstance(geometry, PercentGeometry)
+    assert (
+        geometry.x_pct, geometry.y_pct, geometry.w_pct, geometry.h_pct
+    ) == pytest.approx(
+        (0.0, 0.0, 0.6, 1.0)
+    )
     assert entries[0].apply.monitor == "primary"
     assert entries[1].apply.geometry == PresetGeometry(name="maximize")
     assert entries[1].apply.monitor == "HDMI-1"

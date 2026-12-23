@@ -984,8 +984,8 @@ async def test_window_without_app_id_or_wm_class_is_not_remembered(
     ("type_", "parent"),
     [
         (WindowType.DIALOG, None),
-        (WindowType.MENU, None),
-        (WindowType.SPLASH, None),
+        (WindowType.UTILITY, None),
+        (WindowType.TOOLBAR, None),
         (WindowType.UNKNOWN, None),
         (WindowType.NORMAL, "main"),
     ],
@@ -993,9 +993,10 @@ async def test_window_without_app_id_or_wm_class_is_not_remembered(
 async def test_secondary_window_is_neither_restored_nor_remembered(
     tmp_path: Path, type_: WindowType, parent: str | None
 ) -> None:
-    """A dialog, popup menu or splash shares its app's identity. Restoring
-    the main window's geometry onto it (or the reverse) moved tray menus far
-    from the click and opened dialogs at title-bar size."""
+    """A dialog or tool window shares its app's identity. Restoring the main
+    window's geometry onto it (or the reverse) opened dialogs at title-bar
+    size. Menus and splash screens never get this far: the built-in
+    exclusion stops them (``test_exclusions.py``)."""
     backend, reducer, store = await _make({}, tmp_path)
     store.record_window("app:firefox", Geometry(500, 300, 1200, 800), "DP-1", 0)
     await reducer.start()

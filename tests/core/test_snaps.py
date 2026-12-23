@@ -22,7 +22,13 @@ def test_parse_snap_with_hotkey_and_monitor() -> None:
     )
     preset = snaps["center-60"]
     assert preset.name == "center-60"
-    assert isinstance(preset.geometry, PercentGeometry)
+    geometry = preset.geometry
+    assert isinstance(geometry, PercentGeometry)
+    assert (
+        geometry.x_pct, geometry.y_pct, geometry.w_pct, geometry.h_pct
+    ) == pytest.approx(
+        (0.2, 0.2, 0.6, 0.6)
+    )
     assert preset.monitor == "current"
     assert preset.hotkey == "Meta+C"
 

@@ -125,11 +125,8 @@ def test_evaluate_short_circuits_on_builtin_exclusion(
 ) -> None:
     """Exclusion path is O(1) regardless of rules list size.
 
-    If this regresses to linear we'll see 500-dock-windows take the
-    same time as 500-matching-windows, which defeats the whole purpose
-    of the builtin exclusion gate. The time budget alone cannot see that:
-    a linear walk of 500 non-matching rules still fits inside it, so the
-    rule matcher is counted as well.
+    Counted, not timed: a walk of 500 non-matching rules is too quick for a
+    time budget to notice.
     """
     rules = _make_rules(500)
     kw = _default_kwargs(rules)
@@ -158,16 +155,6 @@ def test_evaluate_short_circuits_on_builtin_exclusion(
         for i in range(500)
     ]
 
-    start = time.perf_counter()
     for w in docks:
         evaluate(w, TriggerEvent.OPENED, **kw)  # type: ignore[arg-type]
-    elapsed = time.perf_counter() - start
-
-    # Short-circuit budget is tighter than the full-walk budget: if this
-    # takes longer than the full-walk 500-rule path, the short-circuit
-    # isn't doing its job.
-    assert elapsed < 0.5, (
-        f"builtin-exclusion short-circuit took {elapsed:.3f}s for "
-        "500 dock windows (budget 0.5s)"
-    )
     assert matched == [], "a dock window reached the rule matcher"
