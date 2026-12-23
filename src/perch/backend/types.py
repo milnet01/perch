@@ -7,7 +7,7 @@ them and never touch backend-private state.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 WindowId = str
@@ -71,6 +71,19 @@ class OutputInfo:
     refresh_mhz: int
     is_primary: bool
     is_connected: bool
+
+
+def with_a_primary(outputs: list[OutputInfo]) -> list[OutputInfo]:
+    """``outputs`` with exactly one primary, if any of them shows a picture.
+
+    A desktop may choose no primary output, or keep one that is unplugged or
+    off; ``monitor = "primary"`` then had nothing to resolve to. The first
+    lit output stands in.
+    """
+    lit = [o for o in outputs if o.is_connected and o.geometry.w > 0]
+    if not lit or any(o.is_primary for o in lit):
+        return outputs
+    return [replace(o, is_primary=o is lit[0]) for o in outputs]
 
 
 @dataclass(frozen=True, slots=True)

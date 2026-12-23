@@ -121,6 +121,20 @@ def test_refresh_is_read_from_the_output_mode(
     asyncio.run(run())
 
 
+def test_the_first_output_is_primary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Sway has no primary output, so ``monitor = "primary"`` needs a stand-in."""
+
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path):
+            b = await _started(monkeypatch, tmp_path)
+            (out,) = await b.list_outputs()
+            assert out.is_primary is True
+
+    asyncio.run(run())
+
+
 def test_a_lost_connection_disconnects(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async def run() -> None:
         async with fake.serve(monkeypatch, tmp_path):

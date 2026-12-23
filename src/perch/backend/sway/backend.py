@@ -44,6 +44,7 @@ from perch.backend.types import (
     WindowInfo,
     WindowState,
     WindowType,
+    with_a_primary,
 )
 
 if TYPE_CHECKING:
@@ -196,6 +197,7 @@ class SwayBackend(WindowBackend):
                     is_connected=True,
                 )
             )
+        outs = with_a_primary(outs)  # Sway marks none
         self._outputs = {o.name: o for o in outs}
         return outs
 

@@ -88,7 +88,7 @@ For `can_set_state`:
 - `xrandr.get_screen_resources_current()` for the list.
 - Per output: `get_output_info()`, then `get_crtc_info()` for the position/size of the active CRTC.
 - Scale is always `1.0` on native X11. (Fractional scaling in X exists only via toolkit magic; there is no per-output scale in the protocol.)
-- `is_primary` via `xrandr.get_output_primary()`.
+- `is_primary` via `xrandr.get_output_primary()`. When none is set, or the one set is unplugged or off, the first output showing a picture is primary.
 
 `output_added` / `output_removed` / `output_changed` are emitted on `RRScreenChangeNotify` + `RRCrtcChangeNotify`. Perch debounces these (200 ms) so unplugging a cable that triggers three sub-events is reported once.
 

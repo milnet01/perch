@@ -76,7 +76,7 @@ class OutputInfo:
     work_area:    Geometry                 # geometry minus panels/struts
     scale:        float                    # e.g. 1.0, 1.5, 2.0
     refresh_mhz:  int                      # refresh rate × 1000
-    is_primary:   bool
+    is_primary:   bool                     # a backend with none marks a stand-in
     is_connected: bool
 
 

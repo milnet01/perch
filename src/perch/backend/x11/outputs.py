@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from perch.backend.types import Geometry, OutputInfo
+from perch.backend.types import Geometry, OutputInfo, with_a_primary
 
 if TYPE_CHECKING:
     from Xlib.display import Display
@@ -129,7 +129,7 @@ def list_outputs(display: Display) -> list[OutputInfo]:
                 is_connected=True,
             )
         )
-    return outputs
+    return with_a_primary(outputs)
 
 
 def _whole_screen(display: Display) -> OutputInfo:

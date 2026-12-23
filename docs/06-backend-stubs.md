@@ -154,7 +154,7 @@ The mismatch between Perch's "set absolute geometry" model and Sway's tiling mod
 
 For general tiling users, Sway's own `for_window` directive is already the right tool. Perch does not compete with it.
 
-So `set_geometry` on a tiled window applies only the workspace and output moves; position and size are skipped, not attempted. Perch reads the window list fresh before each call, so a window the user floats is placed at once. A floating window's geometry is its outer edge, title bar included, which is what `move position` places. Desktop *N* is workspace number *N+1*, for windows, the current desktop and the count alike. When Sway exits, the next call reports the backend disconnected.
+So `set_geometry` on a tiled window applies only the workspace and output moves; position and size are skipped, not attempted. Perch reads the window list fresh before each call, so a window the user floats is placed at once. A floating window's geometry is its outer edge, title bar included, which is what `move position` places. Desktop *N* is workspace number *N+1*, for windows, the current desktop and the count alike. Sway has no primary monitor; the first output it lists stands in. When Sway exits, the next call reports the backend disconnected.
 
 ### Window state
 

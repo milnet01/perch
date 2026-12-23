@@ -8,9 +8,13 @@ computation and work-area intersection — is what this module tests.
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from perch.backend.types import Geometry, OutputInfo
-from perch.backend.x11.outputs import apply_workarea, refresh_mhz
+from perch.backend.x11.outputs import apply_workarea, list_outputs, refresh_mhz
 
 
 def _out(
@@ -29,6 +33,50 @@ def _out(
         is_primary=primary,
         is_connected=connected,
     )
+
+
+# ── list_outputs: which output is primary ──────────────────────────────────
+
+
+class _RandrDisplay:
+    """The RandR replies ``list_outputs`` reads: ``(name, crtc, connection)``."""
+
+    def __init__(self, primary: int, outputs: list[tuple[str, int, int]]) -> None:
+        self._outputs = outputs
+        res = SimpleNamespace(
+            config_timestamp=0, modes=[], outputs=list(range(1, len(outputs) + 1))
+        )
+        self._root = SimpleNamespace(
+            xrandr_get_screen_resources_current=lambda: res,
+            xrandr_get_output_primary=lambda: SimpleNamespace(output=primary),
+        )
+
+    def screen(self) -> Any:
+        return SimpleNamespace(root=self._root)
+
+    def xrandr_get_output_info(self, oid: int, _ts: int) -> Any:
+        name, crtc, connection = self._outputs[oid - 1]
+        return SimpleNamespace(name=name, crtc=crtc, connection=connection)
+
+    def xrandr_get_crtc_info(self, crtc: int, _ts: int) -> Any:
+        return SimpleNamespace(x=1920 * (crtc - 1), y=0, width=1920, height=1080, mode=0)
+
+
+@pytest.mark.parametrize(
+    ("primary", "expected"),
+    [
+        (4, "HDMI-1"),  # the server's own choice stands
+        (0, "DP-2"),  # none chosen: the first screen showing a picture
+        (1, "DP-2"),  # chosen, but unplugged
+        (2, "DP-2"),  # chosen, but switched off
+    ],
+)
+def test_one_lit_output_is_always_primary(primary: int, expected: str) -> None:
+    display: Any = _RandrDisplay(
+        primary,
+        [("DP-0", 0, 1), ("DP-1", 0, 0), ("DP-2", 1, 0), ("HDMI-1", 2, 0)],
+    )
+    assert [o.name for o in list_outputs(display) if o.is_primary] == [expected]
 
 
 # ── refresh_mhz ────────────────────────────────────────────────────────────
