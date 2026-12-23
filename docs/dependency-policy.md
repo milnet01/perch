@@ -56,6 +56,9 @@ exist — there is nothing broken to record. Ceilings are tracked in §5.
     runs; resolve the SHA with `gh api repos/<owner>/<action>/commits/<tag>
     -q .sha`. `npm outdated` covers `package.json`.
   - Python runtime / base images: track the current stable / LTS.
+  - AppImage runtime stub: `RUNTIME_TAG` and `RUNTIME_SHA256` in
+    `packaging/appimage/build.sh`, against the latest dated release of
+    `AppImage/type2-runtime`.
 - Bump the dependency **and refresh the code that calls it in the same change**
   — a bump that leaves stale call-sites is half-done.
 - `./local_CI.sh` must be green after every bump before it is committed.

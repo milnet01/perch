@@ -87,13 +87,12 @@ are deprecated and `makepkg` on current Arch warns on them.
 
 ## Known gotchas
 
-- **`sha256sums=('SKIP')`** — still SKIP, and **nothing rewrites it
-  automatically**: it is not a version-bearing field, so it is not in
-  `.claude/bump.json` and `cut-release` never touches it. It must be
-  replaced by hand with the release tarball's real SHA-256 before the
-  first push to the AUR, or `namcap` / `aurpublish` lint will fail. AUR
-  submission is still blocked on maintainer account setup (PERC-0002),
-  so this has not yet bitten.
+- **`sha256sums`** in the stable PKGBUILD and its `.SRCINFO` is the digest of
+  the tag's tarball, which does not exist until the tag is pushed. So
+  `cut-release` does not set it: it is re-pinned by hand after the tag
+  ([release flow](../../docs/versioning-release-standards.md#release-flow)),
+  and `aur.sh perch` refuses to submit while it does not match. `perch-git`
+  keeps `SKIP`, because a git source has no fixed digest.
 - **PySide6 version float**: Arch rolls PySide6 current; `pyside6>=6.8`
   is mostly a no-op but guards against a hypothetical downgrade.
 - **`python-i3ipc` is an optdepends**, not a depends — Perch on Arch

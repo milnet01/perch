@@ -5,7 +5,7 @@
 # files are XML; commit them alongside the source change per the no-doc-
 # debt rule — translators merge their own ``translation`` elements later.
 #
-# Compile to .qm at install time with ``pyside6-lrelease``; see
+# Compile to .qm with ``pyside6-lrelease``; no package does so yet. See
 # ``docs/08-ui.md`` §Localization.
 
 set -eu

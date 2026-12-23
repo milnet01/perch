@@ -89,7 +89,8 @@ global is on its list.
 
 ### Documentation-only pushes
 
-`./local_CI.sh --docs` runs the docs job alone — `tools/docs_check.py`, which
+`./local_CI.sh --docs` runs the docs job alone: the version and
+packaging lockstep checks, ESLint, and `tools/docs_check.py`, which
 verifies every relative link in the docs set resolves and that no retired or
 forbidden string has crept outside the documents that record it. It is
 stdlib-only and finishes in well under a second, against roughly half a minute

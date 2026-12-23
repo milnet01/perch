@@ -24,7 +24,8 @@
 # Env knobs:
 #   PYTHON_VERSION   interpreter minor to bundle (default 3.12)
 #   CONTAINER        container engine (default: podman, else docker)
-#   PERCH_APPIMAGE_RUNTIME  local AppImage runtime stub to use instead of fetching
+#   PERCH_APPIMAGE_RUNTIME  local AppImage runtime stub to use instead of
+#                           fetching; used as given, with no hash check
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -79,11 +80,20 @@ if [[ -n "${PERCH_APPIMAGE_RUNTIME:-}" ]]; then
   cp "$PERCH_APPIMAGE_RUNTIME" "$RUNTIME"
   echo "   using PERCH_APPIMAGE_RUNTIME=$PERCH_APPIMAGE_RUNTIME"
 else
+  # Pinned to a tagged release and its hash, not the moving `continuous` one:
+  # this file is the first code every user's AppImage runs. To bump it, change
+  # both; the release page lists the digest.
+  RUNTIME_TAG=20251108
+  RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
   # --retry does not bound a stalled-but-open connection, which is the
   # documented failure here; the timeouts are what make it fail over.
   curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 10 --max-time 180 \
-    https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 \
+    "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_TAG/runtime-x86_64" \
     -o "$RUNTIME"
+  echo "$RUNTIME_SHA256  $RUNTIME" | sha256sum --check --status || {
+    echo "ERROR: the downloaded AppImage runtime does not match its pinned sha256" >&2
+    exit 1
+  }
 fi
 chmod +x "$RUNTIME"
 
@@ -91,7 +101,7 @@ chmod +x "$RUNTIME"
 echo ">> [5/6] packing $OUT"
 # ensure_appimagetool() extracts appimagetool into the cache and returns its
 # AppRun; one call does both.
-AT="$($WORK/bvenv/bin/python -c 'from python_appimage.utils.deps import ensure_appimagetool; print(ensure_appimagetool())')"
+AT="$("$WORK/bvenv/bin/python" -c 'from python_appimage.utils.deps import ensure_appimagetool; print(ensure_appimagetool())')"
 env ARCH=x86_64 "$AT" --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$DIST/$OUT"
 
 # 6. verify self-containment ---------------------------------------------------
@@ -112,8 +122,9 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
     PYDIR=$(find "$APPDIR/opt" -maxdepth 1 -name "python3.*" -type d -print -quit)
     PYVER=$(basename "$PYDIR")
     SP="$PYDIR/lib/$PYVER/site-packages"
-    # The same search path entrypoint.sh and harvest-libs.sh use, so this asks
-    # what the AppImage itself would resolve at runtime.
+    # The search path entrypoint.sh sets, then the directories the wheel finds
+    # through its own RUNPATHs, so this asks what the AppImage itself would
+    # resolve at runtime.
     export LD_LIBRARY_PATH="$APPDIR/usr/lib/perch-runtime-libs:$APPDIR/usr/lib:$SP/PySide6/Qt/lib:$SP/PySide6:$SP/shiboken6:$PYDIR/lib"
 
     # Scope: what Perch actually loads. Qt also ships plugins for databases,
@@ -121,7 +132,7 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
     # deliberately absent -- Perch never loads them, so their unresolved
     # sonames are not evidence of anything.
     TARGETS="$SP/PySide6/Qt/plugins/platforms/libqxcb.so"
-    for lib in Core Gui Widgets DBus; do
+    for lib in Core Gui Widgets DBus Network; do
       TARGETS="$TARGETS $SP/PySide6/Qt/lib/libQt6$lib.so.6"
     done
     for t in $TARGETS; do
@@ -131,12 +142,12 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
     # shellcheck disable=SC2086
     ldd $TARGETS 2>/dev/null | awk "/not found/ {print \$1}" | sort -u > /tmp/unresolved.txt
     if comm -23 /tmp/unresolved.txt <(sort /host-provided.txt) | grep .; then
-      echo "ERROR: the xcb platform plugin needs the sonames above, and they" >&2
+      echo "ERROR: the Qt libraries Perch loads need the sonames above, which" >&2
       echo "       resolve from neither the bundle nor the documented" >&2
       echo "       host-provided set. Add them to harvest-libs.sh." >&2
       exit 1
     fi
-    echo "   self-contained: the xcb plugin and Qt core resolve"
+    echo "   self-contained: the xcb plugin and the Qt libraries resolve"
 
     # src/perch/ui/icons.py finds the tray icons under sys.prefix here; a miss
     # makes the tray, Perch only visible part, blank.

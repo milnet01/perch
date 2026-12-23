@@ -17,12 +17,12 @@ names legitimately differ.
 
 That script checks out `home:<user>/perch` (creating the package if
 absent), copies this directory's `perch.spec` and the release tarball, stages,
-and commits — OBS runs the source service + build on its nodes.
+and commits — OBS builds it on its nodes.
 
 Prerequisites:
 - `osc` installed (`zypper install osc` on Tumbleweed).
 - `osc -A https://api.opensuse.org login` completed (once, writes
-  `~/.oscrc`).
+  `~/.config/osc/oscrc`).
 
 **Project**: `home:<user>` on <https://build.opensuse.org>. Promote
 to `X11:Utilities` or `KDE:Extra` once the app has user interest.

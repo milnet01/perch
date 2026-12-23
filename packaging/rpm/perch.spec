@@ -10,7 +10,8 @@
 # Build invocation (local smoke):
 #   rpmbuild -bb --define "_sourcedir $(pwd)" packaging/rpm/perch.spec
 #
-# Build invocation (OBS): driven by the _service file next to this spec.
+# Build invocation (OBS): packaging/submit/obs.sh uploads this spec and the
+# release tarball.
 # ============================================================================
 
 # Build against the distribution's default python3 only.
@@ -49,17 +50,9 @@ BuildRequires:  python3-wheel
 #
 # appstream-util ships as `appstream-glib` on openSUSE and
 # `libappstream-glib` on Fedora, so it needs the same %if guard the
-# PySide6 requirement below uses. The unguarded openSUSE name made the
-# Fedora build unresolvable on the first OBS push (2026-08-27).
-#
-# Requesting it by path (/usr/bin/appstream-util) was tried and reverted:
-# OBS's dependency resolver does not index /usr/bin file provides, so it
-# came back unresolvable on BOTH targets -- worse than the bug it was
-# fixing. Do not reach for a file dependency here again.
-#
-# libxml2-tools was dropped in the same change: it was requested but never
-# used -- nothing in this spec runs xmllint -- and it was the other name
-# Fedora could not resolve.
+# PySide6 requirement below uses. Do not request it by path
+# (/usr/bin/appstream-util): OBS's dependency resolver does not index
+# /usr/bin file provides, so neither target could resolve it.
 %if 0%{?suse_version}
 BuildRequires:  appstream-glib
 %else
@@ -153,17 +146,6 @@ install -Dm644 src/perch/backend/kwin/script/metadata.json \
 install -Dm644 src/perch/backend/kwin/script/contents/code/main.js \
     %{buildroot}%{_datadir}/perch/kwin/contents/code/main.js
 
-# Translations — compiled .qm files. Contributors run scripts/i18n-update.sh
-# to keep the .ts sources in sync; the build compiles them here.
-if [ -f translations/perch_en.ts ]; then
-    for ts in translations/*.ts; do
-        qm="%{buildroot}%{_datadir}/perch/translations/$(basename "${ts%.ts}").qm"
-        install -d "$(dirname "$qm")"
-        lrelease-qt6 "$ts" -qm "$qm" 2>/dev/null || \
-            pyside6-lrelease "$ts" -qm "$qm" 2>/dev/null || true
-    done
-fi
-
 %check
 appstream-util validate-relax --nonet \
     %{buildroot}%{_metainfodir}/io.github.milnet01.Perch.metainfo.xml
@@ -191,7 +173,6 @@ python3 -c 'import json, sys; json.load(open("%{buildroot}%{_datadir}/perch/kwin
 %dir %{_datadir}/perch/kwin/contents/code
 %{_datadir}/perch/kwin/metadata.json
 %{_datadir}/perch/kwin/contents/code/main.js
-%{_datadir}/perch/translations/
 
 %changelog
 # The RPM %changelog is deliberately empty. Perch's upstream changelog is

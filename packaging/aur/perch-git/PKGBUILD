@@ -48,8 +48,7 @@ sha256sums=('SKIP')
 pkgver() {
     cd "$_pkgname"
     # Format: <latest-tag>.r<commits-since>.g<short-sha>
-    # Falls back to 0.0.0.r<commit-count>.g<sha> on a repo with no tags
-    # yet (which is the situation pre-v0.1.0).
+    # Falls back to 0.0.0.r<commit-count>.g<sha> in a clone with no tags.
     if git describe --long --tags >/dev/null 2>&1; then
         git describe --long --tags | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
     else
@@ -91,12 +90,6 @@ package() {
         "$pkgdir/usr/share/perch/kwin/metadata.json"
     install -Dm644 src/perch/backend/kwin/script/contents/code/main.js \
         "$pkgdir/usr/share/perch/kwin/contents/code/main.js"
-
-    if compgen -G "translations/*.qm" > /dev/null; then
-        install -d "$pkgdir/usr/share/perch/translations"
-        install -Dm644 translations/*.qm \
-            -t "$pkgdir/usr/share/perch/translations"
-    fi
 
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

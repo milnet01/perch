@@ -64,6 +64,19 @@ fi
 # everything else (depends, sums) wherever makepkg exists.
 if [[ "$PKGNAME" == "perch" ]]; then
     python3 tools/version_lockstep_check.py
+    # The lockstep cannot see the digest: a version bump leaves the previous
+    # release's there until it is re-pinned.
+    URL="$(sed -n 's/^\tsource = .*:://p' "$PKG_DIR/.SRCINFO")"
+    if ! DIGEST="$(curl -fsSL --connect-timeout 10 --max-time 120 "$URL" | sha256sum | cut -d' ' -f1)"; then
+        echo "error: could not fetch $URL -- is the release tagged and pushed?" >&2
+        exit 1
+    fi
+    for f in PKGBUILD .SRCINFO; do
+        if ! grep -qF "$DIGEST" "$PKG_DIR/$f"; then
+            echo "error: $PKG_DIR/$f does not carry the release tarball's sha256, $DIGEST" >&2
+            exit 1
+        fi
+    done
 fi
 if command -v makepkg >/dev/null 2>&1; then
     if ! diff -u "$PKG_DIR/.SRCINFO" <(cd "$PKG_DIR" && makepkg --printsrcinfo); then
@@ -71,7 +84,7 @@ if command -v makepkg >/dev/null 2>&1; then
         exit 1
     fi
 else
-    echo "warning: makepkg not found; .SRCINFO checked for version only, not regenerated and compared" >&2
+    echo "warning: makepkg not found; $PKG_DIR/.SRCINFO was not regenerated and compared" >&2
 fi
 
 REMOTE="${AUR_REMOTE:-ssh://aur@aur.archlinux.org/$PKGNAME.git}"
@@ -81,10 +94,11 @@ SCRATCH="$(mktemp -d -t perch-aur-$PKGNAME-XXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
 echo ">> cloning AUR remote: $REMOTE"
-if ! git clone "$REMOTE" "$SCRATCH/repo" 2>/dev/null; then
-    echo "   (AUR repo missing or empty — initialising new one)"
-    git init "$SCRATCH/repo"
-    git -C "$SCRATCH/repo" remote add origin "$REMOTE"
+# The AUR serves a package that does not exist yet as an empty repository, so
+# a failed clone is a real error: network, SSH key or URL.
+if ! git clone "$REMOTE" "$SCRATCH/repo"; then
+    echo "error: could not clone $REMOTE" >&2
+    exit 1
 fi
 
 # Copy PKGBUILD + .SRCINFO (and any extra files like perch.install).
@@ -98,8 +112,7 @@ if git -C "$SCRATCH/repo" diff --cached --quiet; then
     exit 0
 fi
 
-# Reuse the user's global git identity; AUR rejects pushes without an
-# author. Falls back to milnet01 if none is set locally.
+# Uses your git identity; git refuses to commit when none is configured.
 git -C "$SCRATCH/repo" commit -m "release: $PKGNAME $(grep -m1 '^pkgver=' $PKG_DIR/PKGBUILD | cut -d= -f2)"
 
 echo ">> staged commit in scratch clone:"
@@ -116,5 +129,6 @@ case "$confirm" in
     *) echo "aborted."; exit 1 ;;
 esac
 
-git -C "$SCRATCH/repo" push -u origin master
+# The AUR accepts only master; the clone's branch follows init.defaultBranch.
+git -C "$SCRATCH/repo" push origin HEAD:master
 echo ">> pushed. AUR listing: https://aur.archlinux.org/packages/$PKGNAME"

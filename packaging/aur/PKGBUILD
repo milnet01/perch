@@ -35,11 +35,9 @@ makedepends=(
     'desktop-file-utils'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-# sha256sums is SKIP while pkgver is a placeholder; the release flow
-# (see packaging/aur/README.md) rewrites this to the real digest when it
-# bumps pkgver. SKIP is intentional for the pre-v1.0.0 scaffold — it is
-# not a long-term posture.
-sha256sums=('SKIP')
+# The digest of the tag's tarball, so it is re-pinned after the tag is pushed
+# (docs/versioning-release-standards.md § Release flow).
+sha256sums=('8fdb90d1684f2d003a4e8b2e16f4dc05b022e8d9b750744f2b0eb4ed9f6e1210')
 
 build() {
     cd "$pkgname-$pkgver"
@@ -74,15 +72,6 @@ package() {
         "$pkgdir/usr/share/perch/kwin/metadata.json"
     install -Dm644 src/perch/backend/kwin/script/contents/code/main.js \
         "$pkgdir/usr/share/perch/kwin/contents/code/main.js"
-
-    # Compiled translation catalogues (built by the i18n-update script;
-    # contributors run it before tagging). Missing .qm is not fatal — the
-    # app falls back to source strings.
-    if compgen -G "translations/*.qm" > /dev/null; then
-        install -d "$pkgdir/usr/share/perch/translations"
-        install -Dm644 translations/*.qm \
-            -t "$pkgdir/usr/share/perch/translations"
-    fi
 
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

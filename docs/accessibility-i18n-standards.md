@@ -103,10 +103,9 @@ that pass lands.
   translator fills the `<translation>` elements later.
 - **Compile** to `.qm` with `pyside6-lrelease translations/*.ts` (or
   `lrelease-qt6`). Both ship with the PySide6 wheel — no extra build dep. `.qm`
-  files are produced at **package build time**, not committed: the RPM spec
-  (`packaging/rpm/perch.spec`) runs `lrelease-qt6` / `pyside6-lrelease` into
-  `%{_datadir}/perch/translations/`, and the AUR `PKGBUILD` installs any
-  `translations/*.qm` it finds.
+  files are not committed, and no package builds or installs them: only the
+  English source catalogue exists. The first real translation must add that
+  step to every package.
 - **Runtime loading** is `src/perch/i18n.py::install_translators`, using
   `QTranslator.load(...)` for both `qtbase` and `perch`. The `QTranslator`
   instances are **module-level on purpose** — Qt holds only weak references, so

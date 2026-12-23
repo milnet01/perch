@@ -37,7 +37,7 @@ Perch is a Python + Qt (PySide6) app, so the AppImage is built in four stages
    *"could not load the Qt platform plugin xcb"* on a bare desktop.
 4. **Pack** — `appimagetool` compresses the AppDir behind the AppImage runtime.
 5. **Verify** — the packed AppImage is extracted on a bare `ubuntu:22.04`
-   container, and the `xcb` platform plugin and Qt Core/Gui/Widgets/DBus must
+   container, and the `xcb` platform plugin and Qt Core/Gui/Widgets/DBus/Network must
    resolve there, bar the host-provided sonames step 3 deliberately excludes.
    A library we forgot to bundle fails the build here rather than on a user's
    desktop. Qt's unused plugins (database, GTK, speech, Wayland compositor) are

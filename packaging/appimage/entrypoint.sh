@@ -17,4 +17,4 @@
 export PERCH_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
 # {{ python-executable }} expands to ${APPDIR}/usr/bin/python3.<minor>.
 export LD_LIBRARY_PATH="${APPDIR}/usr/lib/perch-runtime-libs:${APPDIR}/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-"{{ python-executable }}" -m perch "$@"
+exec "{{ python-executable }}" -m perch "$@"

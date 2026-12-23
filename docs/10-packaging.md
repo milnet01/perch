@@ -81,16 +81,20 @@ runs on a bare desktop with nothing pre-installed. Recipe and full rationale:
 3. `harvest-libs.sh` runs in an **AlmaLinux 8** container (matching that glibc
    2.28 baseline) and bundles the libraries `python-appimage` leaves out but the
    GUI dlopens at runtime: `libxcb-cursor`, the `xcb-util` family,
-   `libxkbcommon-x11`, and the vendor-neutral glvnd `EGL`/`GL` dispatchers. They
-   are sourced from old glibc so they stay portable. Without this step Perch's
-   window fails with *"could not load the Qt platform plugin xcb"* on a minimal
-   system.
+   `libxkbcommon-x11`, `libbrotlidec` (QtNetwork), and the vendor-neutral glvnd
+   `EGL`/`GL` dispatchers. They are sourced from old glibc so they stay portable.
+   Without this step Perch's window fails with *"could not load the Qt platform
+   plugin xcb"* on a minimal system.
 4. `appimagetool` packs the AppDir behind the AppImage runtime.
 
 **What is deliberately *not* bundled** (host-provided): glibc, the GL/DRM driver
-stack (`libGL`/`libdrm`/`libgbm` — driver-specific), and the X core libs
-(`libX11`, `libxcb.so.1`) that every X server already ships. Bundling those
-would break hardware acceleration or clash with the live X server.
+stack (the Mesa or NVIDIA driver libraries, `libdrm`, `libgbm`), and the X core
+libs (`libX11`, `libxcb.so.1`) that every X server already ships. Bundling those
+would break hardware acceleration or clash with the live X server. The bundled
+`libGL.so.1`, `libEGL.so.1` and `libGLX.so.0` are glvnd's dispatchers, not a
+driver: they pass each call to the host's driver. Qt Gui links `libGL` and
+`libEGL` directly, so without them Perch could not start on a system lacking
+either.
 
 **glibc floor.** The AppImage needs glibc **2.34**, because the bundled PySide6
 wheel's Qt does (`objdump -T` on `libQt6Core.so.6` in the 2.0.2 AppImage,
@@ -101,9 +105,10 @@ the bare-container check below.
 
 **Verification.** `build.sh`'s last step extracts the AppImage on a **bare
 `ubuntu:22.04` container** (none of the Qt/xcb libraries installed) and resolves
-the library closure of the `xcb` platform plugin and of Qt Core, Gui, Widgets
-and DBus. The only names allowed to go unresolved are the host-provided sonames
-`harvest-libs.sh` deliberately excludes; that script writes them out as
+the library closure of the `xcb` platform plugin and of Qt Core, Gui, Widgets,
+DBus and Network (the single-instance socket). The only names allowed to go
+unresolved are the host-provided sonames `harvest-libs.sh` deliberately
+excludes; that script writes them out as
 `host-provided.txt` so the check and the harvest cannot drift. Anything else is a
 library we failed to bundle, and the build fails naming it.
 
@@ -127,9 +132,10 @@ spawns: `host_env()` for a spawn Perch makes itself, and the `host_environment()
 context manager for one Qt makes on its behalf (`QDesktopServices.openUrl`).
 Outside an AppImage the variable is unset and both are no-ops.
 
-**Runtime stub.** `appimagetool` fetches the AppImage `runtime-x86_64` from
-GitHub; `build.sh` accepts `PERCH_APPIMAGE_RUNTIME=/path` to use a local copy
-when that download is unreachable. CI (GitHub Actions) is the intended release
+**Runtime stub.** `build.sh` fetches the AppImage `runtime-x86_64` from a tagged
+`type2-runtime` release on GitHub and checks it against a sha256 pinned beside
+the tag; a mismatch stops the build. `PERCH_APPIMAGE_RUNTIME=/path` uses a local
+copy instead, unchecked, when that download is unreachable. CI (GitHub Actions) is the intended release
 build — the fetch is reliable there.
 
 ## Flatpak
@@ -179,7 +185,7 @@ plan. The decisions worth knowing without opening it:
 
 Build it with [`packaging/flathub/flatpak-build.sh`](../packaging/flathub/flatpak-build.sh),
 which builds offline from pinned sources. `BUNDLE=<file>` also writes the
-release file; it names the Flathub remote as where Flatpak fetches
+release file, once the smoke checks pass; it names the Flathub remote as where Flatpak fetches
 `org.freedesktop.Platform`, so `flatpak install --user <file>` works on a
 machine that lacks the runtime. A Flatpak installed from a file does not
 update itself.
@@ -323,7 +329,7 @@ license=('GPL-3.0-or-later')
 depends=('python>=3.12' 'pyside6>=6.8' 'python-qasync>=0.28' 'python-sdbus>=0.14.2' 'python-xlib>=0.33' 'python-tomlkit>=0.13')
 makedepends=('python-build' 'python-installer' 'python-hatchling')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/milnet01/perch/archive/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('…')   # the tag's tarball, re-pinned after tagging
 
 build() {
   cd "$pkgname-$pkgver"
@@ -353,14 +359,22 @@ The KDE Store build is essentially the Flatpak artefact wrapped for the store's 
 
 ## Shared artefacts
 
-Every channel installs the same four shared-data files:
+Every channel installs the same shared-data files:
 
 1. `/usr/share/applications/io.github.milnet01.Perch.desktop`
 2. `/usr/share/metainfo/io.github.milnet01.Perch.metainfo.xml`
 3. `/usr/share/icons/hicolor/scalable/apps/io.github.milnet01.Perch.svg`
-4. `/usr/share/perch/kwin/...` (the KWin script, staged here; copied to the user's `kwin/scripts/` directory at runtime by the KWin backend on both Flatpak and non-Flatpak installs for uniformity)
+4. `/usr/share/icons/hicolor/symbolic/status/perch-tray*-symbolic.svg` (the tray icons)
+5. `/usr/share/perch/kwin/...` (the KWin script, staged here; copied to the user's `kwin/scripts/` directory at runtime by the KWin backend on both Flatpak and non-Flatpak installs for uniformity)
 
-`data/` in the repo is the canonical source of the first three.
+`data/` in the repo is the canonical source of the first four.
+
+The PKGBUILDs, the RPM spec and the Flatpak manifest each spell out this list,
+and all but the manifest repeat `pyproject.toml`'s dependency floors.
+`tools/packaging_lockstep_check.py` runs in CI and in `local_CI.sh`, and fails
+when one of them disagrees with `pyproject.toml` or `data/`. It compares floors
+only: `pyproject.toml`'s upper bounds stay out of the distro packages, because a
+distribution ships one version of each library.
 
 ## Ubuntu 24.04 LTS — dependency caveats
 
@@ -470,7 +484,7 @@ a release is tagged.
   going-live work is PERC-0002, see [`ROADMAP.md`](../ROADMAP.md)):
   - openSUSE OBS: re-run `packaging/submit/obs.sh` to upload the new tarball.
 
-  - AUR: `perch` PKGBUILD `pkgver` bumped and pushed manually.
+  - AUR: once the tarball digest is re-pinned, run `packaging/submit/aur.sh perch`.
   - KDE Store: once live, points at the new release's files.
 
 The `cut-release` skill drives the full sequence; see CLAUDE.md for skill wiring.

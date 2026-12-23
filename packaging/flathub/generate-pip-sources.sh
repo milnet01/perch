@@ -35,11 +35,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 RUNTIME_BRANCH="${RUNTIME_BRANCH:-26.08}"
 SDK="org.freedesktop.Sdk//${RUNTIME_BRANCH}"
-GENERATOR="${GENERATOR:-$HERE/.flatpak-pip-generator.py}"
 # Pinned to a commit, not `master`: this script downloads and EXECUTES the file,
-# so a moving ref means every run can execute different unreviewed code. Bump the
-# ref deliberately, then re-run with REFETCH=1.
+# so a moving ref means every run can execute different unreviewed code. The
+# cached copy is named after the ref, so a bump fetches the new one.
 GEN_REF="${GEN_REF:-dda10aa5949811589747e6e485da6ae2e86b5d2b}"
+GENERATOR="${GENERATOR:-$HERE/.flatpak-pip-generator-$GEN_REF.py}"
 GEN_URL="https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/${GEN_REF}/pip/flatpak-pip-generator.py"
 
 # The generator runs on the HOST interpreter (it only queries the Sdk for
@@ -61,7 +61,7 @@ MISSING=()
 if ((${#MISSING[@]})); then
     echo "!! '$PYGEN' lacks flatpak-pip-generator's dependencies: ${MISSING[*]}" >&2
     echo "   Install them into that interpreter:" >&2
-    echo "     .venv/bin/python -m pip install ${MISSING[*]}" >&2
+    echo "     $PYGEN -m pip install ${MISSING[*]}" >&2
     exit 1
 fi
 
