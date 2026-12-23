@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # openSUSE Build Service submission — create / update the
-# home:<user>:perch SUBPROJECT using packaging/rpm/perch.spec + _service.
+# home:<user>:perch SUBPROJECT from packaging/rpm/perch.spec and the release tarball.
 #
 # A subproject (home:milnet:perch), not a package in home:milnet. That is
 # the convention already used on this account for ants-terminal and
@@ -19,25 +19,15 @@
 #     for your openSUSE account password; osc writes its config with a
 #     username + password / token pair). Modern osc uses
 #     ~/.config/osc/oscrc; older versions used ~/.oscrc.
-#   * You have access to home:<user>:  every openSUSE account owns one
-#     by default; if it doesn't exist, the script creates it.
+#   * The subproject exists (above). The script creates only the package
+#     inside it.
 #
 # This uploads the spec plus the release TARBALL, and uses no OBS source
-# service at all.
-#
-# The _service file this replaced did not work and could not have. Its
-# obs_scm entry was mode="manual", so OBS never ran it server-side and
-# the build died with `no .obsinfo file found`; and having ANY buildtime
-# service pulls the obs-service-* packages into the build root, where
-# Fedora could not resolve `wget` (obs-service-download_files depends on
-# it, and both wget1-wget and wget2-wget provide it). Both targets failed,
-# for two unrelated reasons, from one mechanism nobody needed.
+# service; packaging/rpm/README.md says why one must not come back.
 #
 # Source0 in the spec is the GitHub archive URL and %autosetup expects
 # perch-<version>/, which is exactly what that archive contains -- so
-# uploading the tarball is all OBS needs. The cost is that a new release
-# means re-running this script rather than OBS noticing a tag; that is one
-# command, against a tag-watching mechanism that has never once fired.
+# uploading the tarball is all OBS needs. Re-run this script for each release.
 
 set -euo pipefail
 
@@ -47,7 +37,7 @@ Usage: packaging/submit/obs.sh [--dry-run]
 
 Env:
   OBS_API       OBS API URL (default: https://api.opensuse.org).
-  OBS_USER      OBS username (default: inferred from ~/.oscrc).
+  OBS_USER      OBS username (default: read from osc's own config file).
   OBS_PROJECT   Override the target project (default: home:<OBS_USER>:perch).
 HELP
 }
@@ -111,7 +101,7 @@ if [[ ! -d "$PACKAGE" ]]; then
 fi
 cd "$PACKAGE"
 
-# Same parse as packaging/appimage/build.sh, so the two cannot disagree.
+# The version comes from pyproject.toml, as in packaging/appimage/build.sh.
 VERSION="$(cd "$REPO_ROOT" && python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
 TARBALL="perch-${VERSION}.tar.gz"
 TARBALL_URL="https://github.com/milnet01/perch/archive/v${VERSION}/${TARBALL}"
@@ -161,6 +151,6 @@ esac
 
 osc commit -m "release: v$VERSION"
 
-echo ">> committed. OBS will run the source service + build on its nodes."
+echo ">> committed. OBS will build it on its nodes."
 echo ">> track build: $API/package/show/$PROJECT/$PACKAGE"
 echo ">>              https://build.opensuse.org/package/show/$PROJECT/$PACKAGE"

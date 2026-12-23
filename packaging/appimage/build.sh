@@ -122,8 +122,9 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
     PYDIR=$(find "$APPDIR/opt" -maxdepth 1 -name "python3.*" -type d -print -quit)
     PYVER=$(basename "$PYDIR")
     SP="$PYDIR/lib/$PYVER/site-packages"
-    # The same search path entrypoint.sh and harvest-libs.sh use, so this asks
-    # what the AppImage itself would resolve at runtime.
+    # The search path entrypoint.sh sets, then the directories the wheel finds
+    # through its own RUNPATHs, so this asks what the AppImage itself would
+    # resolve at runtime.
     export LD_LIBRARY_PATH="$APPDIR/usr/lib/perch-runtime-libs:$APPDIR/usr/lib:$SP/PySide6/Qt/lib:$SP/PySide6:$SP/shiboken6:$PYDIR/lib"
 
     # Scope: what Perch actually loads. Qt also ships plugins for databases,
