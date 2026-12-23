@@ -81,7 +81,7 @@ runs on a bare desktop with nothing pre-installed. Recipe and full rationale:
 3. `harvest-libs.sh` runs in an **AlmaLinux 8** container (matching that glibc
    2.28 baseline) and bundles the libraries `python-appimage` leaves out but the
    GUI dlopens at runtime: `libxcb-cursor`, the `xcb-util` family,
-   `libxkbcommon-x11`, and the vendor-neutral glvnd `EGL`/`GL` dispatchers. They
+   `libxkbcommon-x11`, `libbrotlidec` (QtNetwork), and the vendor-neutral glvnd `EGL`/`GL` dispatchers. They
    are sourced from old glibc so they stay portable. Without this step Perch's
    window fails with *"could not load the Qt platform plugin xcb"* on a minimal
    system.
@@ -101,8 +101,8 @@ the bare-container check below.
 
 **Verification.** `build.sh`'s last step extracts the AppImage on a **bare
 `ubuntu:22.04` container** (none of the Qt/xcb libraries installed) and resolves
-the library closure of the `xcb` platform plugin and of Qt Core, Gui, Widgets
-and DBus. The only names allowed to go unresolved are the host-provided sonames
+the library closure of the `xcb` platform plugin and of Qt Core, Gui, Widgets,
+DBus and Network (the single-instance socket). The only names allowed to go unresolved are the host-provided sonames
 `harvest-libs.sh` deliberately excludes; that script writes them out as
 `host-provided.txt` so the check and the harvest cannot drift. Anything else is a
 library we failed to bundle, and the build fails naming it.

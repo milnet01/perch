@@ -26,7 +26,7 @@ dnf -y -q install \
     xcb-util xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm \
     fontconfig freetype libpng dbus-libs \
     libglvnd libglvnd-egl libglvnd-glx libglvnd-opengl \
-    libffi openssl-libs bzip2-libs xz-libs sqlite-libs zlib expat \
+    brotli libffi openssl-libs bzip2-libs xz-libs sqlite-libs zlib expat \
     ncurses-libs readline gdbm-libs libtirpc
 # xcb-util-cursor lives in EPEL on EL8; don't fail the whole run if it is absent.
 dnf -y -q install xcb-util-cursor 2>/dev/null || echo "WARN: xcb-util-cursor unavailable" >&2

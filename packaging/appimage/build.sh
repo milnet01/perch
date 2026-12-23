@@ -131,7 +131,7 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
     # deliberately absent -- Perch never loads them, so their unresolved
     # sonames are not evidence of anything.
     TARGETS="$SP/PySide6/Qt/plugins/platforms/libqxcb.so"
-    for lib in Core Gui Widgets DBus; do
+    for lib in Core Gui Widgets DBus Network; do
       TARGETS="$TARGETS $SP/PySide6/Qt/lib/libQt6$lib.so.6"
     done
     for t in $TARGETS; do
@@ -141,12 +141,12 @@ echo ">> [6/6] verifying self-containment (bare ubuntu:22.04)"
     # shellcheck disable=SC2086
     ldd $TARGETS 2>/dev/null | awk "/not found/ {print \$1}" | sort -u > /tmp/unresolved.txt
     if comm -23 /tmp/unresolved.txt <(sort /host-provided.txt) | grep .; then
-      echo "ERROR: the xcb platform plugin needs the sonames above, and they" >&2
+      echo "ERROR: the Qt libraries Perch loads need the sonames above, which" >&2
       echo "       resolve from neither the bundle nor the documented" >&2
       echo "       host-provided set. Add them to harvest-libs.sh." >&2
       exit 1
     fi
-    echo "   self-contained: the xcb plugin and Qt core resolve"
+    echo "   self-contained: the xcb plugin and the Qt libraries resolve"
 
     # src/perch/ui/icons.py finds the tray icons under sys.prefix here; a miss
     # makes the tray, Perch only visible part, blank.
