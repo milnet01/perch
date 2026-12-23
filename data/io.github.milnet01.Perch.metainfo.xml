@@ -22,7 +22,7 @@
       <li>Snap presets and named layouts</li>
       <li>Rules engine for matching windows by class, title, or role</li>
       <li>Per-monitor profiles that reconcile on hotplug</li>
-      <li>Native backends for X11 and KWin/Plasma Wayland; community stubs for Mutter, Sway, and Hyprland</li>
+      <li>Native backends for X11, KWin/Plasma Wayland and GNOME Wayland; community stubs for Sway and Hyprland</li>
     </ul>
   </description>
 

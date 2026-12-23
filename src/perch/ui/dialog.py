@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -70,6 +70,7 @@ from perch.config.writer import document_digest, load_document, write_document
 from perch.core.layouts import LayoutEntry
 from perch.core.state_store import StateStore
 
+from .gnome_extension import GnomeExtension
 from .onboarding import run_setup_wizard
 from .pages.exclusions import ExclusionsPage
 from .pages.general import GeneralPage
@@ -184,6 +185,9 @@ class ConfigDialog(QDialog):
         # The running reducer, for the Rules page's dry run and trace. None
         # (tests, or no Perch running) disables both with a note.
         rules_trace: RulesTrace | None = None,
+        # How Perch's GNOME extension stands, for the setup wizard; answers
+        # None when it is not what Perch is missing.
+        gnome_extension: Callable[[], Awaitable[GnomeExtension | None]] | None = None,
         # Injected for tests so the "save" side-effect can be observed
         # without touching a real path; production callers leave it as
         # None and the dialog writes via ``writer.write_document``.
@@ -198,6 +202,7 @@ class ConfigDialog(QDialog):
         self._backend = backend
         self._state_store = state_store
         self._rules_trace = rules_trace
+        self._gnome_extension = gnome_extension
         self._load_doc = load_document_callback or load_document
         # Pages edit rules, exclusions and profiles by position, so they are
         # built from the file they will write, not from ``config``: when
@@ -414,11 +419,12 @@ class ConfigDialog(QDialog):
             have_host = await asyncio.to_thread(sni_host_available)
             # The wizard runs its own nested event loop, so it is started
             # from a plain callback rather than inside this task.
-            loop.call_soon(self._run_wizard, have_host)
+            extension = await self._gnome_extension() if self._gnome_extension else None
+            loop.call_soon(self._run_wizard, have_host, extension)
 
         self._wizard_probe = loop.create_task(probe())
 
-    def _run_wizard(self, have_host: bool) -> None:
+    def _run_wizard(self, have_host: bool, extension: GnomeExtension | None = None) -> None:
         if not shiboken6.isValid(self) or not self.isVisible():
             # Closed while the probe ran: the user has moved on.
             return
@@ -432,6 +438,7 @@ class ConfigDialog(QDialog):
             config_path=self._config_path,
             have_host=have_host,
             gnome=is_gnome_wayland(),
+            extension=extension,
             load_document_callback=self._load_doc,
             save_callback=self._save,
         )

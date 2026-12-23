@@ -76,6 +76,10 @@ log = logging.getLogger("perch.backend.mutter")
 #: up yet.
 START_WAIT_S = 15.0
 
+#: How long to wait before asking again, when the extension is back but did
+#: not answer.
+RETRY_S = 5.0
+
 #: Errors meaning the extension is gone: GNOME Shell restarted or the
 #: extension was disabled.
 _GONE = (DbusServiceUnknownError, DbusNameHasNoOwnerError, DbusNoReplyError)
@@ -95,8 +99,8 @@ _CAPABILITIES = Capabilities(
     notes=(
         "GNOME ≥ 48 via bundled Shell extension. A window appears at its "
         "default place, then moves: pre-paint placement is not supported. "
-        "The extension must be "
-        "installed outside the Flatpak (two-step install); see STATUS.md."
+        "Perch installs the extension on a click; GNOME loads it at the "
+        "next login."
     ),
 )
 
@@ -137,6 +141,8 @@ class MutterBackend(WindowBackend):
         # callback id → GNOME accelerator. The extension lets every key go
         # when it leaves, so each attach binds these again.
         self._hotkeys: dict[str, str] = {}
+        # Held while a key is sent, so an attach cannot send an older one after it.
+        self._hotkey_lock = asyncio.Lock()
 
     @classmethod
     def is_available(cls) -> bool:
@@ -238,14 +244,18 @@ class MutterBackend(WindowBackend):
         for apply in pending:
             apply()
         for callback_id in list(self._hotkeys):
-            # Read here: a settings save can change the keys meanwhile.
-            key = self._hotkeys.get(callback_id)
-            if key is None:
-                continue
-            try:
-                await self._bind(callback_id, key)
-            except BackendUnsupported as exc:
-                log.warning("shortcut %s is no longer bound: %s", callback_id, exc)
+            async with self._hotkey_lock:
+                # Read here: a settings save can change the keys meanwhile.
+                key = self._hotkeys.get(callback_id)
+                if key is None:
+                    continue
+                try:
+                    await self._bind(callback_id, key)
+                except BackendDisconnected:
+                    raise
+                except BackendError as exc:
+                    log.warning("shortcut %s is no longer bound: %s", callback_id, exc)
+                    self.backend_error.emit(f"Shortcut {key} no longer works: {exc}")
 
     # ── Losing and regaining the extension ─────────────────────────────────
 
@@ -282,16 +292,21 @@ class MutterBackend(WindowBackend):
             self.backend_disconnected.emit(reason)
 
     async def _reattach(self) -> None:
-        try:
-            await self._attach()
-        except BackendDisconnected as exc:
-            # Gone again; the name watch hears it return.
-            log.info("the GNOME extension went away while reconnecting: %s", exc)
-            return
-        except BackendError as exc:
-            log.warning("could not reconnect to the GNOME extension: %s", exc)
-            self._tell_disconnected(str(exc))
-            return
+        while True:
+            try:
+                await self._attach()
+                break
+            except BackendDisconnected as exc:
+                log.info("the GNOME extension did not answer: %s", exc)
+                # If it is gone again, the name watch cancels this task
+                # meanwhile. Otherwise it is only slow, and no name change
+                # will follow.
+                await asyncio.sleep(RETRY_S)
+                self._tell_disconnected(str(exc))
+            except BackendError as exc:
+                log.warning("could not reconnect to the GNOME extension: %s", exc)
+                self._tell_disconnected(str(exc))
+                return
         if self._told_disconnected:
             self._told_disconnected = False
             self.backend_connected.emit()
@@ -414,15 +429,20 @@ class MutterBackend(WindowBackend):
             raise BackendUnsupported(f"cannot register hotkey {accel!r}: {exc}") from exc
         # While the extension is away the key is only noted; the attach on
         # its return binds it.
-        if self._connected or not self._started:
-            self._require_connected()
-            await self._bind(callback_id, key)
-        self._hotkeys[callback_id] = key
+        async with self._hotkey_lock:
+            if self._connected or not self._started:
+                self._require_connected()
+                try:
+                    await self._bind(callback_id, key)
+                except BackendDisconnected as exc:
+                    log.info("shortcut %s waits for the extension: %s", callback_id, exc)
+            self._hotkeys[callback_id] = key
 
     async def unregister_hotkey(self, callback_id: str) -> None:
-        if self._connected or not self._started:
-            await self._call("unregister_hotkey", callback_id)
-        self._hotkeys.pop(callback_id, None)
+        async with self._hotkey_lock:
+            self._hotkeys.pop(callback_id, None)
+            if self._connected or not self._started:
+                await self._call("unregister_hotkey", callback_id)
 
     async def _bind(self, callback_id: str, key: str) -> None:
         reply = await self._request("register_hotkey", callback_id, key)
@@ -500,8 +520,10 @@ class MutterBackend(WindowBackend):
             try:
                 return json.loads(payload)
             except json.JSONDecodeError as exc:
+                # Not the text itself: it can hold window titles.
                 raise BackendError(
-                    f"GNOME extension returned invalid JSON for {context}: {payload!r}"
+                    f"GNOME extension returned invalid JSON for {context} "
+                    f"({len(payload)} characters)"
                 ) from exc
         return payload
 
@@ -589,8 +611,7 @@ def _decode_window(entry: Any) -> WindowInfo | None:
         state=state,
         geometry=geom,
         monitor=str(entry.get("monitor") or ""),
-        # A window on every workspace has none; it reads as the first.
-        desktop=desktop if isinstance(desktop, int) and desktop >= 0 else 0,
+        desktop=desktop if isinstance(desktop, int) and desktop >= -1 else 0,
         parent=parent if isinstance(parent, str) and parent else None,
         resizable=entry.get("resizable") is not False,
     )

@@ -1,4 +1,4 @@
-"""Mutter / GNOME Shell backend (stub — see ``docs/06-backend-stubs.md`` §Mutter).
+"""Mutter / GNOME Shell backend (see ``docs/06-backend-stubs.md`` §Mutter).
 
 Two halves:
 
@@ -7,10 +7,8 @@ Two halves:
   ``io.github.milnet01.Perch.Mutter``.
 * **GJS** (``extension/``) — the bundled extension itself runs inside
   ``gnome-shell`` and drives ``Meta.Window.move_resize_frame`` + workspace
-  / monitor management. Shipped in the wheel; installers mirror it into
-  ``~/.local/share/gnome-shell/extensions/perch@milnet01.github.io/``
-  because a Flatpak Perch cannot install the extension itself (no portal
-  for that).
+  / monitor management. Shipped in the wheel; ``install.py`` copies it to
+  where GNOME Shell reads extensions, on the user's click.
 """
 
 from __future__ import annotations
@@ -23,9 +21,7 @@ if TYPE_CHECKING:
 
 #: Directory containing the bundled GNOME Shell extension
 #: (``metadata.json`` + ``extension.js``). Shipped inside the wheel;
-#: installers mirror this tree into
-#: ``$XDG_DATA_HOME/gnome-shell/extensions/perch@milnet01.github.io/``
-#: at setup time.
+#: ``install.install_extension`` copies it to ``install.extension_dir()``.
 BUNDLED_EXTENSION_DIR: Path = Path(__file__).resolve().parent / "extension"
 
 #: GNOME Shell extension UUID. Matches ``extension/metadata.json``'s

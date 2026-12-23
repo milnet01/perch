@@ -8,11 +8,23 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ## [Unreleased]
 
+### Added
+
+- **Perch works on GNOME with Wayland** (PERC-0092)
+  Windows go back to where you left them, rules, layouts and monitor
+  profiles work, and so do snap shortcuts. Perch needs a small GNOME
+  extension of its own: click **Install** when Perch offers it, then log
+  out and back in once. For GNOME 48 or later; tested on GNOME 51.
+
 ### Fixed
 
 - **The monitor warning updates while an editor is open** (PERC-0252)
   Unplugging or plugging in a monitor now shows or clears the yellow
   warning sign at once; before, you had to reopen the editor.
+
+- **One window that cannot be placed no longer stops the others** (PERC-0092)
+  When the desktop refused to move a window, Perch could skip every
+  window after it, or stop while starting.
 
 ## [2.2.0] — 2026-12-23
 

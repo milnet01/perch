@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from perch.backend import BackendDisconnected
 from perch.backend.mock import MockBackend
 from perch.backend.types import (
     Geometry,
@@ -411,6 +412,29 @@ async def test_reapply_reevaluates_with_unchanged_topology(
 
 
 # ── Feedback-loop prevention ───────────────────────────────────────────────
+@pytest.mark.parametrize("call", ["set_geometry", "set_state"])
+async def test_one_windows_failure_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    """A backend error that is none of the named kinds, or a lost connection."""
+    action = {"geometry": "left-half"} if call == "set_geometry" else {"maximized": True}
+    backend, reducer, _ = await _make(
+        {"rules": [{"match": {"app_id": a}, "apply": action} for a in ("one", "two")]}, tmp_path
+    )
+    real = getattr(backend, call)
+
+    async def fail_first(wid: str, *args: Any, **kwargs: Any) -> None:
+        if wid == "w1":
+            raise BackendDisconnected("the screen was locked")
+        await real(wid, *args, **kwargs)
+
+    monkeypatch.setattr(backend, call, fail_first)
+    backend._spawn_window(_window("w1", app_id="one"))
+    backend._spawn_window(_window("w2", app_id="two"))
+    await reducer.start()
+    assert [args[0] for name, args in backend.commands.entries if name == call] == ["w2"]
+
+
 async def test_set_geometry_echo_is_dropped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

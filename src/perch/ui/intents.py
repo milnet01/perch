@@ -108,6 +108,11 @@ class OpenUrl:
 
 
 @dataclass(frozen=True, slots=True)
+class SetUpExtension:
+    """Open the dialog about Perch's GNOME Shell extension."""
+
+
+@dataclass(frozen=True, slots=True)
 class ShowAbout:
     """Open the About dialog."""
 
@@ -130,6 +135,7 @@ Intent = (
     | ShowWindowInSettings
     | OpenConfigFolder
     | OpenUrl
+    | SetUpExtension
     | ShowAbout
     | Quit
 )

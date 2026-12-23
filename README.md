@@ -20,10 +20,14 @@ it lands on the left half of your second monitor, like it always does.
 |---|---|
 | **KDE Plasma** (X11 or Wayland) | ✅ Yes |
 | **Other X11 desktops** (Xfce, MATE, Cinnamon, i3, …) | ✅ Yes |
-| GNOME on Wayland | 🚧 Not ready yet |
+| GNOME on Wayland (GNOME 48 or later) | 🧪 New, added after version 2.2.0 |
 | Sway and Hyprland | 🚧 Not ready yet |
 
-On the last two, Perch starts but cannot be relied on to place your windows.
+On GNOME, Perch needs a small extension of its own. It offers to install it;
+you click **Install**, then log out and back in once.
+
+On Sway and Hyprland, Perch starts but cannot be relied on to place your
+windows.
 
 X11 and Wayland are the two systems Linux uses to draw windows. Your login
 screen or your desktop's "About" page usually says which one you have.
@@ -170,7 +174,7 @@ perch              # starts the tray app
 - **Design docs:** start with [`docs/00-overview.md`](docs/00-overview.md).
 - **Support for another desktop:** each one is a "backend", a module behind a
   single interface ([`docs/03-backend-interface.md`](docs/03-backend-interface.md)).
-  GNOME, Sway and Hyprland have unfinished ones, and help is welcome.
+  Sway and Hyprland have unfinished ones, and help is welcome.
 
 Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. Perch is
 **docs-first**: any behaviour change updates the relevant `docs/` file in the

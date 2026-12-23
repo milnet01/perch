@@ -13,6 +13,10 @@ import pytest
 from perch import paths
 from perch.backend.mutter import BUNDLED_EXTENSION_DIR, EXTENSION_UUID, PROTOCOL_VERSION, install
 from perch.backend.mutter.install import ExtensionInstallRefused, ExtensionStatus
+from perch.backend.mutter.proxy import SHELL_EXTENSIONS_NAME
+
+#: The fixture below replaces it.
+_REAL_ENABLE = install.enable_extension
 
 BUNDLED_VERSION = json.loads((BUNDLED_EXTENSION_DIR / "metadata.json").read_text())["version"]
 
@@ -82,13 +86,15 @@ _S = ExtensionStatus
         (2, True, _known(3), _S.READY),  # still loading: an error state, no error
         (2, True, _known(2, enabled=False), _S.DISABLED),
         (2, True, _known(6, enabled=False), _S.DISABLED),
+        # GNOME still holds the older files: switching it on would run those.
+        (2, True, _known(2, enabled=False, version=1), _S.NEEDS_LOGIN),
         (2, False, _known(2, enabled=False), _S.EXTENSIONS_OFF),
         (2, True, _known(4), _S.UNSUPPORTED_GNOME),
         (2, True, _known(4, version=1), _S.NEEDS_LOGIN),
         (2, True, _known(3, error="boom"), _S.FAILED),
         (2, True, _known(3, error="boom", version=1), _S.NEEDS_LOGIN),
         # An older GNOME sends no "enabled".
-        (2, True, {"state": 6.0, "error": ""}, _S.DISABLED),
+        (2, True, {"state": 6.0, "error": "", "version": 2.0}, _S.DISABLED),
         (2, True, {"state": 1.0, "error": ""}, _S.READY),
     ],
 )
@@ -159,6 +165,25 @@ def test_the_start_after_an_install_switches_it_on_once(gnome: Gnome) -> None:
     # Switched off by the user afterwards: it stays off.
     assert asyncio.run(install.prepare_extension()) is _S.DISABLED
     assert gnome.enable_calls == 1
+
+
+def test_turning_it_on_ends_the_install(
+    gnome: Gnome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """INV-8: the user may switch it off again before Perch next starts."""
+
+    class Shell:
+        @classmethod
+        def new_proxy(cls, *_args: str) -> Shell:
+            return cls()
+
+        async def enable_extension(self, _uuid: str) -> bool:
+            return True
+
+    install.install_extension()
+    monkeypatch.setattr(install, "ShellExtensionsProxy", Shell)
+    assert asyncio.run(_REAL_ENABLE())
+    assert not install.pending_marker().exists()
 
 
 def test_a_note_met_by_a_ready_extension_goes(gnome: Gnome) -> None:
@@ -237,5 +262,16 @@ def test_the_flatpak_writes_to_the_hosts_folder(
 ) -> None:
     monkeypatch.setattr(paths, "is_flatpak", lambda: True)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("HOST_XDG_DATA_HOME", raising=False)
     share = tmp_path / ".local" / "share"
     assert install.extension_dir() == share / "gnome-shell" / "extensions" / EXTENSION_UUID
+    # A host that keeps its data elsewhere: Flatpak passes that on.
+    monkeypatch.setenv("HOST_XDG_DATA_HOME", "/data/me")
+    assert paths.host_data_home() == Path("/data/me")
+
+
+def test_the_flatpak_may_reach_exactly_what_this_module_uses() -> None:
+    manifest = Path(__file__).parents[3] / "packaging/flathub/io.github.milnet01.Perch.yml"
+    grants = manifest.read_text()
+    assert f"--filesystem=xdg-data/gnome-shell/extensions/{EXTENSION_UUID}:create\n" in grants
+    assert f"--talk-name={SHELL_EXTENSIONS_NAME}\n" in grants

@@ -654,6 +654,12 @@ async def test_rerunning_the_wizard_probes_the_tray_off_the_loop(
     monkeypatch.setattr(dialog_module, "sni_host_available", probe, raising=False)
     dialog, _path, _saves = _open_dialog(tmp_path, xdg_env)
     qtbot.addWidget(dialog)
+    extension = object()
+
+    async def ask() -> Any:
+        return extension
+
+    dialog._gnome_extension = ask
     dialog.show()
     dialog._on_rerun_wizard()
     for _ in range(200):
@@ -666,6 +672,7 @@ async def test_rerunning_the_wizard_probes_the_tray_off_the_loop(
     assert calls[0]["have_host"] is False
     assert calls[0]["gnome"] is not None
     assert calls[0]["thread"] == main
+    assert calls[0]["extension"] is extension
 
 
 # ── A config.toml that does not load (PERC-0121) ────────────────────────

@@ -93,6 +93,10 @@ connection, never by a signal, which every program on the bus could read.
 `PerchMutterEvents1` accepts calls only from the current owner of
 `io.github.milnet01.Perch.Mutter`.
 
+Perch installs or switches on its GNOME extension only after a click. It writes
+only its own extension folder and refuses a symlink there. It never switches on
+GNOME's extensions as a whole, which would start every extension the user has.
+
 - **X11** ([04-backend-x11.md](04-backend-x11.md)): Perch speaks EWMH to the
   running WM via `python-xlib`. X11 offers no inter-client isolation by design;
   Perch inherits that model and claims no more.

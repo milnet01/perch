@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -171,11 +172,14 @@ def _install_extension(env: dict[str, str]) -> None:
 
 
 @contextmanager
-def gnome_shell(tmp_path: Path, *, extension: bool, monitors: int = 1) -> Iterator[Session]:
+def gnome_shell(
+    tmp_path: Path, *, extension: bool, monitors: int = 1, x11: bool = False
+) -> Iterator[Session]:
     """A headless GNOME Shell with 1920x1080 virtual monitors side by side,
-    on a session bus of its own; with Perch's extension enabled if asked."""
+    on a session bus of its own; with Perch's extension enabled, and X11
+    programs allowed, if asked."""
     _require("gnome-shell", "dbus-daemon", "gsettings", "weston-terminal")
-    with _base(tmp_path) as (env, _runtime):
+    with _base(tmp_path) as (env, runtime):
         bus = subprocess.Popen(
             [
                 "dbus-daemon", "--session", "--nofork", "--print-address=1",
@@ -193,7 +197,7 @@ def gnome_shell(tmp_path: Path, *, extension: bool, monitors: int = 1) -> Iterat
                 _install_extension(env)
             shell = subprocess.Popen(
                 [
-                    "gnome-shell", "--headless", "--wayland", "--no-x11",
+                    "gnome-shell", "--headless", "--wayland", *([] if x11 else ["--no-x11"]),
                     *["--virtual-monitor", "1920x1080"] * monitors,
                     "--wayland-display", "wayland-g",
                 ],
@@ -207,6 +211,11 @@ def gnome_shell(tmp_path: Path, *, extension: bool, monitors: int = 1) -> Iterat
             )
             session.env["XDG_SESSION_TYPE"] = "wayland"
             session.env["XDG_CURRENT_DESKTOP"] = "GNOME"
+            if x11:
+                display = re.search(r"X11 display (:\d+)", log.read_text(errors="replace"))
+                assert display is not None
+                session.env["DISPLAY"] = display[1]
+                session.env["XAUTHORITY"] = str(next(runtime.glob(".mutter-Xwaylandauth.*")))
             yield session
         finally:
             session.close_clients()

@@ -28,7 +28,7 @@ regressions surface on every PR.
 This doc was updated during Phase 2 research. Notable changes:
 
 - Flatpak **cannot** load a KWin script from `/app/share/...` — KWin runs on the host and cannot see Flatpak's internal paths. Corrected strategy: copy the script to the host's `~/.local/share/kwin/scripts/` on first run.
-- Flatpak **cannot** install a GNOME Shell extension — that backend is an explicit two-step install.
+- On GNOME, Perch installs its Shell extension on a click; the user then logs in again once.
 - Ubuntu 24.04 LTS ships PySide6 6.4 (too old) — documented caveat and PyPI-wheel fallback.
 - D-Bus and X11 dependency lines updated to match the revised stack (`sdbus-python`, `python-xlib`).
 
@@ -193,21 +193,18 @@ Phase 2 research (see `11-roadmap.md` log) invalidated the original assumption t
 
 **Corrected strategy**: on first run, `KWinBackend` copies the script bundled in the `perch` Python package to the host's `~/.local/share/kwin/scripts/org.milnet01.perch/`, made writable by the `xdg-data/kwin/scripts` filesystem permission. `loadScript()` is then called with the host-side path.
 
-The destination is resolved from `$HOME`, **not** from `$XDG_DATA_HOME`: inside a Flatpak that variable points at `~/.var/app/io.github.milnet01.Perch/data`, which KWin cannot read, so honouring it would silently disable the whole backend.
+The destination is resolved from the host's data folder (`$HOST_XDG_DATA_HOME`, else `~/.local/share`), **not** from `$XDG_DATA_HOME`: inside a Flatpak that variable points at `~/.var/app/io.github.milnet01.Perch/data`, which KWin cannot read, so honouring it would silently disable the whole backend.
 
 The copy is idempotent, checksummed against the bundled source, and re-done whenever the two differ. This keeps the user's host state aligned with the installed Flatpak automatically.
 
 Every other install makes the same copy, so there is one code path ([05-backend-kwin.md](05-backend-kwin.md) §Script installation strategy).
 
-### GNOME extension: two-step install (Flatpak limitation)
+### GNOME extension
 
-Flatpak **cannot** install a GNOME Shell extension. There is no portal for shell-extension installation, and the sandbox cannot write trusted files into `~/.local/share/gnome-shell/extensions/`. For Flatpak Perch on GNOME:
+Every package carries the extension's files inside Perch, and Perch installs them for the user's account on a click ([06-backend-stubs.md](06-backend-stubs.md) §Installing the extension). For that the Flatpak has two permissions:
 
-1. Flatpak ships Perch itself (the tray, core, Mutter backend *Python* glue).
-2. The extension is delivered separately: a distro package (OBS/AUR/Debian), or via extensions.gnome.org (EGO), or by asking the user to install `com.mattjakeman.ExtensionManager` from Flathub and point it at EGO.
-3. On first run, if the extension is absent, Perch's tray icon shows a warning state ("awaiting GNOME extension") and the config dialog surfaces install instructions.
-
-This is documented prominently in the README and the config dialog; it is not considered a regression because Perch's Mutter support is a stub (see [06-backend-stubs.md](06-backend-stubs.md)).
+- `--filesystem=xdg-data/gnome-shell/extensions/perch@milnet01.github.io:create`, Perch's own extension folder and no other. Flatpak creates it empty, so an empty folder does not count as installed.
+- `--talk-name=org.gnome.Shell.Extensions`, to ask how the extension stands and to switch it on.
 
 ### Other open issues for M8
 

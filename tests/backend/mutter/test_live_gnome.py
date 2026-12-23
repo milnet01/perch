@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -16,9 +17,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sdbus import sd_bus_open_user, set_default_bus
 
-from perch.backend import BackendDisconnected, BackendError, UnknownWindow
-from perch.backend.mutter import MutterBackend
+from perch.backend import (
+    BackendDisconnected,
+    BackendError,
+    ExtensionMissing,
+    UnknownWindow,
+)
+from perch.backend.mutter import MutterBackend, install
+from perch.backend.mutter.install import ExtensionStatus
 from perch.backend.types import Geometry, WindowInfo, WindowState
 from perch.config.schema import validate
 from perch.core.reducer import Reducer
@@ -112,6 +120,8 @@ def _qapp(qapp: object) -> None:
 def gnome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[live_wayland.Session]:
     with live_wayland.gnome_shell(tmp_path, extension=True) as session:
         session.apply(monkeypatch)
+        # sdbus keeps one connection per process: the last test's is dead.
+        set_default_bus(sd_bus_open_user())
         yield session
 
 
@@ -572,6 +582,111 @@ def test_a_workspace_that_is_gone_means_the_last_one(gnome: live_wayland.Session
     asyncio.run(run())
 
 
+def _shell_window(wid: str) -> str:
+    return (
+        "const w = global.display.list_all_windows()"
+        f".find(w => String(w.get_id()) === '{wid}');"
+    )
+
+
+def test_a_half_tiled_window_can_be_placed(gnome: live_wayland.Session) -> None:
+    """GNOME calls it maximised in one direction only."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window")
+            wid = events.opened[0].id
+            gnome.shell_js("Main.overview.hide();")
+            await asyncio.sleep(1)
+            gnome.shell_js(_shell_window(wid) + "w.activate(global.get_current_time());")
+            _press(gnome, "Super_L", "Left")
+            await _wait(lambda: events.geometry[wid][0].w == 960, "the tile")
+            target = Geometry(300, 200, 500, 400)
+            await b.set_geometry(wid, target)
+            await _wait(lambda: _is_at(events, wid, target), "the placement")
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_every_workspace_is_minus_one(gnome: live_wayland.Session) -> None:
+    async def run() -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            _probe(gnome)
+            await _wait(lambda: events.opened, "the window")
+            wid = events.opened[0].id
+            target = Geometry(300, 200, 500, 400)
+            await b.set_geometry(wid, target, desktop=-1)
+            await _wait(lambda: events.geometry[wid] == (target, "Meta-0", -1), "every workspace")
+            await b.set_geometry(wid, target, desktop=0)
+            await _wait(lambda: events.geometry[wid] == (target, "Meta-0", 0), "one workspace")
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def _opened(events: _Events, app_id: str, times: int = 1) -> bool:
+    return [w.app_id for w in events.opened].count(app_id) == times
+
+
+def test_an_x11_program_is_announced_and_placed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run(session: live_wayland.Session) -> None:
+        b = MutterBackend()
+        events = _Events(b)
+        await b.start()
+        try:
+            for program in ("xterm", "xclock"):
+                session.spawn(program)
+                await _wait(partial(_opened, events, program), program, timeout=20)
+            clock = events.opened[-1].id
+            target = Geometry(300, 200, 500, 400)
+            await b.set_geometry(clock, target)
+            await _wait(lambda: _is_at(events, clock, target), "the placement")
+        finally:
+            await b.stop()
+
+    for tool in ("Xwayland", "xterm", "xclock"):
+        if shutil.which(tool) is None:
+            pytest.skip(f"{tool} is not installed")
+    with live_wayland.gnome_shell(tmp_path, extension=True, x11=True) as session:
+        session.apply(monkeypatch)
+        set_default_bus(sd_bus_open_user())
+        asyncio.run(run(session))
+
+
+def test_windows_are_listed_in_the_order_they_opened(gnome: live_wayland.Session) -> None:
+    """docs/03: which window owns an app's remembered place depends on it."""
+
+    async def run() -> None:
+        first, second = MutterBackend(), MutterBackend()
+        events = _Events(first)
+        await first.start()
+        try:
+            for n in range(1, 4):
+                _probe(gnome)
+                await _wait(partial(_opened, events, PROBE_ID, n), f"window {n}")
+        finally:
+            await first.stop()
+        await second.start()
+        try:
+            assert [w.id for w in await second.list_windows()] == [w.id for w in events.opened]
+        finally:
+            await second.stop()
+
+    asyncio.run(run())
+
+
 def test_a_removed_workspace_renumbers_its_windows(gnome: live_wayland.Session) -> None:
     """GNOME sends no workspace-changed when an earlier workspace goes."""
 
@@ -704,5 +819,43 @@ def test_the_active_window_is_the_focused_one(gnome: live_wayland.Session) -> No
             assert active is not None and active.id == events.opened[0].id
         finally:
             await b.stop()
+
+    asyncio.run(run())
+
+
+# ── Installing and switching on (PERC-0092 §4.7) ───────────────────────────
+
+
+def test_an_install_is_finished_by_the_next_start(gnome: live_wayland.Session) -> None:
+    """GNOME has read the files at login and has them switched off, as after
+    a click on Install and a new login."""
+
+    async def run() -> None:
+        gnome.run("gnome-extensions", "disable", live_wayland.EXTENSION_UUID)
+        assert await install.extension_status() is ExtensionStatus.DISABLED
+        # The user's own choice stands.
+        assert await install.prepare_extension() is ExtensionStatus.DISABLED
+        install.install_extension()
+        assert await install.prepare_extension() is ExtensionStatus.READY
+        assert not install.pending_marker().exists()
+        b = MutterBackend()
+        await b.start()
+        await b.stop()
+        assert await install.extension_status() is ExtensionStatus.READY
+
+    asyncio.run(run())
+
+
+def test_all_extensions_switched_off_is_said(gnome: live_wayland.Session) -> None:
+    async def run() -> None:
+        gnome.run("gsettings", "set", "org.gnome.shell", "disable-user-extensions", "true")
+        for _ in range(50):
+            if await install.extension_status() is ExtensionStatus.EXTENSIONS_OFF:
+                break
+            await asyncio.sleep(0.1)
+        assert await install.extension_status() is ExtensionStatus.EXTENSIONS_OFF
+        with pytest.raises(ExtensionMissing) as missing:
+            await MutterBackend().start()
+        assert missing.value.status is ExtensionStatus.EXTENSIONS_OFF
 
     asyncio.run(run())

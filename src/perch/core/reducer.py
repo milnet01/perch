@@ -31,7 +31,6 @@ from datetime import UTC, datetime
 from perch.backend.base import (
     BackendError,
     BackendUnsupported,
-    UnknownOutput,
     UnknownWindow,
     WindowBackend,
 )
@@ -897,15 +896,10 @@ class Reducer:
             # Raced with a close event — discard the expectation and move on.
             self._expected_geometry.pop(window.id, None)
             return False
-        except UnknownOutput as exc:
+        except BackendError as exc:
+            # One window's failure must not stop the others being placed.
             log.warning(
                 "set_geometry: %s (window=%s); skipping placement", exc, window.id
-            )
-            self._expected_geometry.pop(window.id, None)
-            return False
-        except BackendUnsupported as exc:
-            log.warning(
-                "set_geometry: backend rejected request (%s); skipping", exc
             )
             self._expected_geometry.pop(window.id, None)
             return False
@@ -953,6 +947,9 @@ class Reducer:
             log.warning("set_state failed: %s", exc)
             return False
         except UnknownWindow:
+            return False
+        except BackendError as exc:
+            log.warning("set_state: %s (window=%s)", exc, window.id)
             return False
         return True
 

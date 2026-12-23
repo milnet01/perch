@@ -145,15 +145,19 @@ def _known_status(
     state = int(info["state"])
     # A copy still being loaded is in the error state with no error text.
     failed = state == _STATE_ERROR and bool(info.get("error"))
+    # GNOME keeps the files it read at login; the folder may hold newer ones.
+    outdated = installed is not None and int(info.get("version") or 0) < installed
     if failed or state == _STATE_OUT_OF_DATE:
-        # GNOME keeps the files it read at login, so newer ones may cure it.
-        if installed is not None and int(info.get("version") or 0) < installed:
+        if outdated:
             return ExtensionStatus.NEEDS_LOGIN
         return ExtensionStatus.FAILED if failed else ExtensionStatus.UNSUPPORTED_GNOME
     if not allowed:
         return ExtensionStatus.EXTENSIONS_OFF
     enabled = info.get("enabled", state not in (_STATE_INACTIVE, _STATE_INITIALIZED))
-    return ExtensionStatus.READY if enabled else ExtensionStatus.DISABLED
+    if enabled:
+        return ExtensionStatus.READY
+    # Switching it on now would run the older files.
+    return ExtensionStatus.NEEDS_LOGIN if outdated else ExtensionStatus.DISABLED
 
 
 # ── Changes ────────────────────────────────────────────────────────────────
@@ -203,6 +207,9 @@ async def enable_extension() -> bool:
     except Exception as exc:
         log.warning("GNOME did not switch the extension on: %s", exc)
         return False
+    if enabled:
+        # The install is finished: from here on, off means the user's choice.
+        pending_marker().unlink(missing_ok=True)
     return bool(enabled)
 
 

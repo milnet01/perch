@@ -212,8 +212,8 @@ class EventFeed:
                     fresh = await self._list_outputs()
                 except BackendError as exc:
                     self._log.warning("outputs reconciliation failed: %s", exc)
-                    return
-                self.announce_outputs(fresh)
+                else:
+                    self.announce_outputs(fresh)
                 if not self._reconcile_again:
                     return
         finally:

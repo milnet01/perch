@@ -1,6 +1,6 @@
 # 06 — Backend stubs: Mutter, Sway, Hyprland
 
-These three backends ship as **stubs** in v1. "Stub" means:
+These three backends ship as **stubs** in v1. The Mutter one has since gained window and monitor events, shortcuts and its own installer (§Mutter / GNOME Shell). "Stub" means:
 
 - The Python class exists and implements `WindowBackend`.
 - `start()` works and declares honest capabilities.
@@ -14,7 +14,7 @@ This doc was substantially revised during Phase 2 research (see `11-roadmap.md`)
 
 - GNOME floor raised from 45 to **48** (current distros ship 48–50).
 - Pre-paint placement explicitly **unsupported** on Mutter.
-- Flatpak cannot install a GNOME Shell extension — documented as a **two-step install**.
+- GNOME reads a new extension only at login, so installing Perch's takes a click and a new login.
 - GNOME extensions require **per-release source branches**; the stub status reflects that maintenance cost.
 - Hyprland IPC is marked best-effort: socket2 event format has broken backwards across minor releases.
 
@@ -63,7 +63,8 @@ Capabilities(
     notes = "GNOME ≥ 48 via bundled Shell extension. "
             "Pre-paint placement not supported: windows appear at their "
             "default location, then snap to the target geometry. "
-            "Extension must be installed outside the Flatpak (two-step install)."
+            "Perch installs the extension on a click; GNOME loads it at the "
+            "next login."
 )
 ```
 
@@ -71,7 +72,7 @@ Capabilities(
 
 - **Monitor names** are connector names (`DP-1`, `HDMI-A-1`), as on the other backends; two identical monitors no longer share a name.
 - **Callers.** Perch owns `io.github.milnet01.Perch` on the session bus while it runs. The extension watches that name and answers every method except `ping` only to its owner; any other caller gets `org.freedesktop.DBus.Error.AccessDenied`.
-- **Errors.** A request naming a workspace or monitor that does not exist fails before anything moves. If the extension goes away while Perch runs (disabled, or GNOME Shell restarted), the backend reports itself disconnected.
+- **Errors.** A request naming a workspace or monitor that does not exist fails before anything moves. For an extension that goes away while Perch runs, see Events below.
 - **Versions.** The extension branches on `Config.PACKAGE_VERSION` where GNOME 49 changed the API (maximise calls, the monitor manager); it is tested on GNOME 51.
 
 ### Events
@@ -85,14 +86,17 @@ The extension reports changes by calling methods on Perch, on the connection tha
 - **Monitors.** `OutputsChanged` makes Perch read the monitors again and emit the differences. A window event naming a new monitor waits for that.
 - **Screen lock.** GNOME switches extensions off while the screen is locked. The extension first sends `Leaving(true)`, so Perch emits nothing. Calls raise `BackendDisconnected` until the unlock.
 - **Coming back.** Perch follows the owner of `io.github.milnet01.Perch.Mutter`. When it returns, Perch subscribes again and emits only what differs from what it knew, monitors first. A loss without a lock emits `backend_disconnected`, and the return `backend_connected`.
+- **No answer.** When the extension is back but does not answer, Perch asks again every 5 s and reports `backend_disconnected` meanwhile. A shortcut GNOME then refuses is named in a `backend_error`; the others still work.
+- **Order.** `list_windows` gives windows in the order they opened.
 - **`resizable`** is False when the width or height is fixed. GNOME 48 and 49 do not expose the size limits, so there a window with one fixed side counts as resizable.
+- **Every workspace** is -1, in both directions. By default GNOME also shows all windows of the secondary monitors on every workspace; those report a workspace number.
 - **A workspace that is gone.** GNOME removes empty workspaces by default. A placement on one past the end then goes to the last workspace; with a fixed number of workspaces it fails with `unknown_desktop`.
 
 ### `move_resize_frame` caveats
 
 Phase 2 research established two constraints on `Meta.Window.move_resize_frame(user_op, x, y, w, h)`:
 
-1. **Tiled/maximised windows ignore geometry writes.** The extension must `unmaximize()` / `unmake_tile()` first when repositioning.
+1. **Tiled/maximised windows ignore geometry writes.** The extension calls `unmaximize()` first. A window tiled to half the screen counts as maximised vertically only, so it tests each direction.
 2. **Racy immediately after window creation.** `window-created` on `Meta.Display` fires before Mutter is ready to honour geometry writes. The extension must `GLib.idle_add(...)` the placement call, or wait for `first-frame` / `shown`, before calling `move_resize_frame`. This is why `can_preplace_windows = False` — the user will see the window appear at its launch geometry, then move.
 
 ### Extension lifecycle across GNOME versions
@@ -105,15 +109,22 @@ Upstream GNOME extension APIs break every major release:
 
 **Practical consequence for Perch**: expect to maintain ~3 parallel source branches of the extension at any given time. The stub's `STATUS.md` must list the tested GNOME versions and the branch mapping. This is explicitly flagged in [11-roadmap.md](11-roadmap.md) as ongoing maintenance cost.
 
-### Extension delivery and two-step install
+### Installing the extension
 
-**Flatpak Perch cannot install the extension.** There is no portal for shell-extension installation, and a Flatpak can't write into `~/.local/share/gnome-shell/extensions/` in a way GNOME will trust. Three documented user paths:
+Perch installs its own copy, for the user's account only, and only on a click. `src/perch/backend/mutter/install.py` holds the steps and `src/perch/ui/gnome_extension.py` the dialog ([08-ui.md](08-ui.md) §GNOME extension dialog).
 
-1. **Recommended**: ship the extension as a **separate distro package** — openSUSE OBS / AUR — or publish to extensions.gnome.org (EGO).
-2. **Fallback**: ask the user to install it via `com.mattjakeman.ExtensionManager` from Flathub, which *can* write to `~/.local/share/gnome-shell/extensions/` because it runs with the right portal access.
-3. **Dev path**: `python3 scripts/install-gnome-extension.py` copies the bundled extension into `$XDG_DATA_HOME/gnome-shell/extensions/perch@milnet01.github.io/` and prints the two steps it deliberately does not take — `gnome-extensions enable perch@milnet01.github.io`, then log out and back in. It refuses to replace an existing install unless given `--force`, since that install may be a distro package's.
+1. **Install** copies the bundled files into `gnome-shell/extensions/perch@milnet01.github.io/` in the host's data folder and leaves a note, `gnome-extension-pending`, in Perch's state folder. A symlink there is refused.
+2. **The user logs out and back in.** GNOME finds new extension files only at login.
+3. **The next start** finds the note, asks GNOME to switch the extension on (`EnableExtension` on `org.gnome.Shell.Extensions`) and deletes the note. No second login is needed.
 
-Perch's first-run wizard on GNOME says so on its Compositor row: *"GNOME needs Perch's GNOME Shell extension (perch@milnet01.github.io), installed and enabled separately. Until it is, Perch cannot move windows."* When Perch starts and the extension does not answer, the tray shows its awaiting-extension state ([08-ui.md](08-ui.md) §Icon states) and Perch runs without window management.
+- **Turn on** also deletes the note.
+- **Switched off by the user** means it stays off: without the note, Perch only offers **Turn on**.
+- **Updates.** At each start Perch replaces an installed copy whose `metadata.json` `version` is lower than the bundled one. Raise that number with every change to the extension's files. GNOME runs the new files after the next login; an extension that is switched off waits for that login before Perch offers **Turn on**. An older extension still running with another `ping` protocol counts as needing a login.
+- **Status.** `extension_status()` asks the running extension first, then GNOME, then looks in the folder. `ExtensionMissing.status` carries the answer.
+- **At start** Perch waits up to 15 s for an extension that is switched on but not running yet.
+- **Without the extension** Perch runs without window management, and the tray shows its awaiting-extension state.
+
+`python3 scripts/install-gnome-extension.py` does the copying for a developer. It prints the two steps it does not take: `gnome-extensions enable perch@milnet01.github.io`, then log out and back in. It refuses to replace an existing install unless given `--force`.
 
 ### Publishing to extensions.gnome.org
 

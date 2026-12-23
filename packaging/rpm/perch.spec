@@ -98,9 +98,9 @@ belongs, and restores position, size, monitor, and virtual desktop when a
 window reopens. Perch also offers snap presets, named layouts, a rules
 engine, and per-monitor profiles that reconcile on hotplug.
 
-Native backends ship for X11 (any EWMH-compliant WM) and KWin / Plasma
-Wayland. Community-maintained stub backends cover Mutter, Sway, and
-Hyprland.
+Native backends ship for X11 (any EWMH-compliant WM), KWin / Plasma
+Wayland and GNOME Wayland. Community-maintained stub backends cover Sway
+and Hyprland.
 
 %prep
 %autosetup -n %{name}-%{version}

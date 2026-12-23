@@ -54,12 +54,20 @@ finish-args:
   # ServiceUnknown, so Perch can neither probe for a StatusNotifier host
   # nor register its item. Perch has no window -- the tray IS the app.
   - --talk-name=org.kde.StatusNotifierWatcher
+  # GNOME: how Perch's Shell extension stands, and switching it on when the
+  # user clicks "Turn on" (src/perch/backend/mutter/install.py). GNOME has no
+  # narrower grant: this one also reaches the user's other extensions, which
+  # Perch never touches.
+  - --talk-name=org.gnome.Shell.Extensions
 
   # Filesystem access. KWin on the host cannot read /app, so the bundled
   # KWin script has to be mirrored into the host's script directory at
-  # first run. Perch resolves that target from $HOME rather than from the
-  # sandbox's XDG_DATA_HOME, which points somewhere KWin cannot read.
+  # first run. Perch resolves that target from the host's data folder, not
+  # from the sandbox's XDG_DATA_HOME, which KWin cannot read.
   - --filesystem=xdg-data/kwin/scripts:create
+  # GNOME Shell reads extensions from the host's folder. Only Perch's own is
+  # granted, so no other extension's files can be read or changed.
+  - --filesystem=xdg-data/gnome-shell/extensions/perch@milnet01.github.io:create
 
 cleanup:
   - /include

@@ -44,6 +44,7 @@ from .intents import (
     ReapplyRules,
     RevertLayout,
     SaveCurrentLayout,
+    SetUpExtension,
     ShowAbout,
     ShowWindowInSettings,
     SnapFocused,
@@ -337,6 +338,13 @@ def build_tray_menu(
 
     header = menu.addAction(_menu_text(state.header))
     header.setEnabled(False)
+    if state.awaiting_extension:
+        set_up = menu.addAction(
+            QCoreApplication.translate("perch.ui.tray", "Set up the GNOME extension…")
+        )
+        set_up.triggered.connect(
+            lambda _checked=False: controller.emit_intent(SetUpExtension())
+        )
     menu.addSeparator()
 
     # Layouts submenu ------------------------------------------------------

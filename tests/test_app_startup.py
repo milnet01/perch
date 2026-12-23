@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import signal
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
 from perch import app as perch_app
 from perch import autostart
+from perch.backend.base import WindowBackend
 from perch.backend.mock import MockBackend
-from perch.config import load_or_create
+from perch.config import Config, load_or_create
+from perch.config.schema import GeneralSettings
 from perch.core.reducer import Reducer
+from perch.ui.gnome_extension import GnomeExtension, GnomeExtensionDialog
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from pytestqt.qtbot import QtBot
 
 
@@ -354,3 +357,120 @@ async def test_missing_gnome_extension_shows_the_awaiting_state(
     assert controller.state.awaiting_extension is True
     assert controller.state.compositor_missing is False
     assert controller.state.icon_state is TrayIconState.WARNING
+
+
+def _extension(status: str) -> GnomeExtension:
+    async def enable() -> bool:
+        return True
+
+    return GnomeExtension(status=status, install=lambda: None, enable=enable, folder=Path("/x"))
+
+
+@pytest.mark.parametrize(
+    ("status", "onboarded", "shown"),
+    [
+        ("DISABLED", True, True),
+        ("READY", True, False),
+        (None, True, False),
+        ("DISABLED", False, False),  # the wizard's row offers it instead
+    ],
+)
+async def test_startup_offers_the_extension_once(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str | None,
+    onboarded: bool,
+    shown: bool,
+) -> None:
+    dialogs: list[object] = []
+
+    async def modal(dialog: object, _stop: asyncio.Event) -> int:
+        dialogs.append(dialog)
+        return 0
+
+    given: list[object] = []
+
+    async def wizard(*_a: object, extension: object, **_k: object) -> None:
+        given.append(extension)
+
+    monkeypatch.setattr(perch_app, "show_modal", modal)
+    monkeypatch.setattr(perch_app, "run_setup_wizard_async", wizard)
+    extension = _extension(status) if status is not None else None
+    await perch_app._run_startup_dialogs(
+        Config(general=GeneralSettings(onboarding_completed=onboarded)),
+        MockBackend(),
+        have_host=True,
+        gnome=True,
+        needs_appindicator=False,
+        stop=asyncio.Event(),
+        extension=extension,
+    )
+    assert [type(d) for d in dialogs] == ([GnomeExtensionDialog] if shown else [])
+    assert given == ([] if onboarded else [extension])
+
+
+async def test_only_gnome_prepares_the_extension(monkeypatch: pytest.MonkeyPatch) -> None:
+    from perch.backend.mutter import install
+
+    calls: list[None] = []
+
+    async def prepare() -> install.ExtensionStatus:
+        calls.append(None)
+        return install.ExtensionStatus.DISABLED
+
+    monkeypatch.setattr(install, "prepare_extension", prepare)
+    assert await perch_app._prepare_extension(MockBackend()) is None
+    assert calls == []
+    mutter = cast(WindowBackend, type("MutterBackend", (), {})())
+    extension = await perch_app._prepare_extension(mutter)
+    assert extension is not None and extension.status == "DISABLED"
+
+
+async def test_settings_learns_of_the_extension_only_while_it_is_missing(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perch.backend.mutter import install
+    from perch.ui.tray import TrayController, TrayState
+
+    async def status() -> install.ExtensionStatus:
+        return install.ExtensionStatus.NOT_INSTALLED
+
+    monkeypatch.setattr(install, "extension_status", status)
+    controller = TrayController(TrayState(None, None, ()))
+    assert await perch_app._missing_extension(controller) is None
+    controller.set_state(replace(controller.state, awaiting_extension=True))
+    extension = await perch_app._missing_extension(controller)
+    assert extension is not None and extension.restart_to_use
+    assert extension.status == "NOT_INSTALLED"
+
+
+async def test_the_tray_offers_the_extension_only_while_it_is_missing(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perch.backend.mutter import install
+    from perch.ui.intents import SetUpExtension
+    from perch.ui.tray import TrayController, TrayState, build_tray_menu
+
+    def entries(state: TrayState) -> list[Any]:
+        controller = TrayController(state)
+        intents: list[Any] = []
+        controller.intent.connect(intents.append)
+        menu = build_tray_menu(state, controller)
+        for action in menu.actions():
+            if "GNOME extension" in action.text():
+                action.trigger()
+        return intents
+
+    assert entries(TrayState(None, None, ())) == []
+    assert entries(TrayState(None, None, (), awaiting_extension=True)) == [SetUpExtension()]
+
+    async def status() -> install.ExtensionStatus:
+        return install.ExtensionStatus.DISABLED
+
+    monkeypatch.setattr(install, "extension_status", status)
+    await perch_app._set_up_extension()
+    dialog = perch_app._extension_dialog[0]
+    assert dialog.isVisible() and dialog.action is not None
+    assert dialog._extension.restart_to_use
+    dialog.reject()
+    perch_app._extension_dialog.clear()

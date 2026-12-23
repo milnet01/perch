@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWizard,
     QWizardPage,
@@ -44,6 +45,7 @@ from perch.config.writer import load_document, write_document
 from .. import autostart, paths
 from ..config import Config
 from ..config.edit import apply_general
+from .gnome_extension import GnomeExtension, GnomeExtensionDialog, status_text
 from .modal import show_modal
 from .sni_probe import is_gnome_wayland, sni_host_available
 
@@ -179,8 +181,17 @@ def backend_label(backend: WindowBackend | None) -> str | None:
     return BACKEND_LABELS.get(type(backend).__name__)
 
 
-def check_compositor(backend: WindowBackend | None) -> CheckResult:
-    """Row 3 — did Perch find a compositor it can drive?"""
+def check_compositor(
+    backend: WindowBackend | None, extension: GnomeExtension | None = None
+) -> CheckResult:
+    """Row 3 — did Perch find a compositor it can drive? On GNOME that takes
+    Perch's extension too."""
+    if extension is not None and (not extension.ready or extension.restart_to_use):
+        return CheckResult(
+            BADGE_WARN,
+            QCoreApplication.translate("perch.ui.onboarding", "GNOME extension needed"),
+            status_text(extension.status),
+        )
     label = backend_label(backend)
     if label is None:
         return CheckResult(
@@ -192,20 +203,10 @@ def check_compositor(backend: WindowBackend | None) -> CheckResult:
                 "on this session.",
             ),
         )
-    detail = label
-    if type(backend).__name__ == "MutterBackend":
-        # The extension cannot be installed from inside Perch (a Flatpak has
-        # no way to); docs/06 §Extension delivery and two-step install.
-        detail = QCoreApplication.translate(
-            "perch.ui.onboarding",
-            "{label} — GNOME needs Perch's GNOME Shell extension "
-            "(perch@milnet01.github.io), installed and enabled separately. "
-            "Until it is, Perch cannot move windows.",
-        ).format(label=label)
     return CheckResult(
         BADGE_OK,
         QCoreApplication.translate("perch.ui.onboarding", "Compositor detected"),
-        detail,
+        label,
     )
 
 
@@ -243,8 +244,11 @@ class _HealthPage(QWizardPage):
         *,
         have_host: bool | None = None,
         gnome: bool | None = None,
+        extension: GnomeExtension | None = None,
     ) -> None:
         super().__init__(parent)
+        self._backend = backend
+        self._extension = extension
         self.setTitle(self.tr("Checking your setup"))
         layout = QVBoxLayout(self)
 
@@ -265,9 +269,28 @@ class _HealthPage(QWizardPage):
         layout.addLayout(row)
         self._refresh_autostart_badge(self.start_at_login.isChecked())
 
-        self.compositor_result = check_compositor(backend)
-        layout.addWidget(_row_widget(self.compositor_result))
+        self.compositor_result = check_compositor(backend, extension)
+        self._compositor_row = _row_widget(self.compositor_result)
+        layout.addWidget(self._compositor_row)
+        self.set_up_extension = QPushButton(self.tr("Set up the GNOME extension…"))
+        self.set_up_extension.clicked.connect(self._open_extension_dialog)
+        self.set_up_extension.setVisible(extension is not None and not extension.ready)
+        layout.addWidget(self.set_up_extension, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
+
+    def _open_extension_dialog(self) -> None:
+        assert self._extension is not None  # the button is hidden without one
+        dialog = GnomeExtensionDialog(self._extension, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(self._refresh_compositor_row)
+        dialog.open()
+
+    def _refresh_compositor_row(self) -> None:
+        self.compositor_result = check_compositor(self._backend, self._extension)
+        self._compositor_row.setText(_row_text(self.compositor_result))
+        self.set_up_extension.setVisible(
+            self._extension is not None and not self._extension.ready
+        )
 
     def _refresh_autostart_badge(self, enabled: bool) -> None:
         result = check_autostart(enabled=enabled)
@@ -290,12 +313,16 @@ class _DonePage(QWizardPage):
         layout.addStretch(1)
 
 
-def _row_widget(result: CheckResult) -> QLabel:
-    """Render one :class:`CheckResult` as a single wrapped rich-text label."""
+def _row_text(result: CheckResult) -> str:
     text = f"<b>{badge_glyph(result.badge)} {result.title}</b>"
     if result.detail:
         text += f"<br>{result.detail}"
-    label = QLabel(text)
+    return text
+
+
+def _row_widget(result: CheckResult) -> QLabel:
+    """Render one :class:`CheckResult` as a single wrapped rich-text label."""
+    label = QLabel(_row_text(result))
     label.setWordWrap(True)
     label.setTextFormat(Qt.TextFormat.RichText)
     label.setOpenExternalLinks(True)
@@ -319,12 +346,18 @@ class SetupWizard(QWizard):
         *,
         have_host: bool | None = None,
         gnome: bool | None = None,
+        extension: GnomeExtension | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("Perch — Setup"))
         self.addPage(_WelcomePage(self))
         self.health = _HealthPage(
-            config, backend, self, have_host=have_host, gnome=gnome
+            config,
+            backend,
+            self,
+            have_host=have_host,
+            gnome=gnome,
+            extension=extension,
         )
         self.addPage(self.health)
         self.done_page = _DonePage(self)
@@ -361,6 +394,7 @@ def run_setup_wizard(
     config_path: Path | None = None,
     have_host: bool | None = None,
     gnome: bool | None = None,
+    extension: GnomeExtension | None = None,
     load_document_callback: Callable[[Path], Any] | None = None,
     save_callback: Callable[[Path, Any], None] | None = None,
 ) -> WizardOutcome:
@@ -380,7 +414,9 @@ def run_setup_wizard(
     * **Cancel / close** — the flag is written, the checkbox is dropped, and
       no system setting is touched.
     """
-    wizard = SetupWizard(config, backend, parent, have_host=have_host, gnome=gnome)
+    wizard = SetupWizard(
+        config, backend, parent, have_host=have_host, gnome=gnome, extension=extension
+    )
     try:
         accepted = wizard.exec() == QDialog.DialogCode.Accepted
         return _finish_setup_wizard(
@@ -403,6 +439,7 @@ async def run_setup_wizard_async(
     stop: asyncio.Event,
     have_host: bool | None = None,
     gnome: bool | None = None,
+    extension: GnomeExtension | None = None,
 ) -> WizardOutcome | None:
     """:func:`run_setup_wizard` for a caller running in the asyncio loop.
 
@@ -411,7 +448,9 @@ async def run_setup_wizard_async(
     and persists nothing, when ``stop`` is set before the user finishes:
     the wizard was never answered, so it shows again next launch.
     """
-    wizard = SetupWizard(config, backend, None, have_host=have_host, gnome=gnome)
+    wizard = SetupWizard(
+        config, backend, None, have_host=have_host, gnome=gnome, extension=extension
+    )
     result = await show_modal(wizard, stop)
     if result is None:
         return None

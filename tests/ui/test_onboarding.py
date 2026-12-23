@@ -28,6 +28,7 @@ from perch.backend.x11.backend import X11Backend
 from perch.config.schema import Config, GeneralSettings
 from perch.config.writer import load_document
 from perch.ui import onboarding
+from perch.ui.gnome_extension import GnomeExtension, GnomeExtensionDialog, status_text
 from perch.ui.onboarding import (
     BACKEND_LABELS,
     BADGE_OFF,
@@ -108,13 +109,63 @@ def test_compositor_row_names_the_backend() -> None:
     assert result.detail == "KWin / Plasma"
 
 
-def test_compositor_row_on_gnome_says_the_extension_is_separate() -> None:
-    """docs/06 §Extension delivery promises this in the first-run wizard."""
+def _gnome(status: str, *, restart_to_use: bool = False) -> GnomeExtension:
+    async def enable() -> bool:
+        return True
+
+    return GnomeExtension(
+        status=status,
+        install=lambda: None,
+        enable=enable,
+        folder=Path("/x"),
+        restart_to_use=restart_to_use,
+    )
+
+
+@pytest.mark.parametrize("status", ["NOT_INSTALLED", "READY"])
+def test_the_wizard_from_settings_still_names_the_extension(qtbot: QtBot, status: str) -> None:
+    """Perch runs on the mock backend then; "no compatible compositor" is wrong."""
+    extension = _gnome(status, restart_to_use=True)
+    wizard = SetupWizard(Config(), MockBackend(), have_host=True, gnome=True, extension=extension)
+    qtbot.addWidget(wizard)
+    result = wizard.health.compositor_result
+    assert (result.badge, result.detail) == (BADGE_WARN, status_text(status))
+    assert wizard.health.set_up_extension.isHidden() is (status == "READY")
+
+
+def test_compositor_row_on_gnome_follows_the_extension() -> None:
     stub = cast(WindowBackend, type("MutterBackend", (), {})())
-    result = check_compositor(stub)
-    assert result.badge == BADGE_OK
-    assert result.detail.startswith("Mutter / GNOME — ")
-    assert "perch@milnet01.github.io" in result.detail
+    missing = check_compositor(stub, _gnome("NOT_INSTALLED"))
+    assert missing.badge == BADGE_WARN
+    assert missing.detail == status_text("NOT_INSTALLED")
+    ready = check_compositor(stub, _gnome("READY"))
+    assert (ready.badge, ready.detail) == (BADGE_OK, "Mutter / GNOME")
+
+
+def test_the_wizard_offers_the_extension_and_follows_the_answer(qtbot: QtBot) -> None:
+    stub = cast(WindowBackend, type("MutterBackend", (), {})())
+    extension = _gnome("NOT_INSTALLED")
+    wizard = SetupWizard(Config(), stub, have_host=True, gnome=True, extension=extension)
+    qtbot.addWidget(wizard)
+    button = wizard.health.set_up_extension
+    assert not button.isHidden()
+    button.click()
+    dialog = wizard.health.findChild(GnomeExtensionDialog)
+    assert dialog is not None and dialog.action is not None
+    dialog.action.click()
+    dialog.accept()
+    assert wizard.health.compositor_result.detail == status_text("NEEDS_LOGIN")
+    assert status_text("NEEDS_LOGIN") in wizard.health._compositor_row.text()
+    # Switched on: nothing left to set up.
+    extension.status = "READY"
+    wizard.health._refresh_compositor_row()
+    assert button.isHidden()
+
+
+def test_the_wizard_has_no_extension_button_elsewhere(qtbot: QtBot) -> None:
+    wizard = SetupWizard(Config(), MockBackend(), have_host=True, gnome=False)
+    qtbot.addWidget(wizard)
+    assert wizard.health.set_up_extension.isHidden()
 
 
 def test_compositor_row_warns_on_the_mock_backend() -> None:

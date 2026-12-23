@@ -46,7 +46,7 @@ The core (tray, UI, state, rules engine, hotkeys) is backend-agnostic and talks 
 |---|---|---|
 | X11 (any EWMH WM) | `python-xlib` + in-tree EWMH helper | v1 |
 | KWin / Plasma Wayland | KWin D-Bus + bundled KWin JS script | v1 |
-| Mutter / GNOME Wayland | GNOME Shell extension | stub, community |
+| Mutter / GNOME Wayland | bundled GNOME Shell extension, installed on a click | new; live-tested headless on GNOME 51 only |
 | Sway / wlroots | `swaymsg` | stub, community |
 | Hyprland | `hyprctl` | stub, community |
 

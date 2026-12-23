@@ -16,7 +16,7 @@
  *     unmaximize-then-move dance documented in docs/06.
  *   - Grab Perch's shortcuts with global.display.grab_accelerator.
  *
- * This file is a minimal scaffold, one source for every GNOME version
+ * One source serves every GNOME version
  * metadata.json lists. GNOME Shell extension APIs break every major
  * release; STATUS.md says how a version that breaks it is handled, and
  * SHELL_MAJOR below picks the calls that changed in GNOME 49.
@@ -60,7 +60,7 @@ const WINDOW_CHANGE_SIGNALS = [
     'position-changed', 'size-changed', 'workspace-changed',
     'notify::title', 'notify::wm-class', 'notify::minimized',
     'notify::maximized-horizontally', 'notify::maximized-vertically',
-    'notify::fullscreen',
+    'notify::fullscreen', 'notify::on-all-workspaces',
 ];
 
 // GNOME 49 removed Meta.Window.get_maximized() (is_maximized() replaces it)
@@ -183,8 +183,10 @@ class WindowTracker {
             this._drop(record);
     }
 
+    // In the order they were opened, which list_all_windows() does not keep.
     windows() {
-        return [...this._records.values()].filter(r => r.announced).map(r => r.window);
+        return [...this._records.values()].filter(r => r.announced).map(r => r.window)
+            .sort((a, b) => a.get_stable_sequence() - b.get_stable_sequence());
     }
 
     _hasSize(w) {
@@ -421,13 +423,26 @@ class PerchMutterService {
             w.maximize(Meta.MaximizeFlags.BOTH);
     }
 
+    // In either direction: a window tiled to half the screen counts as
+    // maximised vertically only.
     _unmaximize(w) {
-        if (SHELL_MAJOR >= 49) {
-            if (w.is_maximized())
-                w.unmaximize();
-        } else if (w.get_maximized() !== 0) {
+        if (!w.maximized_horizontally && !w.maximized_vertically)
+            return;
+        if (SHELL_MAJOR >= 49)
+            w.unmaximize();
+        else
             w.unmaximize(Meta.MaximizeFlags.BOTH);
-        }
+    }
+
+    // -1 for a window the user put on every workspace. By default GNOME also
+    // shows all windows of the other monitors on every workspace; those keep
+    // a number.
+    _workspaceIndex(w) {
+        const byMonitor = Meta.prefs_get_workspaces_only_on_primary()
+            && w.get_monitor() !== global.display.get_primary_monitor();
+        if (w.on_all_workspaces && !byMonitor)
+            return -1;
+        return w.get_workspace()?.index() ?? 0;
     }
 
     _describeWindow(w, connectors = this._connectors()) {
@@ -442,7 +457,7 @@ class PerchMutterService {
             state: this._stateString(w),
             x: rect.x, y: rect.y, w: rect.width, h: rect.height,
             monitor: this._monitorName(w.get_monitor(), connectors),
-            desktop: w.get_workspace()?.index() ?? 0,
+            desktop: this._workspaceIndex(w),
             parent: this._parentId(w),
             resizable: this._isResizable(w),
         };
@@ -639,8 +654,8 @@ class PerchMutterService {
         if (!isCoord(req.x) || !isCoord(req.y) || !isExtent(req.w) || !isExtent(req.h))
             return ERR('unsupported', 'geometry must be integer x/y and positive w/h');
         if (req.desktop !== null && req.desktop !== undefined
-            && !(Number.isInteger(req.desktop) && req.desktop >= 0))
-            return ERR('unsupported', 'desktop must be a non-negative integer');
+            && !(Number.isInteger(req.desktop) && req.desktop >= -1))
+            return ERR('unsupported', 'desktop must be an integer from -1');
         if (req.monitor !== null && req.monitor !== undefined
             && typeof req.monitor !== 'string')
             return ERR('unsupported', 'monitor must be an output name');
@@ -651,7 +666,7 @@ class PerchMutterService {
         // Resolve the workspace and monitor before changing anything, so a
         // bad one fails the whole request rather than half of it.
         let ws = null;
-        if (req.desktop !== null && req.desktop !== undefined) {
+        if (Number.isInteger(req.desktop) && req.desktop >= 0) {
             const manager = global.display.get_workspace_manager();
             ws = manager.get_workspace_by_index(req.desktop);
             // GNOME removes empty workspaces by default, so a remembered one
@@ -671,6 +686,7 @@ class PerchMutterService {
         // first (docs/06 §move_resize_frame caveats).
         this._unmaximize(w);
         if (ws) w.change_workspace(ws);
+        if (req.desktop === -1) w.stick();
         if (monitorIndex >= 0) w.move_to_monitor(monitorIndex);
 
         // Idle-schedule the move: window-created + immediate write races

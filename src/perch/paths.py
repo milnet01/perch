@@ -47,10 +47,10 @@ def host_data_home() -> Path:
     ``~/.var/app/<id>/data``. KWin and GNOME Shell run on the host and
     cannot read that. The manifest's ``--filesystem=xdg-data/…:create``
     lines mount the *host* directories at their real paths, so resolve from
-    ``$HOME`` and ignore the redirect.
+    the host's value, which Flatpak passes on, and ignore the redirect.
     """
     if is_flatpak():
-        return Path.home() / ".local" / "share"
+        return xdg_base("HOST_XDG_DATA_HOME", ".local/share")
     return xdg_base("XDG_DATA_HOME", ".local/share")
 
 

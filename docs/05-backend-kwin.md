@@ -188,8 +188,8 @@ dev checkout in the repo, a Flatpak container's `/app/` path, and an RPM's
 `/usr/share/` path all need the same copy-out step.
 
 Inside a Flatpak, `$XDG_DATA_HOME` is redirected into the sandbox and is
-**not** honoured: the target is resolved from `$HOME` so it lands on the
-host, where KWin can read it. `PERCH_KWIN_SCRIPT_TARGET` overrides the
+**not** honoured: the target is resolved from the host's value,
+`$HOST_XDG_DATA_HOME`, else `~/.local/share`, where KWin can read it. `PERCH_KWIN_SCRIPT_TARGET` overrides the
 whole resolution, sandbox included.
 
 Only the *source* differs:

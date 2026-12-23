@@ -96,7 +96,7 @@ The window JSON gains `parent` (the `get_transient_for()` id, or null) and `resi
 
 ### 4.6 Workspaces that no longer exist
 
-GNOME adds and removes workspaces by default (`Meta.prefs_get_dynamic_workspaces()`), so a saved workspace is often gone. With that setting on, `_setGeometry` uses the last workspace when `desktop` is past the end. With it off, `unknown_desktop` stands.
+GNOME adds and removes workspaces by default (`Meta.prefs_get_dynamic_workspaces()`), so a saved workspace is often gone. With that setting on, `_setGeometry` uses the last workspace when `desktop` is past the end. With it off, `unknown_desktop` stands: Perch logs it and leaves that window alone. A `desktop` of -1 puts the window on every workspace.
 
 ### 4.7 Installing and switching on
 
@@ -127,7 +127,7 @@ The status comes from `org.gnome.Shell.Extensions` on the session bus (`GetExten
 - **`DISABLED` with no marker** is the user's own choice: Perch offers "Turn on" and does nothing by itself.
 - **Update:** if the installed `metadata.json` `version` is below the bundled one, the files are replaced at start, and an extension that still speaks this protocol stays `READY`. This change raises the bundled `version` to 2; every later change to the extension's files raises it again. If the running extension answers another protocol, the status is `NEEDS_LOGIN`. `UNSUPPORTED_GNOME` and `FAILED` become `NEEDS_LOGIN` while the `version` GNOME reports is below the one in the folder: GNOME keeps the old metadata until the next login (*probed*).
 
-The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status and one button: Install for `NOT_INSTALLED`, Turn on for `DISABLED`, OK for the rest. Perch never sets `UserExtensionsEnabled`, which would switch on every extension the user has. It opens from the wizard's compositor row, from a tray entry shown while `awaiting_extension`, and once per launch from `_run_startup_dialogs` when the wizard is not shown, since without a tray host there is no menu. The wizard and the startup dialog close before `start()` runs, so Turn on there works at once. By the time the tray entry shows, `_start_backend` has replaced the backend with `MockBackend`, so after Turn on from the tray the dialog asks the user to quit Perch and start it again.
+The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status and one action: Install for `NOT_INSTALLED`, Turn on for `DISABLED`, each beside Not now; only OK for the rest. Perch never sets `UserExtensionsEnabled`, which would switch on every extension the user has. It opens from the wizard's compositor row, from a tray entry shown while `awaiting_extension`, and once per launch from `_run_startup_dialogs` when the wizard is not shown, since without a tray host there is no menu. The wizard and the startup dialog close before `start()` runs, so Turn on there works at once. By the time the tray entry shows, `_start_backend` has replaced the backend with `MockBackend`, so after Turn on from the tray the dialog asks the user to quit Perch and start it again.
 
 `packaging/flathub/io.github.milnet01.Perch.yml` gains:
 

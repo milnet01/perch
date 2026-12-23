@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sdbus.dbus_exceptions import DbusServiceUnknownError
+from sdbus.dbus_exceptions import DbusNoReplyError, DbusServiceUnknownError
 
-from perch.backend import BackendDisconnected, ExtensionMissing
+from perch.backend import BackendDisconnected, BackendError, ExtensionMissing
 from perch.backend.mutter import BUNDLED_EXTENSION_DIR, PROTOCOL_VERSION
 from perch.backend.mutter import backend as backend_mod
 from perch.backend.mutter import service as service_mod
@@ -45,9 +45,9 @@ def test_proxy_members_are_the_extensions_method_names() -> None:
 
 
 def test_window_on_every_workspace_decodes() -> None:
-    entry = {**fake.WINDOW, "desktop": None}
-    info = _decode_window(entry)
-    assert info is not None and info.desktop == 0
+    for sent, expected in ((None, 0), (-1, -1), (3, 3)):
+        info = _decode_window({**fake.WINDOW, "desktop": sent})
+        assert info is not None and info.desktop == expected
 
 
 def test_losing_the_extension_disconnects(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -374,6 +374,84 @@ def test_stopping_while_locked_says_stopped_once(
     asyncio.run(run())
 
 
+def test_a_slow_answer_after_an_unlock_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No reply, though the bus name keeps its owner: no name change follows."""
+
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            monkeypatch.setattr(backend_mod, "RETRY_S", 0.02)
+            b = MutterBackend()
+            await b.start()
+            seen = _record_all(b)
+            assert b._service is not None
+            await b._service.leaving(True)
+            bus.set_owner(None)
+            await asyncio.sleep(0.01)
+
+            async def silent(self: object) -> str:
+                raise DbusNoReplyError("timed out")
+
+            with monkeypatch.context() as slow:
+                slow.setattr(fake.FakeMutterProxy, "ping", silent)
+                bus.set_owner(":1.8")
+                await asyncio.sleep(0.01)
+                assert seen == []
+                await asyncio.sleep(0.05)
+                assert [e[0] for e in seen] == ["disconnected"]
+            await asyncio.sleep(0.05)
+            assert [e[0] for e in seen] == ["disconnected", "connected"]
+            assert len(await b.list_windows()) == 1
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_monitor_change_during_a_failed_query_is_not_forgotten(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path):
+            b = MutterBackend()
+            await b.start()
+            seen = _record_all(b)
+            asked: list[None] = []
+
+            async def outputs(self: object) -> str:
+                asked.append(None)
+                if len(asked) == 1:
+                    b.on_outputs_changed()  # a second monitor change meanwhile
+                    raise RuntimeError("mid-change")
+                return json.dumps([fake.OUTPUT, {**fake.OUTPUT, "name": "DP-9"}])
+
+            monkeypatch.setattr(fake.FakeMutterProxy, "list_outputs", outputs)
+            b.on_outputs_changed()
+            await asyncio.sleep(0.01)
+            assert seen == [("output_added", "DP-9")]
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_broken_reply_is_not_quoted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path):
+            b = MutterBackend()
+            await b.start()
+
+            async def broken(self: object) -> str:
+                return '[{"title": "my secret'
+
+            monkeypatch.setattr(fake.FakeMutterProxy, "list_windows", broken)
+            with pytest.raises(BackendError) as caught:
+                await b.list_windows()
+            assert "secret" not in str(caught.value)
+            await b.stop()
+
+    asyncio.run(run())
+
+
 def test_start_waits_for_an_extension_that_is_still_loading(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -487,6 +565,66 @@ def test_shortcuts_are_bound_again_when_the_extension_returns(
             bus.owner = fake.OWNER
             await b.start()
             assert calls == []
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_shortcut_that_fails_at_the_return_is_said_and_costs_only_itself(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            b = MutterBackend()
+            await b.start()
+            await b.set_hotkeys({"bad": ("Meta+F1", ""), "good": ("Meta+F2", "")})
+            seen = _record_all(b)
+            errors: list[str] = []
+            b.backend_error.connect(errors.append)
+            bound: list[str] = []
+
+            async def register(self: object, callback_id: str, accel: str) -> str:
+                if callback_id == "bad":
+                    raise RuntimeError("inside the extension")
+                bound.append(callback_id)
+                return json.dumps({"ok": True})
+
+            monkeypatch.setattr(fake.FakeMutterProxy, "register_hotkey", register)
+            bus.set_owner(None)
+            await asyncio.sleep(0.01)
+            bus.set_owner(":1.8")
+            await asyncio.sleep(0.01)
+            assert bound == ["good"]
+            assert [e[0] for e in seen] == ["disconnected", "connected"]
+            assert len(errors) == 1 and "<Super>F1" in errors[0]
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_a_shortcut_change_as_the_extension_leaves_is_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            b = MutterBackend()
+            await b.start()
+            await b.set_hotkeys({"old": ("Meta+F1", "")})
+
+            async def gone(self: object, *_args: str) -> str:
+                raise DbusServiceUnknownError("gone")
+
+            with monkeypatch.context() as leaving:
+                leaving.setattr(fake.FakeMutterProxy, "register_hotkey", gone)
+                leaving.setattr(fake.FakeMutterProxy, "unregister_hotkey", gone)
+                assert await b.set_hotkeys({"new": ("Meta+F2", ""), "too": ("Meta+F3", "")}) == {}
+            calls: list[tuple[str, ...]] = []
+            _binding(calls, monkeypatch)
+            bus.set_owner(None)
+            await asyncio.sleep(0.01)
+            bus.set_owner(":1.8")
+            await asyncio.sleep(0.01)
+            assert calls == [("bind", "new", "<Super>F2"), ("bind", "too", "<Super>F3")]
             await b.stop()
 
     asyncio.run(run())

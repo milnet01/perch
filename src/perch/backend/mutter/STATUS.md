@@ -1,6 +1,6 @@
 # Mutter / GNOME Shell backend — status
 
-**Stub.** Implements `WindowBackend` against a bundled GNOME Shell
+Implements `WindowBackend` against a bundled GNOME Shell
 extension that exports `io.github.milnet01.Perch.Mutter1` on the session
 bus. Authoritative design: `docs/06-backend-stubs.md` §Mutter / GNOME Shell.
 
@@ -41,27 +41,11 @@ Where GNOME 49 changed the API (maximise calls, the monitor manager,
 per-monitor scale), `extension.js` branches on `Config.PACKAGE_VERSION`.
 Unsupported versions must register a separate git branch (see below).
 
-## Two-step install
+## Installing
 
-**Flatpak Perch cannot install the extension.** There is no portal for
-shell-extension installation, and a Flatpak can't write into
-`~/.local/share/gnome-shell/extensions/` in a way GNOME will trust.
-
-Three user paths (order of preference):
-
-1. **Distro package** — openSUSE OBS / AUR ship the
-   extension alongside Perch.
-2. **Extension Manager** — `com.mattjakeman.ExtensionManager` from
-   Flathub can write to `~/.local/share/gnome-shell/extensions/`.
-3. **Dev path** — `python3 scripts/install-gnome-extension.py` copies
-   `extension/` into `$XDG_DATA_HOME/gnome-shell/extensions/perch@milnet01.github.io/`
-   and prints the two steps it leaves to you:
-   `gnome-extensions enable perch@milnet01.github.io`, then log out and
-   back in. `--force` replaces an existing install.
-
-Until the extension is enabled, `MutterBackend.start()` raises
-`ExtensionMissing` (a `BackendUnavailable`), and the tray shows its
-awaiting-extension state (docs/08 §Icon states).
+Perch offers to install and switch on its extension; docs/06 §Installing the
+extension has the steps. Raise `version` in `extension/metadata.json` with
+every change to the extension's files, or installed copies are not updated.
 
 ## Extension lifecycle across GNOME versions
 
@@ -105,11 +89,12 @@ takes it on.
 ## Tested GNOME versions
 
 **GNOME Shell 51**, headless, by `pytest -m gnome`
-(`tests/backend/mutter/test_live_gnome.py`). 48–50 are claimed from the
+(`tests/backend/mutter/test_live_gnome.py`). Not yet used on a real GNOME
+login, or from the Flatpak. 48–50 are claimed from the
 porting guides, not run.
 
 ## Contributing
 
-See `CONTRIBUTING.md` §Contributing a backend. This stub has the
-highest ongoing maintenance cost of the three M6 stubs — GNOME API
+See `CONTRIBUTING.md` §Contributing a backend. This backend has the
+highest ongoing maintenance cost of the three — GNOME API
 churn across releases is the primary reason.

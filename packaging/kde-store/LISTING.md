@@ -37,8 +37,8 @@ Highlights
 - Snap presets and named layouts.
 - Rules engine matching by window class, title, or role.
 - Per-monitor profiles that reconcile on hotplug.
-- Native backends for X11 and KWin / Plasma Wayland; community stubs
-  for Mutter, Sway, and Hyprland.
+- Native backends for X11, KWin / Plasma Wayland and GNOME Wayland;
+  community stubs for Sway and Hyprland.
 
 Install options
 ---------------

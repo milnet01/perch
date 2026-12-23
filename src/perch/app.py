@@ -58,6 +58,7 @@ from .instance import InstanceChannel
 from .logging_setup import apply_log_level
 from .tasks import spawn
 from .ui.dialog import SECTION_LAYOUTS, SECTION_WINDOWS, ConfigDialog
+from .ui.gnome_extension import GnomeExtension, GnomeExtensionDialog
 from .ui.icons import load_tray_icons
 from .ui.intents import (
     ActivateLayout,
@@ -71,6 +72,7 @@ from .ui.intents import (
     ReapplyRules,
     RevertLayout,
     SaveCurrentLayout,
+    SetUpExtension,
     ShowAbout,
     ShowWindowInSettings,
     SnapFocused,
@@ -325,6 +327,8 @@ def _handle_intent(
             hostenv.open_in_file_manager(paths.config_dir())
         case OpenUrl(url):
             _open_url(url)
+        case SetUpExtension():
+            _spawn(_set_up_extension())
         case ShowAbout():
             _show_about_dialog()
         case _:
@@ -382,6 +386,58 @@ def _show_about_dialog() -> None:
         label.linkActivated.connect(_open_url)
     _about_box[:] = [box]
     box.show()
+
+
+async def _prepare_extension(backend: WindowBackend) -> GnomeExtension | None:
+    """On GNOME, bring Perch's extension up to date and say how it stands;
+    None on every other desktop."""
+    if type(backend).__name__ != "MutterBackend":
+        return None
+    from .backend.mutter import install
+
+    try:
+        status = await install.prepare_extension()
+    except Exception:
+        # start() asks again and says what is missing.
+        log.exception("could not check the GNOME extension")
+        return None
+    return _gnome_extension(status.name)
+
+
+def _gnome_extension(status: str, *, restart_to_use: bool = False) -> GnomeExtension:
+    from .backend.mutter import install
+
+    return GnomeExtension(
+        status=status,
+        install=install.install_extension,
+        enable=install.enable_extension,
+        folder=install.extension_dir(),
+        restart_to_use=restart_to_use,
+    )
+
+
+async def _missing_extension(controller: TrayController) -> GnomeExtension | None:
+    """How the extension stands now, for a Perch that started without it."""
+    if not controller.state.awaiting_extension:
+        return None
+    from .backend.mutter import install
+
+    status = await install.extension_status()
+    return _gnome_extension(status.name, restart_to_use=True)
+
+
+# The open extension dialog, held as the About box is.
+_extension_dialog: list[GnomeExtensionDialog] = []
+
+
+async def _set_up_extension() -> None:
+    """The tray's "Set up the GNOME extension…", with the status as it is now."""
+    from .backend.mutter import install
+
+    status = await install.extension_status()
+    dialog = GnomeExtensionDialog(_gnome_extension(status.name, restart_to_use=True))
+    _extension_dialog[:] = [dialog]
+    dialog.show()
 
 
 async def _save_current_layout(reducer: Reducer, open_dialog: DialogOpener) -> None:
@@ -514,25 +570,34 @@ async def _run_startup_dialogs(
     gnome: bool,
     needs_appindicator: bool,
     stop: asyncio.Event,
+    extension: GnomeExtension | None = None,
 ) -> tuple[Config, WizardOutcome | None]:
     """First run gets the setup wizard; a later launch on GNOME Wayland
-    with no tray host gets the AppIndicator hint.
+    gets the AppIndicator hint when there is no tray host, then the
+    extension dialog when Perch's extension is not on.
 
     The wizard's tray health-check row already covers the no-tray case,
     so the hint is skipped on the wizard's launch — no double
-    notification. Both are awaited rather than ``exec()``-ed, so
+    notification. All are awaited rather than ``exec()``-ed, so
     background tasks keep running and a stop signal closes them. See
     ``docs/08-ui.md`` §First-run setup wizard.
     """
     if not config.general.onboarding_completed:
         outcome = await run_setup_wizard_async(
-            config, backend, stop=stop, have_host=have_host, gnome=gnome
+            config,
+            backend,
+            stop=stop,
+            have_host=have_host,
+            gnome=gnome,
+            extension=extension,
         )
         if outcome is not None:
             config = outcome.config
         return config, outcome
     if needs_appindicator:
         await show_modal(_appindicator_hint_box(), stop)
+    if extension is not None and not extension.ready and not stop.is_set():
+        await show_modal(GnomeExtensionDialog(extension), stop)
     return config, None
 
 
@@ -744,6 +809,7 @@ def _dialog_opener(
             backend=backend,
             state_store=state_store,
             rules_trace=reducer,
+            gnome_extension=lambda: _missing_extension(controller),
         )
         if window_id is not None:
             dialog.select_window(window_id)
@@ -917,6 +983,7 @@ async def main(
     # available (headless dev boxes, ``PERCH_BACKEND=mock``). It runs ahead
     # of tray bring-up because the wizard's Compositor row needs it.
     backend = _select_backend()
+    extension = await _prepare_extension(backend)
     config, wizard_outcome = await _run_startup_dialogs(
         config,
         backend,
@@ -924,6 +991,7 @@ async def main(
         gnome=gnome,
         needs_appindicator=needs_appindicator,
         stop=close_event,
+        extension=extension,
     )
     if close_event.is_set():
         # Stopped (logout, Ctrl+C, a quit) while a startup dialog was open:
