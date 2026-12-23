@@ -80,7 +80,7 @@ async def test_start_refuses_x11_session(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
     b = KWinBackend()
-    with pytest.raises(BackendUnavailable):
+    with pytest.raises(BackendUnavailable, match="requires a Wayland session"):
         await b.start()
 
 
@@ -88,7 +88,7 @@ async def test_start_refuses_non_kde_wayland(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
     b = KWinBackend()
-    with pytest.raises(BackendUnavailable):
+    with pytest.raises(BackendUnavailable, match="requires a KDE/Plasma desktop"):
         await b.start()
 
 

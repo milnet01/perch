@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import select
 import subprocess
 import sys
 import time
@@ -11,7 +12,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from .conftest import _have_dbus_daemon, _start_dbus_daemon
+from .conftest import _have_dbus_daemon, _start_dbus_daemon, restored_default_bus
 
 _NAME = "io.github.milnet01.Perch.BusNameTest"
 
@@ -23,10 +24,23 @@ def private_bus(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     proc, address = _start_dbus_daemon()
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", address)
     try:
-        yield address
+        with restored_default_bus():
+            yield address
     finally:
         proc.terminate()
         proc.wait(timeout=5.0)
+
+
+def test_the_default_bus_is_put_back(private_bus: str) -> None:
+    from sdbus import sd_bus_open_user, set_default_bus
+    from sdbus.default_bus import bus_tls
+
+    del private_bus
+    before = bus_tls.bus
+    with restored_default_bus():
+        set_default_bus(sd_bus_open_user())
+        assert bus_tls.bus is not before
+    assert bus_tls.bus is before
 
 
 def test_a_name_held_by_another_process_is_not_treated_as_ours(
@@ -53,6 +67,8 @@ def test_a_name_held_by_another_process_is_not_treated_as_ours(
     )
     try:
         assert holder.stdout is not None
+        ready, _, _ = select.select([holder.stdout], [], [], 10.0)
+        assert ready, "the other process never claimed the name"
         assert holder.stdout.readline().strip() == "held"
         with pytest.raises(SdBusRequestNameExistsError):
             asyncio.run(_default_bus_setup(_NAME))

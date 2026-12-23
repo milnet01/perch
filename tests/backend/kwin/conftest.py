@@ -76,6 +76,22 @@ def _start_dbus_daemon() -> tuple[subprocess.Popen[bytes], str]:
     return proc, address
 
 
+@contextlib.contextmanager
+def restored_default_bus() -> Iterator[None]:
+    """Put this thread's default sdbus connection back on exit.
+
+    A test that points the default at a private daemon would otherwise leave
+    later tests with a connection to a daemon that has gone.
+    """
+    from sdbus.default_bus import bus_tls
+
+    before = bus_tls.bus
+    try:
+        yield
+    finally:
+        bus_tls.bus = before
+
+
 async def _wait_for_kwin(address: str, timeout: float = 15.0) -> None:
     """Poll ``org.kde.KWin`` on the private bus until it registers."""
     # sdbus's own proxy, not a hand-declared class: sdbus allows one async
@@ -155,7 +171,8 @@ def virtual_kwin_session(kwin_data_home: Path) -> Iterator[str]:
     )
 
     try:
-        asyncio.run(_wait_for_kwin(address))
+        with restored_default_bus():
+            asyncio.run(_wait_for_kwin(address))
     except Exception as exc:
         kwin_proc.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):

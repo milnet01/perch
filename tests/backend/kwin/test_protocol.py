@@ -37,6 +37,10 @@ def test_op_set_frame_geometry_preserves_output() -> None:
 def test_op_set_maximize_mode_coerces_bools() -> None:
     op = op_set_maximize_mode("id-1", 1, 0)  # type: ignore[arg-type]
     assert op == {"op": "setMaximizeMode", "id": "id-1", "vertical": True, "horizontal": False}
+    # 1 == True, so the comparison above accepts the ints unconverted; the
+    # script would then get 1 and 0 in the JSON.
+    assert op["vertical"] is True
+    assert op["horizontal"] is False
 
 
 @pytest.mark.parametrize(
