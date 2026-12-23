@@ -99,11 +99,16 @@ def test_appimage_refuses_a_runtime_stub_with_the_wrong_hash(tmp_path: Path) -> 
 
 
 def test_appimage_entrypoint_becomes_the_interpreter(tmp_path: Path) -> None:
-    """A signal sent to the AppImage must reach Perch, not a parent shell."""
+    """A signal sent to the AppImage must reach Perch, not a parent shell.
+
+    python-appimage's own ``usr/bin/python3.x`` is a shell wrapper that stays as
+    the parent, so the entry point has to go past it (PERC-0094).
+    """
     source = (ROOT / "packaging/appimage/entrypoint.sh").read_text(encoding="utf-8")
-    _stub(tmp_path / "bin", "interpreter", "echo $$")
+    _stub(tmp_path / "opt/python3.99/bin", "python3.99", "echo $$")
+    interpreter = tmp_path / "usr/bin/python3.99"
+    _stub(interpreter.parent, interpreter.name, '"$APPDIR/opt/python3.99/bin/python3.99" "$@"')
     script = tmp_path / "AppRun"
-    interpreter = tmp_path / "bin" / "interpreter"
     script.write_text(
         source.replace("{{ python-executable }}", str(interpreter)), encoding="utf-8"
     )

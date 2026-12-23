@@ -15,6 +15,11 @@
 # libraries. Record what the host had first; src/perch/hostenv.py restores it for
 # those spawns.
 export PERCH_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
-# {{ python-executable }} expands to ${APPDIR}/usr/bin/python3.<minor>.
 export LD_LIBRARY_PATH="${APPDIR}/usr/lib/perch-runtime-libs:${APPDIR}/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "{{ python-executable }}" -m perch "$@"
+# {{ python-executable }} is a bash wrapper, usr/bin/python3.<minor>. Launch the
+# interpreter behind it instead: the host's bash would load the bundled libtinfo
+# and print a warning, and it would stay as Perch's parent, so a signal sent to
+# the AppImage would stop bash and not Perch.
+python="{{ python-executable }}"
+python="${python##*/}"
+exec "${APPDIR}/opt/$python/bin/$python" -m perch "$@"
