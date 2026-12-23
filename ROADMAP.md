@@ -3102,9 +3102,14 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: feature.
   Source: docs/11-roadmap.md Post-v1 ideas (migrated 2026-08-26).
 
-- 📋 [PERC-0007] **Monitor hotplug re-apply.**
+- ✅ [PERC-0007] **Monitor hotplug re-apply.**
   On output add/remove (dock / undock), re-resolve and re-place managed windows
   automatically. [M]
+  Resolved (2026-12-23): already built. A monitor change re-evaluates
+  every open window (Reducer.recompute_topology), after the changes
+  settle. Proved live by tests/backend/kwin/test_live_kwin_outputs.py: a
+  window opened while its monitor is away moves there when it is plugged
+  in, and the test fails with the re-apply step removed.
   **Layman:** Plug in or unplug a monitor and your windows rearrange themselves without you asking.
   Kind: feature.
   Source: docs/11-roadmap.md Post-v1 ideas (migrated 2026-08-26).

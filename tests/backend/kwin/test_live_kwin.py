@@ -76,8 +76,8 @@ _RUNNER = """
 import asyncio, importlib, sys
 from PySide6.QtWidgets import QApplication
 app = QApplication(sys.argv[:1])
-module = importlib.import_module("tests.backend.kwin.test_live_kwin")
-asyncio.run(getattr(module, sys.argv[1])(*sys.argv[2:]))
+module = importlib.import_module(sys.argv[1])
+asyncio.run(getattr(module, sys.argv[2])(*sys.argv[3:]))
 """
 
 
@@ -86,7 +86,7 @@ def _in_fresh_process(
 ) -> None:
     """Run ``scenario(*args)`` in a new Python process; fail on its failure."""
     proc = subprocess.run(
-        [sys.executable, "-c", _RUNNER, scenario.__name__, *args],
+        [sys.executable, "-c", _RUNNER, scenario.__module__, scenario.__name__, *args],
         cwd=_REPO_ROOT,
         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
         capture_output=True,

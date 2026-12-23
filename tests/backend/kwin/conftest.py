@@ -164,9 +164,14 @@ def kwin_data_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def virtual_kwin_session(
-    kwin_data_home: Path, tmp_path_factory: pytest.TempPathFactory
+    request: pytest.FixtureRequest,
+    kwin_data_home: Path,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[str]:
     """A private ``DBUS_SESSION_BUS_ADDRESS`` with a live virtual KWin.
+
+    It has one 1920x1080 monitor, or as many side by side as the module's
+    ``KWIN_OUTPUT_COUNT`` says.
 
     Module-scoped because spinning up kwin_wayland is slow (~1 s) and
     every integration test in the module shares the same session.
@@ -194,6 +199,7 @@ def virtual_kwin_session(
             "--virtual",
             "--width", "1920",
             "--height", "1080",
+            "--output-count", str(getattr(request.module, "KWIN_OUTPUT_COUNT", 1)),
             "--no-lockscreen",
             "--socket", socket,
         ],
