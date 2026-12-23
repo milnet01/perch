@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: PERC=255 -->
+<!-- ants-roadmap-id-high-water: PERC=256 -->
 
 # Perch — Roadmap
 
@@ -5085,16 +5085,31 @@ Goal: fewer first-run support tickets; the config is safe.
   Kind: fix.
   Source: user-report-2026-11-21.
 
-- 📋 [PERC-0255] **Try Perch by hand on a real GNOME login, from the Flatpak.**
+- 🚧 [PERC-0255] **Try Perch by hand on a real GNOME login, from the Flatpak.**
   The live tests use a headless GNOME 51 and an unpackaged Perch. By hand:
   install from the Flatpak with the Install button, log out and in, open
   and reopen a window, press a snap shortcut, lock and unlock. Check too
   that the sandbox lets Perch reach io.github.milnet01.Perch.Mutter; that
   is expected from Flatpak's rule for names under the app id, not tested.
+  2026-12-23: the whole journey passes from the Flatpak's sandbox in a
+  headless GNOME 51: Install, a new login, restore on reopen, a snap
+  shortcut, and the shortcut after a simulated lock. The sandbox reaches
+  io.github.milnet01.Perch.Mutter
+  (tests/backend/mutter/test_live_flatpak.py). Four defects found and
+  fixed in e3274d4. Left: the same steps on a real login. This machine
+  logs in through SDDM, where GNOME has no screen lock, so the lock step
+  needs a machine with GDM.
   **Layman:** Perch works on a test copy of GNOME; someone should still try it on a real one.
   Kind: test.
   Source: build-PERC-0092-2026-12-23.
   Priority: 2.
+
+- 📋 [PERC-0256] **Tell Flatpak users a Settings command that works.**
+  The tray hint and the setup wizard say to run `perch --settings`. In the Flatpak the command is `flatpak run io.github.milnet01.Perch --settings`. On GNOME without a tray this is the only way to Settings. Starting Perch again from the app list only says it is already running; opening Settings there would need no command at all.
+  **Layman:** Without a tray icon, Perch says to run a command to open its settings; in the Flatpak that command does not exist.
+  Kind: fix.
+  Source: PERC-0255-2026-12-23.
+  Priority: 3.
 
 ## Smarts
 
