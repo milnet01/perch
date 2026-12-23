@@ -4902,6 +4902,9 @@ Goal: fewer first-run support tickets; the config is safe.
   ExtensionMissing, the tray shows the awaiting-extension state and the
   wizard says the extension is separate. The rest of the feature (window
   events, hotkeys, packaging) stays planned and needs a spec.
+  Design written 2026-12-23: docs/specs/PERC-0092-gnome-wayland.md
+  (events, hotkeys, monitor changes, install on a click). Reviewed twice
+  independently; draft until the user agrees to it.
   **Layman:** Perch should work for GNOME users as well as it does for KDE users.
   Kind: feature.
   Source: user-decision-2026-10-02.
