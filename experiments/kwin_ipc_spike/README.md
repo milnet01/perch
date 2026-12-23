@@ -5,6 +5,9 @@ pattern described in [`docs/05-backend-kwin.md`](../../docs/05-backend-kwin.md)
 **before** M5 (the real KWin backend) commits to it. See
 [`docs/11-roadmap.md`](../../docs/11-roadmap.md) §M2.5 for the exit criteria.
 
+This is a frozen snapshot. The shipped backend lives in
+`src/perch/backend/kwin/` and has moved on; do not copy from here.
+
 Not end-user code. Not shipped in the installed `perch` package. Lives under
 `experiments/` precisely so it doesn't pollute the distribution.
 

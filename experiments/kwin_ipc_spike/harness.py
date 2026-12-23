@@ -7,8 +7,11 @@ Runs the following probes against a live KWin session:
   * cycle:   unload the script, re-load it, verify the poll chain re-arms.
   * idle:    D-minute idle soak (default 60 min), sample Python + KWin RSS.
 
-Results land in ``SPIKE_RESULTS.md`` as a copy-pasteable table; the harness
-prints them to stdout too so you can tee them or re-run individual probes.
+This spike is a frozen snapshot: the shipped backend lives in
+``src/perch/backend/kwin/`` and has moved on.
+
+The harness prints its results to stdout as JSON; ``SPIKE_RESULTS.md`` is
+filled in by hand from them.
 
 Usage (run from the repo root, inside a live Plasma 6 Wayland session)::
 
@@ -30,7 +33,6 @@ import asyncio
 import json
 import logging
 import os
-import resource
 import shutil
 import statistics
 import subprocess
@@ -140,10 +142,6 @@ def rss_mib(pid: int) -> float:
     return float("nan")
 
 
-def self_rss_mib() -> float:
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
-
-
 def kwin_pid() -> int | None:
     try:
         result = subprocess.run(
@@ -236,7 +234,7 @@ async def probe_idle(
     deadline = t0 + minutes * 60
     while True:
         now = time.monotonic()
-        samples.append((now - t0, self_rss_mib(), rss_mib(kwin) if kwin else float("nan")))
+        samples.append((now - t0, rss_mib(os.getpid()), rss_mib(kwin) if kwin else float("nan")))
         if now >= deadline:
             break
         await asyncio.sleep(sample_every_s)

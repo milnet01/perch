@@ -7,7 +7,8 @@ name, exports the ``io.github.milnet01.Perch.spike.KWin1`` interface at
 a 5 s heartbeat ceiling).
 
 This is spike code. It is not loaded from the shipped ``perch`` package; it
-lives under ``experiments/`` and is invoked by ``harness.py``.
+lives under ``experiments/`` and is invoked by ``harness.py``. It is a frozen
+snapshot: ``src/perch/backend/kwin/service.py`` is the current service.
 """
 
 from __future__ import annotations
