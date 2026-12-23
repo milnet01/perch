@@ -1394,7 +1394,12 @@ Fix order. One batch per session, in this order; each fix is proven red then gre
   bundled EL8 libfontconfig rejects the host rules in
   /etc/fonts/conf.d (48-guessfamily.conf). Check whether the chosen font
   differs, then leave libfontconfig to the host or bundle a newer one.
-  **Layman:** Starting the AppImage from a terminal prints font warnings, and fonts may not follow your system settings.
+  Measured 2026-12-23: fonts are not affected. Qt picks the same family
+  for sans-serif, serif, monospace and system-ui with the bundled
+  libfontconfig and with the host one, so this is terminal noise only.
+  Leaving libfontconfig and libfreetype to the host silences it, but then
+  a system without them could not start Perch.
+  **Layman:** Starting the AppImage from a terminal prints font warnings. They are harmless: the same fonts are chosen.
   Kind: fix.
   Source: in-session-2026-12-23.
 
