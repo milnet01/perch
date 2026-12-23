@@ -63,7 +63,7 @@ active_window()  -> s   window JSON, or "null"
 The extension keeps one record per window that is not override-redirect.
 
 - **Announce** (`WindowAdded`) once the frame has a width above 0 and a `wm_class` is set. After 1000 ms with a size but no `wm_class`, announce anyway. *Probed:* at `window-created` both are empty; `wm-class` follows within a few ms and the size with the first `size-changed`. A window that opens on another workspace never emits `shown`, so `shown` is not the trigger.
-- **Change** (`WindowChanged`), coalesced until the window has been quiet for 50 ms, as in the KWin script: `position-changed`, `size-changed`, `workspace-changed`, and `notify::` of `title`, `wm-class`, `minimized`, `maximized-horizontally`, `maximized-vertically`, `fullscreen`.
+- **Change** (`WindowChanged`), coalesced until the window has been quiet for 50 ms, as in the KWin script: `position-changed`, `size-changed`, `workspace-changed`, and `notify::` of `title`, `wm-class`, `minimized`, `maximized-horizontally`, `maximized-vertically`, `fullscreen`. `workspace-removed` and `workspaces-reordered` on `global.workspace_manager` count as a change to every announced window. *Probed:* removing an earlier workspace renumbers a window's workspace without a `workspace-changed`.
 - **Remove** on `unmanaging`, which drops the record and its timers. *Probed:* `workspace-changed` fires between `unmanaging` and `unmanaged`. A window never announced sends no `WindowRemoved`.
 - **On `subscribe`**, windows that already have a size are recorded as announced and send nothing. `list_windows` returns announced windows only.
 
@@ -73,7 +73,7 @@ The window JSON gains `parent` (the `get_transient_for()` id, or null) and `resi
 
 ### 4.3 `MutterBackend`
 
-- Window events update the known windows and emit the signals of `docs/03-backend-interface.md`: `window_opened` then `geometry_changed` for a new window; for a change, `window_changed` for title, type or state, then `geometry_changed` for geometry, monitor or desktop, each only if it differs.
+- Window events update the known windows and emit the signals of `docs/03-backend-interface.md`: `window_opened` then `geometry_changed` for a new window; for a change, `window_changed` if any field besides geometry, monitor or desktop differs, then `geometry_changed` if one of those three does.
 - `OutputsChanged` re-queries the outputs, one query at a time, and emits the differences. Window events naming an output not yet announced wait for that query.
 - `get_active_window` calls `active_window`. *Probed:* `focus_window` still names the window while a Shell menu is open, which is how the tray menu appears on GNOME.
 - `_CAPABILITIES` sets `can_observe_geometry`, `can_observe_outputs` and `can_register_hotkeys` to True.
@@ -83,7 +83,7 @@ The window JSON gains `parent` (the `get_transient_for()` id, or null) and `resi
 `_attach()` runs in `start()`, and after a successful `start()` whenever `io.github.milnet01.Perch.Mutter` gains an owner: `ping`, `subscribe`, `list_outputs`, `list_windows`, then bind the wanted hotkeys.
 
 - **At start** the listed windows are remembered without a signal; `Reducer.start` evaluates them itself. If the name has no owner but the extension is installed and enabled, `start()` waits up to 15 s for it.
-- **On regaining** it, the lists are compared with what was known: a new id is opened, a missing id is closed, a difference is a change. Window ids survive a lock (*probed*). An unchanged window emits nothing.
+- **On regaining** it, the lists are compared with what was known, outputs first. Each output difference is emitted. For windows, a new id is opened, a missing id is closed, a difference is a change. Window ids survive a lock (*probed*). An unchanged window emits nothing.
 - **On losing** it, calls raise `BackendDisconnected`. `backend_disconnected` is emitted unless `Leaving(true)` came first. `backend_connected` is emitted on regaining only if `backend_disconnected` was. `_call` no longer drops the connection itself; the name watch decides.
 - `locked` is `Main.sessionMode.isLocked` inside `disable()` (*probed*: true for a lock).
 
@@ -106,7 +106,7 @@ class ExtensionStatus(Enum):
     READY = auto()              # enabled; loading or loaded
     NOT_INSTALLED = auto()
     DISABLED = auto()           # GNOME knows it, the user has it off
-    NEEDS_LOGIN = auto()        # files present or updated, not loaded yet
+    NEEDS_LOGIN = auto()        # files present but unknown to GNOME, or another protocol is running
     EXTENSIONS_OFF = auto()     # UserExtensionsEnabled is false
     UNSUPPORTED_GNOME = auto()  # GNOME reports it out of date
     FAILED = auto()             # GNOME reports an error loading it
@@ -117,16 +117,16 @@ def install_extension() -> None: ...            # copies the files
 async def enable_extension() -> bool: ...
 ```
 
-The status comes from `org.gnome.Shell.Extensions` on the session bus (`GetExtensionInfo`, `UserExtensionsEnabled`) and from the folder. The folder counts as installed only when it holds `metadata.json`: the Flatpak permission below creates it empty (*probed*). `ExtensionMissing` gains a `status` attribute.
+The status comes from `org.gnome.Shell.Extensions` on the session bus (`GetExtensionInfo`, `UserExtensionsEnabled`), from `ping` when the extension's name has an owner, and, when GNOME does not know the extension, from the folder. The folder counts as installed only when it holds `metadata.json`: the Flatpak permission below creates it empty (*probed*). `ExtensionMissing` gains a `status` attribute.
 
 - **Folder:** `<host data home>/gnome-shell/extensions/perch@milnet01.github.io/`, resolved as `_host_data_home` in `src/perch/backend/kwin/install.py` does. Files are written in place, `metadata.json` last, because in the Flatpak the folder is a mount and cannot be renamed. A symlink there is refused.
 - **Install, on a click:** copy the files and write the marker `gnome-extension-pending` in Perch's state folder. GNOME finds new files only at login (*probed*: `EnableExtension` answers false until then), so the dialog asks the user to log out and in.
 - **Order at start:** when the chosen backend is `MutterBackend`, `main()` in `src/perch/app.py` calls `prepare_extension()` before `_run_startup_dialogs`. The wizard and the dialog use the status it returns.
-- **Next start:** with the marker present and the status `DISABLED`, call `EnableExtension` and delete the marker. *Probed:* the extension then loads without another login.
+- **Next start:** with the marker present and the status `DISABLED`, call `EnableExtension` and delete the marker. *Probed:* the extension then loads without another login. With the status `READY`, only delete the marker.
 - **`DISABLED` with no marker** is the user's own choice: Perch offers "Turn on" and does nothing by itself.
-- **Update:** if the installed `metadata.json` `version` is below the bundled one, the files are replaced at start. If the running extension answers another protocol, the status is `NEEDS_LOGIN`.
+- **Update:** if the installed `metadata.json` `version` is below the bundled one, the files are replaced at start, and an extension that still speaks this protocol stays `READY`. This change raises the bundled `version` to 2; every later change to the extension's files raises it again. If the running extension answers another protocol, the status is `NEEDS_LOGIN`.
 
-The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status and an Install, Turn on or OK button. It opens from the wizard's compositor row, from a tray entry shown while `awaiting_extension`, and once per launch from `_run_startup_dialogs` when the wizard is not shown, since without a tray host there is no menu. The wizard and the startup dialog close before `start()` runs, so Turn on there works at once. By the time the tray entry shows, `_start_backend` has replaced the backend with `MockBackend`, so after Turn on from the tray the dialog asks the user to quit Perch and start it again.
+The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status and one button: Install for `NOT_INSTALLED`, Turn on for `DISABLED`, OK for the rest. Perch never sets `UserExtensionsEnabled`, which would switch on every extension the user has. It opens from the wizard's compositor row, from a tray entry shown while `awaiting_extension`, and once per launch from `_run_startup_dialogs` when the wizard is not shown, since without a tray host there is no menu. The wizard and the startup dialog close before `start()` runs, so Turn on there works at once. By the time the tray entry shows, `_start_backend` has replaced the backend with `MockBackend`, so after Turn on from the tray the dialog asks the user to quit Perch and start it again.
 
 `packaging/flathub/io.github.milnet01.Perch.yml` gains:
 
@@ -166,7 +166,7 @@ The offer is one dialog, `src/perch/ui/gnome_extension.py`, with text per status
   *Breaks when:* a 0 from `grab_accelerator` is taken as success.
 
 - **INV-8** — Perch neither installs nor enables the extension without a click on its dialog, and never enables one the user switched off. Updating an installed copy (§4.7) is not installing.
-  *Test:* `tests/backend/mutter/test_extension_install.py`: `prepare_extension()` with each status, no marker and no older copy; no file is written and `EnableExtension` is not called.
+  *Test:* `tests/backend/mutter/test_extension_install.py`: `prepare_extension()` with each status, no marker and no older copy; no file is written and `EnableExtension` is not called. A marker met with `READY` is gone afterwards.
   *Breaks when:* `prepare_extension()` enables on `DISABLED` without checking the marker.
 
 - **INV-9** — Installing writes only inside the extension's own folder and Perch's state folder, and refuses a symlink.
@@ -240,6 +240,7 @@ Each new test is seen to fail against the code without its change.
 | INV-8, INV-9 | `tests/backend/mutter/test_extension_install.py` |
 | INV-12, INV-14 | `tests/backend/mutter/test_mutter_backend.py` |
 | §4.7 Flatpak permissions reach the host folder | **nothing** — the hand check in §7 |
+| §4.7 `version` raised with each change to the extension's files | **nothing** |
 | §6 logs carry no window titles | **nothing** beyond the existing `tests/test_logging_privacy.py` |
 
 ## 11. Cross-doc impact
