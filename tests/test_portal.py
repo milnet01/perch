@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from perch.portal import call_with_response, request_path
 
 
@@ -53,3 +55,46 @@ async def test_a_portal_ignoring_handle_token_moves_the_subscription() -> None:
     assert log[1].startswith("call ")
     assert log[2].startswith("close /org/")
     assert log[3:] == ["subscribe /legacy", "close /legacy"]
+
+
+class _Bus:
+    """A connection whose every reply is addressed to ``name``."""
+
+    def __init__(self, name: str) -> None:
+        self.destination = name
+        self.matched: list[str] = []
+
+    def new_method_call_message(self, *_args: str) -> None: ...
+
+    async def call_async(self, _message: object) -> _Bus:
+        return self
+
+    async def match_signal_async(
+        self, _service: str, path: str, _interface: str, _member: str, callback: Any
+    ) -> _Slot:
+        self.matched.append(path)
+        callback(self)
+        return _Slot()
+
+    def get_contents(self) -> tuple[int, dict[str, Any]]:
+        return 0, {"from": self.destination}
+
+
+class _Slot:
+    def close(self) -> None: ...
+
+
+async def test_the_handshake_stays_on_one_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A backend starting mid-handshake replaces sdbus's default bus; the
+    portal still answers the connection that called (PERC-0255)."""
+    import sdbus
+
+    first, second = _Bus(":1.1"), _Bus(":1.2")
+    buses = iter([first])
+    monkeypatch.setattr(sdbus, "get_default_bus", lambda: next(buses, second))
+
+    async def invoke(token: str) -> str:
+        return request_path(":1.1", token)
+
+    assert await call_with_response(invoke, timeout_s=1) == (0, {"from": ":1.1"})
+    assert len(first.matched) == 1 and second.matched == []

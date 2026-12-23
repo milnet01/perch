@@ -80,3 +80,21 @@ def test_is_gnome_wayland_false_with_unset_env(
     monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
     monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
     assert sni_probe.is_gnome_wayland() is False
+
+
+def test_the_tray_host_can_be_asked_about_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """sdbus refuses to define an interface twice, so the wizard run again
+    from Settings always said there was no tray (PERC-0255)."""
+    import sdbus
+    from sdbus_block import dbus_daemon
+
+    class _Bus:
+        def __init__(self, bus: object) -> None: ...
+
+        def name_has_owner(self, _name: str) -> bool:
+            return False
+
+    monkeypatch.setattr(sdbus, "sd_bus_open_user", object)
+    monkeypatch.setattr(dbus_daemon, "FreedesktopDbus", _Bus)
+    assert sni_probe._sdbus_probe() is False
+    assert sni_probe._sdbus_probe() is False

@@ -40,6 +40,7 @@ from .backend import (
 )
 from .backend.base import BackendUnsupported
 from .backend.mock import MockBackend
+from .backend.session_bus import open_session_bus
 from .backend.types import WindowId, WindowInfo
 from .config import Config, load_or_create
 from .config.edit import add_exclusion
@@ -121,6 +122,18 @@ def _appindicator_hint_box() -> QMessageBox:
     )
     box.setStandardButtons(QMessageBox.StandardButton.Ok)
     return box
+
+
+# The open hint, held as the About box is.
+_tray_hint: list[QMessageBox] = []
+
+
+def _show_appindicator_hint() -> None:
+    """Beside the running Perch, not before it: windows are restored and
+    shortcuts work whether or not the user has answered."""
+    box = _appindicator_hint_box()
+    _tray_hint[:] = [box]
+    box.show()
 
 
 def _initial_tray_state(config: Config, *, backend: WindowBackend) -> TrayState:
@@ -568,17 +581,14 @@ async def _run_startup_dialogs(
     *,
     have_host: bool,
     gnome: bool,
-    needs_appindicator: bool,
     stop: asyncio.Event,
     extension: GnomeExtension | None = None,
 ) -> tuple[Config, WizardOutcome | None]:
-    """First run gets the setup wizard; a later launch on GNOME Wayland
-    gets the AppIndicator hint when there is no tray host, then the
+    """First run gets the setup wizard; a later launch on GNOME gets the
     extension dialog when Perch's extension is not on.
 
-    The wizard's tray health-check row already covers the no-tray case,
-    so the hint is skipped on the wizard's launch — no double
-    notification. All are awaited rather than ``exec()``-ed, so
+    Both come before the backend starts, so an extension switched on here
+    is used at once. Both are awaited rather than ``exec()``-ed, so
     background tasks keep running and a stop signal closes them. See
     ``docs/08-ui.md`` §First-run setup wizard.
     """
@@ -594,8 +604,6 @@ async def _run_startup_dialogs(
         if outcome is not None:
             config = outcome.config
         return config, outcome
-    if needs_appindicator:
-        await show_modal(_appindicator_hint_box(), stop)
     if extension is not None and not extension.ready and not stop.is_set():
         await show_modal(GnomeExtensionDialog(extension), stop)
     return config, None
@@ -942,6 +950,13 @@ async def main(
     # owners; the dialog close button only hides the dialog.
     app.setQuitOnLastWindowClosed(False)
 
+    # First of all the bus calls: in a Flatpak sdbus does not find the bus by
+    # itself. Without one, Perch still runs in UI-only mode.
+    try:
+        open_session_bus()
+    except Exception as exc:
+        log.warning("no session bus: %s", exc)
+
     # Reconcile autostart with the current ``start_at_login`` value. On
     # Flatpak this schedules the portal call as a background task, which
     # runs on while the startup dialogs below are open. Not on the built-in
@@ -989,7 +1004,6 @@ async def main(
         backend,
         have_host=have_host,
         gnome=gnome,
-        needs_appindicator=needs_appindicator,
         stop=close_event,
         extension=extension,
     )
@@ -1057,6 +1071,8 @@ async def main(
         if open_now:
             open_dialog(None)
         settings.deliver_to(open_dialog, already_open=open_now)
+        if needs_appindicator and wizard_outcome is None:
+            _show_appindicator_hint()  # the wizard has said it already
         controller.intent.connect(
             _intent_slot(
                 close_event=close_event,

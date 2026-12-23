@@ -89,8 +89,8 @@ takes it on.
 ## Tested GNOME versions
 
 **GNOME Shell 51**, headless, by `pytest -m gnome`
-(`tests/backend/mutter/test_live_gnome.py`). Not yet used on a real GNOME
-login, or from the Flatpak. 48–50 are claimed from the
+(`tests/backend/mutter/`), from the Flatpak's sandbox too. Not yet used on
+a real GNOME login. 48–50 are claimed from the
 porting guides, not run.
 
 ## Contributing

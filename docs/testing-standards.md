@@ -123,7 +123,8 @@ These markers gate tests that spawn a **real** compositor:
   (`tests/backend/gnome_test_extension/`) that runs JavaScript inside the
   Shell for a test, and Hyprland, which has no
   headless mode, nested inside a headless GNOME Shell. Each self-skips when its
-  binaries are absent.
+  binaries are absent. One `gnome` test runs the checkout's code inside the
+  sandbox of the installed Perch Flatpak, and skips without one.
 
 They are **opt-in**: run with `pytest -m x11` (or another marker). They are
 excluded by default in `local_CI.sh` (`pytest -m "not x11 and not kwin and not

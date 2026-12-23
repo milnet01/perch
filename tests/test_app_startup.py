@@ -19,6 +19,7 @@ from perch.config import Config, load_or_create
 from perch.config.schema import GeneralSettings
 from perch.core.reducer import Reducer
 from perch.ui.gnome_extension import GnomeExtension, GnomeExtensionDialog
+from perch.ui.onboarding import WizardOutcome
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
@@ -401,7 +402,6 @@ async def test_startup_offers_the_extension_once(
         MockBackend(),
         have_host=True,
         gnome=True,
-        needs_appindicator=False,
         stop=asyncio.Event(),
         extension=extension,
     )
@@ -474,3 +474,89 @@ async def test_the_tray_offers_the_extension_only_while_it_is_missing(
     assert dialog._extension.restart_to_use
     dialog.reject()
     perch_app._extension_dialog.clear()
+
+
+async def test_the_session_bus_is_open_before_anything_uses_it(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, xdg_env: Path
+) -> None:
+    """In a Flatpak sdbus cannot find the bus by itself. The extension check
+    and the autostart request came first and failed (PERC-0255)."""
+    del qtbot, xdg_env
+    order: list[str] = []
+
+    async def prepare(_backend: WindowBackend) -> None:
+        order.append("extension")
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(perch_app, "open_session_bus", lambda: order.append("bus"))
+    monkeypatch.setattr(autostart, "sync_from_config", lambda _c: order.append("autostart"))
+    monkeypatch.setattr(perch_app, "_select_backend", MockBackend)
+    monkeypatch.setattr(perch_app, "_prepare_extension", prepare)
+    with pytest.raises(RuntimeError, match="far enough"):
+        await perch_app.main(have_sni_host=True, gnome_wayland=True)
+    assert order == ["bus", "autostart", "extension"]
+
+
+async def test_perch_starts_without_a_session_bus(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_env: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    del qtbot, xdg_env
+
+    def no_bus() -> None:
+        raise OSError("no bus")
+
+    async def prepare(_backend: WindowBackend) -> None:
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(perch_app, "open_session_bus", no_bus)
+    monkeypatch.setattr(autostart, "sync_from_config", lambda _c: None)
+    monkeypatch.setattr(perch_app, "_select_backend", MockBackend)
+    monkeypatch.setattr(perch_app, "_prepare_extension", prepare)
+    with pytest.raises(RuntimeError, match="far enough"):
+        await perch_app.main(have_sni_host=True, gnome_wayland=False)
+    assert "session bus" in caplog.text
+
+
+@pytest.mark.parametrize("onboarded", [True, False])
+async def test_the_tray_hint_does_not_hold_up_perch(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, xdg_env: Path, onboarded: bool
+) -> None:
+    """On GNOME without a tray, Perch restored nothing at login until the
+    user had clicked OK (PERC-0255). The wizard says it on the first run."""
+    del qtbot, xdg_env
+    config = load_or_create()
+    config = replace(config, general=replace(config.general, onboarding_completed=onboarded))
+    monkeypatch.setattr("perch.app.load_or_create", lambda: config)
+    monkeypatch.setattr(perch_app, "_select_backend", MockBackend)
+    monkeypatch.setattr(autostart, "sync_from_config", lambda _c: None)
+
+    async def wizard(*_a: object, **_k: object) -> WizardOutcome:
+        return WizardOutcome(config=config, accepted=True, show_config_dialog=False)
+
+    monkeypatch.setattr(perch_app, "run_setup_wizard_async", wizard)
+    monkeypatch.setattr(perch_app, "_tray_hint", [])
+    started = asyncio.Event()
+    real_start = Reducer.start
+
+    async def start(self: Reducer) -> None:
+        await real_start(self)
+        started.set()
+
+    monkeypatch.setattr(Reducer, "start", start)
+    shown: list[bool] = []
+
+    async def drive() -> None:
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            await asyncio.sleep(0.2)
+            shown.extend(box.isVisible() for box in perch_app._tray_hint)
+        finally:
+            QApplication.instance().aboutToQuit.emit()  # type: ignore[union-attr]
+
+    driver = asyncio.ensure_future(drive())
+    await asyncio.wait_for(perch_app.main(have_sni_host=False, gnome_wayland=True), timeout=10)
+    assert started.is_set() and driver.done()
+    assert shown == ([True] if onboarded else [])

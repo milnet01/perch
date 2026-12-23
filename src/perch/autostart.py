@@ -32,6 +32,7 @@ import asyncio
 import logging
 import os
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -234,8 +235,10 @@ def _unwrap_variant(value: Any) -> Any:
     return value
 
 
-def _build_portal_proxy() -> Any:
-    """Construct the real sdbus proxy. Split out so tests don't import sdbus."""
+@cache
+def _background_portal() -> Any:
+    """The portal's interface. Once per run: sdbus refuses to define an
+    interface twice."""
     from sdbus import (
         DbusInterfaceCommonAsync,
         dbus_method_async,
@@ -260,7 +263,12 @@ def _build_portal_proxy() -> Any:
             self, parent_window: str, options: dict[str, Any]
         ) -> str: ...
 
-    return BackgroundPortalProxy.new_proxy(portal.PORTAL_SERVICE, PORTAL_OBJECT)
+    return BackgroundPortalProxy
+
+
+def _build_portal_proxy() -> Any:
+    """Construct the real sdbus proxy. Split out so tests don't import sdbus."""
+    return _background_portal().new_proxy(portal.PORTAL_SERVICE, PORTAL_OBJECT)
 
 
 # ── Façade ──────────────────────────────────────────────────────────────────

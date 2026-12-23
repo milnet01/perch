@@ -18,6 +18,17 @@ from sdbus import get_current_message
 ReleaseName = Callable[[], Awaitable[None]]
 
 
+def open_session_bus() -> None:
+    """Make the session bus the one sdbus uses by default.
+
+    sdbus's own choice (``sd_bus_open``) fails inside a Flatpak, so this
+    must run before the first call that names no bus.
+    """
+    from sdbus import sd_bus_open_user, set_default_bus
+
+    set_default_bus(sd_bus_open_user())
+
+
 async def claim_session_name(service_name: str) -> ReleaseName:
     """Open the session bus, claim ``service_name`` and return its release.
 

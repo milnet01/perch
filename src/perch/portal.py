@@ -23,6 +23,7 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from functools import partial
 from typing import Any, Protocol
 
 PORTAL_SERVICE = "org.freedesktop.portal.Desktop"
@@ -57,15 +58,12 @@ def request_path(sender: str, token: str) -> str:
     return f"{_REQUEST_PREFIX}/{sender.lstrip(':').replace('.', '_')}/{token}"
 
 
-async def default_sender_name() -> str:
-    """Unique name of the default bus connection.
+async def _sender_name(bus: Any) -> str:
+    """Unique name of ``bus``, a connection.
 
     sdbus does not expose it directly, but every reply from the bus daemon
     is addressed to it.
     """
-    from sdbus import get_default_bus
-
-    bus = get_default_bus()
     message = bus.new_method_call_message(
         "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId"
     )
@@ -73,7 +71,7 @@ async def default_sender_name() -> str:
     destination = reply.destination
     if not destination:
         raise RuntimeError("bus daemon reply carried no destination")
-    return destination
+    return str(destination)
 
 
 class _SignalWaiter:
@@ -94,12 +92,10 @@ class _SignalWaiter:
             self._slot.close()
 
 
-async def default_subscriber(path: str) -> ResponseWaiter:
-    """Match ``Response`` on ``path`` on the default bus."""
-    from sdbus import get_default_bus
-
+async def _subscribe(bus: Any, path: str) -> ResponseWaiter:
+    """Match ``Response`` on ``path`` on ``bus``."""
     queue: asyncio.Queue[Any] = asyncio.Queue()
-    slot = await get_default_bus().match_signal_async(
+    slot = await bus.match_signal_async(
         PORTAL_SERVICE, path, REQUEST_INTERFACE, "Response", queue.put_nowait
     )
     return _SignalWaiter(queue, slot)
@@ -120,15 +116,22 @@ async def call_with_response(
     then moved to it, which is the best that portal allows. Returns
     ``None`` when no Response arrives within ``timeout_s``.
     """
-    subscribe = subscriber or default_subscriber
+    if subscriber is None or sender is None:
+        from sdbus import get_default_bus
+
+        # One connection throughout: the portal answers the one that called,
+        # and a backend starting meanwhile replaces the default.
+        bus = get_default_bus()
+        subscriber = subscriber or partial(_subscribe, bus)
+        sender = sender or partial(_sender_name, bus)
     token = new_token()
-    predicted = request_path(await (sender or default_sender_name)(), token)
-    waiter = await subscribe(predicted)
+    predicted = request_path(await sender(), token)
+    waiter = await subscriber(predicted)
     try:
         actual = await invoke(token)
         if actual != predicted:
             waiter.close()
-            waiter = await subscribe(actual)
+            waiter = await subscriber(actual)
         return await waiter.wait(timeout_s)
     finally:
         waiter.close()

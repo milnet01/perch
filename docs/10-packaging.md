@@ -206,6 +206,8 @@ Every package carries the extension's files inside Perch, and Perch installs the
 - `--filesystem=xdg-data/gnome-shell/extensions/perch@milnet01.github.io:create`, Perch's own extension folder and no other. Flatpak creates it empty, so an empty folder does not count as installed.
 - `--talk-name=org.gnome.Shell.Extensions`, to ask how the extension stands and to switch it on.
 
+Perch and the extension reach each other without a permission of their own: Flatpak lets an app own and call every name under its app id, `io.github.milnet01.Perch.Mutter` included. `tests/backend/mutter/test_live_flatpak.py` checks both directions with this manifest's permissions.
+
 ### Other open issues for M8
 
 - **Autostart from Flatpak**: supported via the `org.freedesktop.portal.Background` portal. Perch uses the portal when running under Flatpak and the XDG autostart `.desktop` file otherwise.

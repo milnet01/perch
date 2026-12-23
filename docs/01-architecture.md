@@ -94,7 +94,7 @@ The interface is defined in [03-backend-interface.md](03-backend-interface.md). 
 
 - Normal quit (tray → Quit, or SIGTERM): write config and runtime state, disconnect the backend cleanly, exit 0.
 - Session end (logout): the session manager sends SIGTERM; same path.
-- Stopped while a startup dialog is open (the setup wizard or the AppIndicator hint): the dialog closes and Perch exits before the backend starts. A wizard closed this way saves nothing, so it shows again next launch. Startup dialogs are awaited, never `exec()`-ed, so background work such as the Flatpak autostart request keeps running while they are open.
+- Stopped while a startup dialog is open (the setup wizard or the GNOME extension dialog): the dialog closes and Perch exits before the backend starts. A wizard closed this way saves nothing, so it shows again next launch. Startup dialogs are awaited, never `exec()`-ed, so background work such as the Flatpak autostart request keeps running while they are open.
 - Crash: state on disk is always last-known-good because all writes are atomic (temp file + rename). See [02-state-format.md](02-state-format.md).
 
 ### Autostart
@@ -204,7 +204,7 @@ Key constraints:
 - `QApplication` is constructed **in the sync wrapper**, not inside `main()`. qasync 0.28's `QEventLoop.__init__` asserts `QApplication.instance() is not None` and runs *before* the coroutine does, so a `QApplication` constructed inside `main()` is too late. The `loop_factory=QEventLoop` form (3.11+) has replaced the older `with loop: loop.run_forever()` incantation.
 - `app.aboutToQuit → asyncio.Event` is the handshake that keeps the qasync loop alive long enough for the last teardown coroutines to run. Without it, `loop.close()` happens while Perch is still awaiting bus-name release and spams teardown warnings.
 - A Qt signal wired straight to an async handler uses `qasync.asyncSlot(...)`. A sync slot or callback that starts a coroutine itself uses `spawn` in `src/perch/tasks.py`, which keeps the task alive and logs what it raises. Neither uses `asyncio.ensure_future`, which loses exception propagation.
-- sdbus-python attaches to whatever loop is running at its first `await`; no explicit `set_event_loop` glue is needed. `sdbus.set_default_bus(await sdbus.sd_bus_open_user_async())` goes inside `main()`.
+- sdbus-python attaches to whatever loop is running at its first `await`; no explicit `set_event_loop` glue is needed. `main()` opens the session bus and makes it sdbus's default (`open_session_bus` in `src/perch/backend/session_bus.py`) before anything calls it: inside a Flatpak sdbus does not find it by itself. A backend's `start()` then replaces that connection with its own, so a portal request keeps to the connection it began on.
 
 Teardown order (implemented in `main()`'s `finally` block, [`src/perch/app.py`](../src/perch/app.py)):
 

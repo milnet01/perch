@@ -447,3 +447,17 @@ def test_the_autostart_entry_matches_the_installed_desktop_file() -> None:
 
     template = autostart._XDG_DESKTOP_TEMPLATE.format(exec="perch")
     assert fields(template) == fields(installed.read_text(encoding="utf-8"))
+
+
+def test_the_portal_can_be_asked_twice_in_one_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """sdbus refuses to define an interface twice, so every request after
+    the one at startup failed: Settings could not switch autostart off in
+    the Flatpak (PERC-0255)."""
+    import sdbus
+
+    monkeypatch.setattr(
+        sdbus.DbusInterfaceCommonAsync,
+        "new_proxy",
+        classmethod(lambda cls, *_args: cls),
+    )
+    assert autostart._build_portal_proxy() is autostart._build_portal_proxy()

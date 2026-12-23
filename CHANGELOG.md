@@ -26,6 +26,13 @@ Sections under each release are populated on a best-effort basis — empty secti
   When the desktop refused to move a window, Perch could skip every
   window after it, or stop while starting.
 
+- **"Start at login" works from the Flatpak's settings** (PERC-0255)
+  Changing it in Settings did nothing, and neither did the setup wizard on
+  the first start. Both now reach the desktop.
+
+- **The setup wizard sees the tray when you run it again** (PERC-0255)
+  Opened from Settings, it always said the tray icon was not visible.
+
 ## [2.2.0] — 2026-12-23
 
 **Theme:** Perch starts on more systems, and remembers which desktop a window is on.
