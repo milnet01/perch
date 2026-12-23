@@ -37,7 +37,7 @@ makedepends=(
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
 # The digest of the tag's tarball, so it is re-pinned after the tag is pushed
 # (docs/versioning-release-standards.md § Release flow).
-sha256sums=('8fdb90d1684f2d003a4e8b2e16f4dc05b022e8d9b750744f2b0eb4ed9f6e1210')
+sha256sums=('42af505fe1b0bd2367a29cebd8835753c2bd3898f872bf06c29bd20651b15fc1')
 
 build() {
     cd "$pkgname-$pkgver"

@@ -157,4 +157,4 @@ modules:
       - type: git
         url: https://github.com/milnet01/perch.git
         tag: v2.2.0
-        commit: 67e5f8430538076392920cf24c76b00ef98d006c
+        commit: 25f72d2c15d0916adcc53df0aa7d7d8e1af08f1b
