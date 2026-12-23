@@ -28,6 +28,7 @@ class EventSink(Protocol):
     def on_window_removed(self, wid: str) -> None: ...
     def on_outputs_changed(self) -> None: ...
     def on_leaving(self, locked: bool) -> None: ...
+    def on_hotkey_fired(self, callback_id: str) -> None: ...
 
 
 class PerchMutterEvents1(
@@ -95,6 +96,11 @@ class PerchMutterEvents1(
     async def leaving(self, locked: bool) -> None:
         if self._from_extension():
             self._sink.on_leaving(locked)
+
+    @dbus_method_async(input_signature="s", method_name="HotkeyFired")
+    async def hotkey_fired(self, callback_id: str) -> None:
+        if self._from_extension():
+            self._sink.on_hotkey_fired(callback_id)
 
 
 __all__ = ["EventSink", "PerchMutterEvents1"]

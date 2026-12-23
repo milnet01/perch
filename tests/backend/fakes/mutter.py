@@ -26,6 +26,9 @@ from perch.backend.mutter.service import PerchMutterEvents1
 #: The unique bus name the fake extension runs on.
 OWNER = ":1.7"
 
+#: A key GNOME itself uses, as the extension is sent it.
+TAKEN_KEY = "<Super>Left"
+
 _OK = json.dumps({"ok": True})
 
 #: One window, as ``_describeWindow`` reports it.
@@ -104,7 +107,10 @@ class FakeMutterProxy:
         return _OK if wid == WINDOW["id"] else _unknown(wid)
 
     async def register_hotkey(self, callback_id: str, accel: str) -> str:
-        return json.dumps({"ok": False, "error": "unsupported", "message": "no keybinding schema"})
+        if accel == TAKEN_KEY:
+            message = "GNOME or another program already uses this key"
+            return json.dumps({"ok": False, "error": "unsupported", "message": message})
+        return _OK
 
     async def unregister_hotkey(self, callback_id: str) -> None:
         return None

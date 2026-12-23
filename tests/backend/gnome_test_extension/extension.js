@@ -4,6 +4,7 @@
  * outside a test's own home folder.
  */
 
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -34,7 +35,7 @@ export default class PerchTestExtension extends Extension {
     }
 
     Run(code) {
-        const value = new Function('Main', 'Meta', code)(Main, Meta);
+        const value = new Function('Main', 'Meta', 'Clutter', code)(Main, Meta, Clutter);
         return JSON.stringify(value ?? null);
     }
 }

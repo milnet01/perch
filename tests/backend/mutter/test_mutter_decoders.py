@@ -165,6 +165,5 @@ def test_capabilities_match_docs_06() -> None:
     # Restore-on-open and monitor changes hang on these two (PERC-0092).
     assert caps.can_observe_geometry is True
     assert caps.can_observe_outputs is True
-    # PERC-0044: no gschema ships, so hotkeys may not be claimed.
-    assert caps.can_register_hotkeys is False
+    assert caps.can_register_hotkeys is True
     assert caps.can_preplace_windows is False

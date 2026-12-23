@@ -112,10 +112,10 @@ connection, never by a signal, which every program on the bus could read.
 Registered through the compositor/portal, never by snooping input
 ([08-ui.md](08-ui.md) §Hotkeys): the
 `org.freedesktop.portal.GlobalShortcuts` portal inside a Flatpak (the desktop
-can show its own prompt), KGlobalAccel on Plasma otherwise, and `XGrabKey` on
-X11. On GNOME Wayland without portal support Perch **does not
-self-grab** — it greys the rows and says so, rather than falling back to a
-key-logging shim. Autostart likewise goes through
+can show its own prompt), KGlobalAccel on Plasma otherwise, `XGrabKey` on
+X11, and GNOME Shell's own accelerator grab through Perch's extension on GNOME.
+Where none of these exists Perch **does not self-grab** — it greys the rows and
+says so, rather than falling back to a key-logging shim. Autostart likewise goes through
 `org.freedesktop.portal.Background` with a user consent prompt
 (`src/perch/autostart.py`).
 

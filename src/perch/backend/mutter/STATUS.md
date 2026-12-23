@@ -16,7 +16,7 @@ bus. Authoritative design: `docs/06-backend-stubs.md` §Mutter / GNOME Shell.
 | `can_enumerate_windows` | True | `global.display.list_all_windows()`. |
 | `can_observe_geometry` | True | The extension calls Perch when a window opens, changes or closes (docs/06 §Events). |
 | `can_observe_outputs` | True | `monitors-changed` and `workareas-changed` make Perch read the monitors again. |
-| `can_register_hotkeys` | **False** | `Main.wm.addKeybinding(...)` needs a gschema the extension does not ship. |
+| `can_register_hotkeys` | True | `global.display.grab_accelerator`; a key GNOME already uses is refused. |
 | `can_preplace_windows` | **False** | `window-created` fires before Mutter is ready to honour geometry writes; extension must idle-add the call, producing a visible snap. |
 
 ## Architecture
@@ -78,16 +78,6 @@ branches of `extension/` at any given time. This STATUS.md lists the
 tested GNOME versions + the branch mapping when the first maintainer
 takes it on.
 
-## Schema
-
-Registering hotkeys via `Main.wm.addKeybinding` requires a gschema.
-The landing scaffold in `extension.js` calls `getSettings()` but the
-schema file — normally `org.gnome.shell.extensions.perch.gschema.xml`
-compiled to `gschemas.compiled` — is **not** shipped yet. Registering
-a hotkey therefore fails with
-`{"ok": false, "error": "unsupported", ...}` until that schema lands in
-a follow-up PR or is provided by the per-GNOME packaging.
-
 ## What works (in the scaffold)
 
 - D-Bus shape: `metadata.json` + `extension.js` export the
@@ -105,12 +95,12 @@ a follow-up PR or is provided by the per-GNOME packaging.
   reports neither.
 - Restore-on-open, remembering moves, and following monitors being
   plugged and unplugged.
+- Snap shortcuts, bound again after an unlock.
 
 ## What does not work (by design / by deferral)
 
 - **Pre-paint placement.** See docs/06 — Mutter's `window-created`
   signal fires before the window is ready to honour geometry writes.
-- **Hotkeys.** Schema blocking — see above.
 
 ## Tested GNOME versions
 

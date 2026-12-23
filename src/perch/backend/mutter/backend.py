@@ -33,6 +33,7 @@ from sdbus.dbus_exceptions import (
     DbusServiceUnknownError,
 )
 
+from perch.backend.accel import HotkeyParseError, parse_accel
 from perch.backend.base import (
     BackendDisconnected,
     BackendError,
@@ -89,9 +90,7 @@ _CAPABILITIES = Capabilities(
     can_enumerate_windows=True,
     can_observe_geometry=True,
     can_observe_outputs=True,
-    # The keybinding gschema is not shipped (STATUS.md), so the core must use
-    # its fallback rather than a registration that cannot succeed.
-    can_register_hotkeys=False,
+    can_register_hotkeys=True,
     can_preplace_windows=False,
     notes=(
         "GNOME ≥ 48 via bundled Shell extension. A window appears at its "
@@ -135,6 +134,9 @@ class MutterBackend(WindowBackend):
         self._locked = False
         # backend_disconnected went out and no backend_connected since.
         self._told_disconnected = False
+        # callback id → GNOME accelerator. The extension lets every key go
+        # when it leaves, so each attach binds these again.
+        self._hotkeys: dict[str, str] = {}
 
     @classmethod
     def is_available(cls) -> bool:
@@ -235,6 +237,15 @@ class MutterBackend(WindowBackend):
             pending, self._pending = self._pending, None
         for apply in pending:
             apply()
+        for callback_id in list(self._hotkeys):
+            # Read here: a settings save can change the keys meanwhile.
+            key = self._hotkeys.get(callback_id)
+            if key is None:
+                continue
+            try:
+                await self._bind(callback_id, key)
+            except BackendUnsupported as exc:
+                log.warning("shortcut %s is no longer bound: %s", callback_id, exc)
 
     # ── Losing and regaining the extension ─────────────────────────────────
 
@@ -303,6 +314,7 @@ class MutterBackend(WindowBackend):
         self._proxy = None
         self._service = None
         self._outputs.clear()
+        self._hotkeys.clear()
         if self._release_name is not None:
             release, self._release_name = self._release_name, None
             await _release_quietly(release)
@@ -396,12 +408,25 @@ class MutterBackend(WindowBackend):
         _raise_for_error(parsed, wid=wid)
 
     async def register_hotkey(self, accel: str, callback_id: str) -> None:
-        result = await self._call("register_hotkey", callback_id, accel)
-        parsed = self._parse_json(result, context="register_hotkey")
-        _raise_for_error(parsed, wid=callback_id)
+        try:
+            key = parse_accel(accel).mutter_accelerator()
+        except HotkeyParseError as exc:
+            raise BackendUnsupported(f"cannot register hotkey {accel!r}: {exc}") from exc
+        # While the extension is away the key is only noted; the attach on
+        # its return binds it.
+        if self._connected or not self._started:
+            self._require_connected()
+            await self._bind(callback_id, key)
+        self._hotkeys[callback_id] = key
 
     async def unregister_hotkey(self, callback_id: str) -> None:
-        await self._call("unregister_hotkey", callback_id)
+        if self._connected or not self._started:
+            await self._call("unregister_hotkey", callback_id)
+        self._hotkeys.pop(callback_id, None)
+
+    async def _bind(self, callback_id: str, key: str) -> None:
+        reply = await self._request("register_hotkey", callback_id, key)
+        _raise_for_error(self._parse_json(reply, context="register_hotkey"))
 
     # ── EventSink: service → Qt signals ────────────────────────────────────
 
@@ -419,6 +444,9 @@ class MutterBackend(WindowBackend):
 
     def on_leaving(self, locked: bool) -> None:
         self._locked = locked
+
+    def on_hotkey_fired(self, callback_id: str) -> None:
+        self.hotkey_fired.emit(callback_id)
 
     def _on_window(self, payload: dict[str, Any], what: str) -> None:
         info = _decode_window(payload)

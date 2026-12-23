@@ -58,7 +58,7 @@ Capabilities(
     can_enumerate_windows = True,
     can_observe_geometry  = True,       # the extension calls Perch, see Events
     can_observe_outputs   = True,
-    can_register_hotkeys  = False,      # the keybinding gschema is not shipped
+    can_register_hotkeys  = True,       # keys GNOME itself uses are refused
     can_preplace_windows  = False,      # see below
     notes = "GNOME ≥ 48 via bundled Shell extension. "
             "Pre-paint placement not supported: windows appear at their "
@@ -124,9 +124,11 @@ Perch's first-run wizard on GNOME says so on its Compositor row: *"GNOME needs P
 
 ### Hotkeys
 
-On Mutter via the extension: `Main.wm.addKeybinding(action_id, settings, flags, modes, callback)` is the conventional path. Requires a gschema under the extension's data dir, which is not shipped yet, so `can_register_hotkeys = False` and the core uses its fallback.
+The extension takes each key with `global.display.grab_accelerator` and allows it in GNOME's normal mode, so a shortcut does nothing in the overview. `Accel.mutter_accelerator` in `src/perch/backend/accel.py` renders the key (`<Control><Alt><Super>Left`).
 
-For non-Flatpak Perch installs that don't ship the extension but still want hotkeys, a fallback is to install gsettings custom-keybindings pointing at CLI invocations of Perch — documented but not automated.
+- A key that GNOME or another program already holds is refused, and `set_hotkeys` returns the reason. The user's other shortcuts still work.
+- A press reaches Perch as `HotkeyFired` on the events object above.
+- The extension lets every key go when it leaves. Perch binds them again when it returns, after an unlock included.
 
 ### Contributor path
 

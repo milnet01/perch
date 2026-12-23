@@ -62,11 +62,26 @@ def test_the_portal_gets_xdg_shortcuts_text(text: str, trigger: str) -> None:
     assert parse_accel(text).xdg_trigger() == trigger
 
 
+@pytest.mark.parametrize(
+    ("text", "accelerator"),
+    [
+        ("Meta+Ctrl+Alt+Left", "<Control><Alt><Super>Left"),
+        ("Shift+F11", "<Shift>F11"),
+        ("Ctrl++", "<Control>plus"),
+        ("Meta+C", "<Super>c"),
+    ],
+)
+def test_gnome_gets_mutters_accelerator_text(text: str, accelerator: str) -> None:
+    assert parse_accel(text).mutter_accelerator() == accelerator
+
+
 def test_a_key_with_no_known_keysym_is_refused_for_keysym_transports() -> None:
     accel = parse_accel("Ctrl+é")
     assert accel.qt_combined()  # KGlobalAccel can still take it
     with pytest.raises(HotkeyParseError):
         accel.keysym_name()
+    with pytest.raises(HotkeyParseError):
+        accel.mutter_accelerator()
 
 
 def test_portable_text_round_trips() -> None:

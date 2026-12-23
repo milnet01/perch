@@ -276,6 +276,59 @@ def test_losing_the_extension_disconnects_the_backend(gnome: live_wayland.Sessio
     asyncio.run(run())
 
 
+def _press(session: live_wayland.Session, *keys: str) -> None:
+    """Press and release a chord on a keyboard of the Shell's own."""
+    names = ", ".join(f"Clutter.KEY_{key}" for key in keys)
+    session.shell_js(
+        "Main.overview.hide();"
+        "const seat = global.stage.context.get_backend().get_default_seat();"
+        "globalThis.perchKeys ??="
+        " seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);"
+        f"const keys = [{names}];"
+        "const now = () => global.get_current_time() * 1000;"
+        "for (const k of keys)"
+        " globalThis.perchKeys.notify_keyval(now(), k, Clutter.KeyState.PRESSED);"
+        "for (const k of keys.reverse())"
+        " globalThis.perchKeys.notify_keyval(now(), k, Clutter.KeyState.RELEASED);"
+    )
+
+
+_CHORD = ("Super_L", "Control_L", "Alt_L", "Left")
+
+
+def test_a_taken_shortcut_is_named_and_the_others_work(gnome: live_wayland.Session) -> None:
+    """INV-7."""
+
+    async def run() -> None:
+        b = MutterBackend()
+        fired: list[str] = []
+        b.hotkey_fired.connect(fired.append)
+        await b.start()
+        try:
+            failures = await b.set_hotkeys(
+                {"taken": ("Meta+Left", ""), "free": ("Meta+Ctrl+Alt+Left", "")}
+            )
+            assert set(failures) == {"taken"} and failures["taken"]
+            gnome.shell_js("Main.overview.hide();")
+            await asyncio.sleep(1.0)  # the overview closes with an animation
+            _press(gnome, *_CHORD)
+            await _wait(lambda: fired, "the shortcut")
+            assert fired == ["free"]
+            # The key is let go, so another use of it can take it.
+            assert await b.set_hotkeys({"other": ("Meta+Ctrl+Alt+Left", "")}) == {}
+            _press(gnome, *_CHORD)
+            await _wait(lambda: len(fired) == 2, "the shortcut's new use")
+            assert fired == ["free", "other"]
+            await b.set_hotkeys({})
+            _press(gnome, *_CHORD)
+            await asyncio.sleep(0.5)
+            assert len(fired) == 2
+        finally:
+            await b.stop()
+
+    asyncio.run(run())
+
+
 def test_a_lock_and_unlock_is_not_a_loss(gnome: live_wayland.Session) -> None:
     """INV-6: GNOME disables extensions while the screen is locked."""
 
@@ -290,6 +343,10 @@ def test_a_lock_and_unlock_is_not_a_loss(gnome: live_wayland.Session) -> None:
             _probe(gnome)
             await _wait(lambda: events.opened, "the window to open")
             wid = events.opened[0].id
+            fired: list[str] = []
+            b.hotkey_fired.connect(fired.append)
+            assert await b.set_hotkeys({"snap": ("Meta+Ctrl+Alt+Left", "")}) == {}
+            gnome.shell_js("Main.overview.hide();")
             await asyncio.sleep(1.5)
             events.log.clear()
             gnome.shell_js("Main.sessionMode.pushMode('unlock-dialog');")
@@ -307,6 +364,8 @@ def test_a_lock_and_unlock_is_not_a_loss(gnome: live_wayland.Session) -> None:
             )
             await _wait(lambda: wid in events.geometry and _is_at(events, wid, moved), "the move")
             assert "opened" not in events.of(wid)
+            _press(gnome, *_CHORD)
+            await _wait(lambda: fired, "the shortcut after the unlock")
         finally:
             await b.stop()
         assert links == ["disconnected"]

@@ -422,3 +422,92 @@ def test_another_protocol_needs_a_login(monkeypatch: pytest.MonkeyPatch, tmp_pat
             assert missing.value.status is ExtensionStatus.NEEDS_LOGIN
 
     asyncio.run(run())
+
+
+# ── Shortcuts (PERC-0092 §4.5) ─────────────────────────────────────────────
+
+
+def _binding(calls: list[tuple[str, ...]], monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fake.FakeMutterProxy.register_hotkey
+
+    async def register(self: fake.FakeMutterProxy, callback_id: str, accel: str) -> str:
+        calls.append(("bind", callback_id, accel))
+        return await real(self, callback_id, accel)
+
+    async def unregister(self: object, callback_id: str) -> None:
+        calls.append(("free", callback_id))
+
+    monkeypatch.setattr(fake.FakeMutterProxy, "register_hotkey", register)
+    monkeypatch.setattr(fake.FakeMutterProxy, "unregister_hotkey", unregister)
+
+
+def test_a_taken_key_and_an_unknown_one_come_back_with_a_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path):
+            b = MutterBackend()
+            await b.start()
+            failures = await b.set_hotkeys(
+                {"a": ("Meta+Left", ""), "b": ("Meta+Ctrl+Alt+Left", ""), "c": ("Ctrl+é", "")}
+            )
+            assert set(failures) == {"a", "c"}
+            assert "already uses" in failures["a"] and "keysym" in failures["c"]
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_shortcuts_are_bound_again_when_the_extension_returns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path) as bus:
+            calls: list[tuple[str, ...]] = []
+            _binding(calls, monkeypatch)
+            b = MutterBackend()
+            await b.start()
+            await b.set_hotkeys({"kept": ("Meta+F1", ""), "dropped": ("Meta+F2", "")})
+            await b.unregister_hotkey("dropped")
+            calls.clear()
+            bus.set_owner(None)
+            await asyncio.sleep(0.01)
+            # Saved while the extension is away: noted, not failed.
+            await b.register_hotkey("Meta+F3", "late")
+            assert calls == []
+            bus.set_owner(":1.8")
+            await asyncio.sleep(0.01)
+            assert calls == [("bind", "kept", "<Super>F1"), ("bind", "late", "<Super>F3")]
+            await b.stop()
+
+            # A stopped backend wants none, and refuses more.
+            calls.clear()
+            with pytest.raises(BackendDisconnected):
+                await b.register_hotkey("Meta+F4", "x")
+            bus.owner = fake.OWNER
+            await b.start()
+            assert calls == []
+            await b.stop()
+
+    asyncio.run(run())
+
+
+def test_only_the_extension_may_press_a_shortcut(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with fake.serve(monkeypatch, tmp_path):
+            b = MutterBackend()
+            fired: list[str] = []
+            b.hotkey_fired.connect(fired.append)
+            await b.start()
+            assert b._service is not None
+            monkeypatch.setattr(service_mod, "current_sender", lambda: ":1.99")
+            await b._service.hotkey_fired("a")
+            assert fired == []
+            monkeypatch.setattr(service_mod, "current_sender", lambda: fake.OWNER)
+            await b._service.hotkey_fired("a")
+            assert fired == ["a"]
+            await b.stop()
+
+    asyncio.run(run())

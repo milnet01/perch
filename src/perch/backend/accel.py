@@ -8,6 +8,7 @@ transport. Each transport renders the parsed :class:`Accel` in its own form:
 * KGlobalAccel — Qt's packed ``modifiers | key`` integer (:meth:`Accel.qt_combined`).
 * The GlobalShortcuts portal — XDG Shortcuts text (:meth:`Accel.xdg_trigger`).
 * X11 ``XGrabKey`` — an X keysym name (:meth:`Accel.keysym_name`).
+* GNOME Shell — Mutter's accelerator text (:meth:`Accel.mutter_accelerator`).
 
 Spec: ``docs/03-backend-interface.md`` §Hotkey accelerators.
 """
@@ -30,7 +31,8 @@ ALT = "Alt"
 SHIFT = "Shift"
 META = "Meta"
 
-#: Modifier order for :meth:`Accel.xdg_trigger`; Qt orders the other forms itself.
+#: Modifier order for :meth:`Accel.xdg_trigger` and :meth:`Accel.mutter_accelerator`;
+#: Qt orders the other forms itself.
 MODIFIER_ORDER: tuple[str, ...] = (CTRL, ALT, SHIFT, META)
 
 _QT_MODIFIERS: dict[str, Qt.KeyboardModifier] = {
@@ -41,6 +43,10 @@ _QT_MODIFIERS: dict[str, Qt.KeyboardModifier] = {
 }
 
 _XDG_MODIFIERS: dict[str, str] = {CTRL: "CTRL", ALT: "ALT", SHIFT: "SHIFT", META: "LOGO"}
+
+_MUTTER_MODIFIERS: dict[str, str] = {
+    CTRL: "Control", ALT: "Alt", SHIFT: "Shift", META: "Super"
+}
 
 #: "Super" and "Win" are not Qt names, but hand-written configs use them for
 #: the key Qt calls Meta. Matched only as a whole modifier token.
@@ -150,6 +156,11 @@ class Accel:
         parts = [_XDG_MODIFIERS[m] for m in self.ordered_modifiers()]
         parts.append(self.keysym_name())
         return "+".join(parts)
+
+    def mutter_accelerator(self) -> str:
+        """GNOME's accelerator text: ``"<Control><Alt><Super>Left"``."""
+        modifiers = "".join(f"<{_MUTTER_MODIFIERS[m]}>" for m in self.ordered_modifiers())
+        return modifiers + self.keysym_name()
 
 
 def parse_accel(text: str) -> Accel:

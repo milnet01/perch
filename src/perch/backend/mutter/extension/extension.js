@@ -14,7 +14,7 @@
  *   - Implement set_geometry / set_state / close_window via
  *     Meta.Window.move_resize_frame and friends, honouring the
  *     unmaximize-then-move dance documented in docs/06.
- *   - Register hotkeys via Main.wm.addKeybinding.
+ *   - Grab Perch's shortcuts with global.display.grab_accelerator.
  *
  * This file is a minimal scaffold, one source for every GNOME version
  * metadata.json lists. GNOME Shell extension APIs break every major
@@ -137,9 +137,6 @@ const INTERFACE_XML = `
     <method name="unregister_hotkey">
       <arg type="s" direction="in" name="callback_id"/>
     </method>
-    <signal name="HotkeyFired">
-      <arg type="s" name="callback_id"/>
-    </signal>
   </interface>
 </node>`;
 
@@ -281,7 +278,8 @@ class PerchMutterService {
         this._tracker = null;  // set between subscribe and Perch leaving
         this._monitorsId = 0;
         this._workareasId = 0;
-        this._hotkeys = new Map();  // callback_id -> gnome-shell action id
+        this._acceleratorId = 0;
+        this._hotkeys = new Map();  // callback_id -> {action, accel}
     }
 
     export() {
@@ -340,6 +338,8 @@ class PerchMutterService {
             () => this._send('OutputsChanged', ''));
         this._workareasId = global.display.connect('workareas-changed',
             () => this._send('OutputsChanged', ''));
+        this._acceleratorId = global.display.connect('accelerator-activated',
+            (_display, action) => this._onAccelerator(action));
     }
 
     // GNOME disables extensions while the screen is locked; Perch then waits
@@ -356,12 +356,13 @@ class PerchMutterService {
         this._tracker = null;
         Main.layoutManager.disconnect(this._monitorsId);
         global.display.disconnect(this._workareasId);
+        global.display.disconnect(this._acceleratorId);
+        for (const callback_id of [...this._hotkeys.keys()])
+            this._unregisterHotkey(callback_id);
     }
 
     unexport() {
         this._unsubscribe();
-        for (const [callback_id] of this._hotkeys)
-            this._unregisterHotkey(callback_id);
         for (const id of this._idleIds)
             GLib.source_remove(id);
         this._idleIds.clear();
@@ -707,50 +708,39 @@ class PerchMutterService {
         }
     }
 
-    _registerHotkey(callback_id, _accel) {
-        if (this._hotkeys.has(callback_id))
-            return OK();  // idempotent — already registered
-        // addKeybinding takes its keys from a GSettings schema key, not from
-        // this call, and the schema is not shipped (STATUS.md §Schema). So
-        // the accelerator cannot be honoured: refuse, rather than bind
-        // whatever the schema happens to hold. The backend declares
-        // can_register_hotkeys = False for the same reason.
-        const settings = this._getSettings();
-        if (settings === null)
-            return ERR('unsupported', 'no keybinding schema is installed, so the accelerator cannot be bound');
-        try {
-            const actionId = Main.wm.addKeybinding(
-                `perch-${callback_id}`,
-                settings,
-                Meta.KeyBindingFlags.NONE,
-                Shell.ActionMode.NORMAL,
-                () => this._dbus.emit_signal('HotkeyFired',
-                    new GLib.Variant('(s)', [callback_id]))
-            );
-            this._hotkeys.set(callback_id, actionId);
+    // The new key is taken before the old one is let go, so a refused key
+    // leaves the working one in place.
+    _registerHotkey(callback_id, accel) {
+        if (!this._tracker)
+            return ERR('unsupported', 'subscribe before registering a shortcut');
+        if (this._hotkeys.get(callback_id)?.accel === accel)
             return OK();
-        } catch (e) {
-            return ERR('unsupported', `addKeybinding failed: ${e.message}`);
-        }
+        const action = global.display.grab_accelerator(accel, Meta.KeyBindingFlags.NONE);
+        if (action === Meta.KeyBindingAction.NONE)
+            return ERR('unsupported', 'GNOME or another program already uses this key');
+        this._unregisterHotkey(callback_id);
+        // GNOME drops a grabbed key until it is told where the key may act.
+        Main.wm.allowKeybinding(
+            Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+        this._hotkeys.set(callback_id, {action, accel});
+        return OK();
     }
 
     _unregisterHotkey(callback_id) {
-        if (!this._hotkeys.has(callback_id)) return;
-        Main.wm.removeKeybinding(`perch-${callback_id}`);
+        const hotkey = this._hotkeys.get(callback_id);
+        if (!hotkey)
+            return;
+        global.display.ungrab_accelerator(hotkey.action);
+        Main.wm.allowKeybinding(
+            Meta.external_binding_name_for_action(hotkey.action), Shell.ActionMode.NONE);
         this._hotkeys.delete(callback_id);
     }
 
-    _getSettings() {
-        // Each extension that calls addKeybinding needs its own settings
-        // schema, and none is shipped yet (STATUS.md §Schema); getSettings()
-        // throws without one, so this answers null and register_hotkey
-        // answers 'unsupported'.
-        try {
-            return Extension.lookupByUUID('perch@milnet01.github.io')
-                            ?.getSettings?.()
-                 ?? null;
-        } catch {
-            return null;
+    // Every program's grabbed keys come through here; only Perch's are sent.
+    _onAccelerator(action) {
+        for (const [callback_id, hotkey] of this._hotkeys) {
+            if (hotkey.action === action)
+                this._send('HotkeyFired', 's', callback_id);
         }
     }
 }
