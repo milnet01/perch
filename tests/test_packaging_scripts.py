@@ -138,3 +138,55 @@ def test_flatpak_bundle_is_written_after_a_green_smoke(tmp_path: Path) -> None:
     returncode, bundle = _flatpak_build(tmp_path, ldd_rc=0)
     assert returncode == 0
     assert bundle.read_text(encoding="utf-8") == "bundle\n"
+
+
+# --- AUR ---------------------------------------------------------------------
+
+
+def _aur(
+    tree: Path, package: str, remote: Path, *, dry_run: bool
+) -> subprocess.CompletedProcess[str]:
+    pkg_dir = "packaging/aur" if package == "perch" else "packaging/aur/perch-git"
+    _copy(tree, "packaging/submit/aur.sh")
+    for name in ("PKGBUILD", ".SRCINFO"):
+        if not (tree / pkg_dir / name).exists():
+            _copy(tree, f"{pkg_dir}/{name}")
+    # An Arch machine has the real makepkg; this one always agrees.
+    _stub(tree / "bin", "makepkg", "cat .SRCINFO")
+    config = tree / "gitconfig"
+    config.write_text(
+        "[user]\nname = Test\nemail = test@example.invalid\n[init]\ndefaultBranch = main\n",
+        encoding="utf-8",
+    )
+    git_env = {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_SYSTEM": os.devnull}
+    subprocess.run(["git", "init", "-q", str(tree)], check=True, env=os.environ | git_env)
+    return _run(
+        tree,
+        "packaging/submit/aur.sh",
+        package,
+        stdin="y\n",
+        AUR_REMOTE=str(remote),
+        AUR_DRY_RUN="1" if dry_run else "0",
+        **git_env,
+    )
+
+
+def test_aur_stops_when_the_clone_fails(tmp_path: Path) -> None:
+    done = _aur(tmp_path, "perch-git", tmp_path / "no-such-remote", dry_run=True)
+    assert done.returncode != 0
+    assert "no-such-remote" in done.stderr
+    assert "staged commit" not in done.stdout
+
+
+def test_aur_first_push_goes_to_master_whatever_the_default_branch(tmp_path: Path) -> None:
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    done = _aur(tmp_path, "perch-git", remote, dry_run=False)
+    assert done.returncode == 0, done.stderr
+    heads = subprocess.run(
+        ["git", "-C", str(remote), "for-each-ref", "--format=%(refname)"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert heads == ["refs/heads/master"]
