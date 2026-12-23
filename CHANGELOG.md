@@ -8,6 +8,12 @@ Sections under each release are populated on a best-effort basis — empty secti
 
 ## [Unreleased]
 
+### Fixed
+
+- **The monitor warning updates while an editor is open** (PERC-0252)
+  Unplugging or plugging in a monitor now shows or clears the yellow
+  warning sign at once; before, you had to reopen the editor.
+
 ## [2.2.0] — 2026-12-23
 
 **Theme:** Perch starts on more systems, and remembers which desktop a window is on.

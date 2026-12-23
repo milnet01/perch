@@ -44,6 +44,7 @@ from perch.core.profiles import Profile, ProfileOverride, compute_topology_key
 from perch.core.reducer import TOPOLOGY_DEBOUNCE_SECONDS
 
 from ..entry_editor import EntryEditorDialog
+from ..widgets.apply_editor import ApplyEditor
 from .layouts import LayoutEntriesModel
 from .shared import DialogState, delete_originals, edited_value, fit_columns_to_text, spare_names
 
@@ -382,10 +383,19 @@ class ProfilesPage(QWidget):
             # The dialog may have closed while the read was out.
             if shiboken6.isValid(self):
                 self._set_live_topology(key, readable=readable)
+                self._update_open_editors(connected)
 
         if self._topology_task is not None:
             self._topology_task.cancel()
         self._topology_task = loop.create_task(read())
+
+    def _update_open_editors(self, connected: frozenset[str] | None) -> None:
+        """Tell the editors open on any page which monitors are connected."""
+        settings = self.window()
+        for override_editor in settings.findChildren(OverrideEditorDialog):
+            override_editor.set_connected_outputs(connected)
+        for apply_editor in settings.findChildren(ApplyEditor):
+            apply_editor.set_connected_outputs(connected)
 
     def _set_live_topology(self, key: str, *, readable: bool) -> None:
         self._live_topology = key
@@ -815,6 +825,10 @@ class OverrideEditorDialog(QDialog):
         root.addWidget(self.entries_view, 1)
         root.addLayout(buttons_row)
         root.addWidget(ok_cancel)
+
+    def set_connected_outputs(self, connected: frozenset[str] | None) -> None:
+        """Take the monitors connected now, for the next entry editor."""
+        self._connected_outputs = connected
 
     def _selected_row(self) -> int | None:
         sel = self.entries_view.selectionModel()

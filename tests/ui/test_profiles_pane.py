@@ -258,6 +258,58 @@ async def test_every_editor_knows_which_monitors_are_connected(
     assert seen == [dp1]
 
 
+@pytest.mark.parametrize("section", [SECTION_RULES, SECTION_LAYOUTS, SECTION_PROFILES])
+async def test_an_open_editor_follows_monitors_being_unplugged(
+    qtbot: QtBot,
+    tmp_path: Path,
+    xdg_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    section: str,
+) -> None:
+    """PERC-0252: the warning only appeared after reopening the editor."""
+    backend = MockBackend()
+    backend._add_output(_output("DP-1", 0, 3840, 2160))
+    backend._add_output(_output("HDMI-1", 3840, 1920, 1080))
+    dialog = _open_dialog(tmp_path, xdg_env, SIMPLE, backend=backend)
+    qtbot.addWidget(dialog)
+    both = frozenset({"DP-1", "HDMI-1"})
+    assert await _settles(lambda: dialog._state.connected_outputs == both)
+
+    opened: list[Any] = []
+
+    def run(editor: Any) -> int:
+        opened.append(editor)
+        return int(QDialog.DialogCode.Rejected)
+
+    # Leave the editors open: exec() returns at once and nothing frees them.
+    monkeypatch.setattr(QDialog, "exec", run)
+    monkeypatch.setattr(QDialog, "deleteLater", lambda _self: None)
+    page: Any = dialog._pages[section]
+    if section == SECTION_RULES:
+        page._run_editor(None)
+    elif section == SECTION_LAYOUTS:
+        page._on_add_entry()
+    else:
+        page._on_add_override()
+        opened[0]._on_add()
+    apply = opened[-1].apply_editor
+    apply.monitor_edit.setText("HDMI-1")
+    assert not apply.monitor_warning.isVisible()
+
+    backend._remove_output("HDMI-1")
+    assert await _settles(lambda: apply.monitor_warning.isVisible())
+    assert "connected" in apply.monitor_edit.accessibleDescription()
+    if section == SECTION_PROFILES:
+        # An entry added now, from the override editor still open, knows too.
+        opened[0]._on_add()
+        later = opened[-1].apply_editor
+        later.monitor_edit.setText("HDMI-1")
+        assert later.monitor_warning.isVisible()
+
+    backend._add_output(_output("HDMI-1", 3840, 1920, 1080))
+    assert await _settles(lambda: not apply.monitor_warning.isVisible())
+
+
 def test_add_override_persists_on_commit(
     qtbot: QtBot, tmp_path: Path, xdg_env: Path
 ) -> None:

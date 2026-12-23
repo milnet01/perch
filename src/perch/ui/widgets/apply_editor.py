@@ -208,6 +208,11 @@ class ApplyEditor(QWidget):
             self.monitor_edit.setAccessibleDescription(warning)
         mark_field(self.desktop_edit, self._desktop_error())
 
+    def set_connected_outputs(self, connected: frozenset[str] | None) -> None:
+        """Take the monitors connected now; the warning follows."""
+        self._connected_outputs = connected
+        self._paint_validation()
+
     def _monitor_error(self) -> str | None:
         return _field_error(parse_monitor, self.monitor_edit, "monitor")
 
